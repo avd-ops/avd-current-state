@@ -215,7 +215,8 @@ function Resolve-AvdScopeUri {
 function Get-AvdStateEntra {
     <#
     .SYNOPSIS
-        Read-only Entra ID plane collector (Graph v1.0 groups, Conditional Access policies, servicePrincipals, subscribedSkus).
+        Read-only Entra ID plane collector (Graph v1.0 groups, Conditional Access policies and named locations,
+        servicePrincipals, subscribedSkus, and directory role definitions/assignments).
     #>
     param(
         [scriptblock]$Invoker = $null,
@@ -235,6 +236,11 @@ function Get-AvdStateEntra {
         servicePrincipals         = "$graphV1/servicePrincipals"
         subscribedSkus            = "$graphV1/subscribedSkus"
     }
+    $optionalEndpoints = [ordered]@{
+        namedLocations  = "$graphV1/identity/conditionalAccess/namedLocations"
+        roleDefinitions = "$graphV1/roleManagement/directory/roleDefinitions"
+        roleAssignments = "$graphV1/roleManagement/directory/roleAssignments"
+    }
     $data = [ordered]@{}
     foreach ($k in $endpoints.Keys) {
         $r = Invoke-RebuildRestRead -Path $endpoints[$k] -Invoker $Invoker
@@ -246,20 +252,28 @@ function Get-AvdStateEntra {
         }
         $data[$k] = @($r.Items)
     }
+    foreach ($optKey in $optionalEndpoints.Keys) {
+        $optRead = Invoke-RebuildRestRead -Path $optionalEndpoints[$optKey] -Invoker $Invoker
+        $data[$optKey] = if ($optRead.Status -eq 'ok') { @($optRead.Items) } else { @() }
+    }
     return @{
         Status                    = 'collected'
         Data                      = $data
         groups                    = $data['groups']
         conditionalAccessPolicies = $data['conditionalAccessPolicies']
+        namedLocations            = $data['namedLocations']
         servicePrincipals         = $data['servicePrincipals']
         subscribedSkus            = $data['subscribedSkus']
+        roleDefinitions           = $data['roleDefinitions']
+        roleAssignments           = $data['roleAssignments']
     }
 }
 
 function Get-AvdStateIntune {
     <#
     .SYNOPSIS
-        Read-only Intune and Windows 365 plane collector (deviceManagement settings, MDM auto-enrollment, Settings Catalog, assignmentFilters, managedDevices, and virtualEndpoint).
+        Read-only Intune and Windows 365 plane collector (deviceManagement settings, MDM auto-enrollment,
+        Settings Catalog policies + settings + assignments, assignmentFilters, managedDevices, and virtualEndpoint).
     #>
     param(
         [scriptblock]$Invoker = $null,
@@ -303,24 +317,39 @@ function Get-AvdStateIntune {
     }
     foreach ($optKey in $optionalEndpoints.Keys) {
         $optRead = Invoke-RebuildRestRead -Path $optionalEndpoints[$optKey] -Invoker $Invoker
-        if ($optRead.Status -eq 'ok') {
-            $data[$optKey] = @($optRead.Items)
-        } else {
-            $data[$optKey] = @()
+        $data[$optKey] = if ($optRead.Status -eq 'ok') { @($optRead.Items) } else { @() }
+    }
+    $policySettings = [System.Collections.Generic.List[object]]::new()
+    $policyAssignments = [System.Collections.Generic.List[object]]::new()
+    foreach ($pol in @($data['configurationPolicies'])) {
+        $polId = "$(Get-RebuildValue $pol 'id' '')"
+        if ([string]::IsNullOrWhiteSpace($polId)) { continue }
+        $sRead = Invoke-RebuildRestRead -Path "$graphBeta/deviceManagement/configurationPolicies/$polId/settings" -Invoker $Invoker
+        if ($sRead.Status -eq 'ok') {
+            $policySettings.Add([pscustomobject]@{ policyId = $polId; items = @($sRead.Items) })
+        }
+        $aRead = Invoke-RebuildRestRead -Path "$graphBeta/deviceManagement/configurationPolicies/$polId/assignments" -Invoker $Invoker
+        if ($aRead.Status -eq 'ok') {
+            $policyAssignments.Add([pscustomobject]@{ policyId = $polId; items = @($aRead.Items) })
         }
     }
+    $data['configurationPolicySettings']    = @($policySettings.ToArray())
+    $data['configurationPolicyAssignments'] = @($policyAssignments.ToArray())
     return @{
-        Status                = 'collected'
-        Data                  = $data
-        managedDevices        = $data['managedDevices']
-        configurationPolicies = $data['configurationPolicies']
+        Status                         = 'collected'
+        Data                           = $data
+        managedDevices                 = $data['managedDevices']
+        configurationPolicies          = $data['configurationPolicies']
+        configurationPolicySettings    = $data['configurationPolicySettings']
+        configurationPolicyAssignments = $data['configurationPolicyAssignments']
     }
 }
 
 function Get-AvdStateM365 {
     <#
     .SYNOPSIS
-        Read-only Microsoft 365 plane collector (Intune Settings Catalog M365/OneDrive/Teams policies + optional Teams VDI policy).
+        Read-only Microsoft 365 plane collector (Intune Settings Catalog M365/OneDrive/Teams policies,
+        organization profile, SharePoint tenant settings, and optional Teams VDI policy).
     #>
     param(
         [scriptblock]$Invoker = $null,
@@ -343,29 +372,32 @@ function Get-AvdStateM365 {
         }
         return @{ Status = 'skipped'; Reason = 'no-license'; Data = @{} }
     }
+    $orgResp = Invoke-RebuildRestRead -Path "$graphV1/organization" -Invoker $Invoker
+    $orgItems = if ($orgResp.Status -eq 'ok') { @($orgResp.Items) } else { @() }
     $spResp = Invoke-RebuildRestRead -Path "$graphV1/admin/sharepoint/settings" -Invoker $Invoker
     $spItems = if ($spResp.Status -eq 'ok') { @($spResp.Items) } else { @() }
     $data = [ordered]@{
         configurationPolicies = @($r.Items)
+        organization          = $orgItems
         sharepointSettings    = $spItems
         teamsVdiPolicies      = @()
     }
     if ($null -eq $TeamsInvoker) {
-        return @{ Status = 'partial'; Reason = 'teams-ps-unavailable'; Data = $data; configurationPolicies = $data['configurationPolicies']; sharepointSettings = $data['sharepointSettings'] }
+        return @{ Status = 'partial'; Reason = 'teams-ps-unavailable'; Data = $data; configurationPolicies = $data['configurationPolicies']; organization = $data['organization']; sharepointSettings = $data['sharepointSettings'] }
     }
     try {
         $teams = @(& $TeamsInvoker 'Get-CsTeamsVdiPolicy')
         $data['teamsVdiPolicies'] = $teams
-        return @{ Status = 'collected'; Data = $data; configurationPolicies = $data['configurationPolicies']; sharepointSettings = $data['sharepointSettings'] }
+        return @{ Status = 'collected'; Data = $data; configurationPolicies = $data['configurationPolicies']; organization = $data['organization']; sharepointSettings = $data['sharepointSettings'] }
     } catch {
-        return @{ Status = 'partial'; Reason = 'teams-ps-unavailable'; Data = $data; configurationPolicies = $data['configurationPolicies']; sharepointSettings = $data['sharepointSettings'] }
+        return @{ Status = 'partial'; Reason = 'teams-ps-unavailable'; Data = $data; configurationPolicies = $data['configurationPolicies']; organization = $data['organization']; sharepointSettings = $data['sharepointSettings'] }
     }
 }
 
 function Get-AvdStatePowerPlatform {
     <#
     .SYNOPSIS
-        Read-only Power Platform plane collector (BAP environments and DLP policies, plus optional Dataverse solutions/workflows).
+        Read-only Power Platform plane collector (BAP environments and DLP policies, plus Dataverse solutions/workflows).
     #>
     param(
         [scriptblock]$Invoker = $null,
@@ -392,11 +424,27 @@ function Get-AvdStatePowerPlatform {
         return @{ Status = 'skipped'; Reason = 'bap-unavailable'; Data = @{} }
     }
     $dlpRead = Invoke-RebuildRestRead -Path $dlpUri -Invoker $Invoker
+    $solutions = [System.Collections.Generic.List[object]]::new()
+    $workflows = [System.Collections.Generic.List[object]]::new()
+    foreach ($envItem in @($envRead.Items)) {
+        $apiUrl = "$(Get-RebuildValue $envItem 'properties.linkedEnvironmentMetadata.instanceApiUrl' '')"
+        if ([string]::IsNullOrWhiteSpace($apiUrl)) { continue }
+        $baseUrl = $apiUrl.TrimEnd('/')
+        $envName = "$(Get-RebuildValue $envItem 'name' '')"
+        $solRead = Invoke-RebuildRestRead -Path "$baseUrl/api/data/v9.2/solutions" -Invoker $Invoker
+        if ($solRead.Status -eq 'ok') {
+            $solutions.Add([pscustomobject]@{ environmentName = $envName; instanceApiUrl = $baseUrl; items = @($solRead.Items) })
+        }
+        $wfRead = Invoke-RebuildRestRead -Path "$baseUrl/api/data/v9.2/workflows" -Invoker $Invoker
+        if ($wfRead.Status -eq 'ok') {
+            $workflows.Add([pscustomobject]@{ environmentName = $envName; instanceApiUrl = $baseUrl; items = @($wfRead.Items) })
+        }
+    }
     $data = [ordered]@{
         environments = @($envRead.Items)
         dlpPolicies  = $(if ($dlpRead.Status -eq 'ok') { @($dlpRead.Items) } else { @() })
-        solutions    = @()
-        workflows    = @()
+        solutions    = @($solutions.ToArray())
+        workflows    = @($workflows.ToArray())
     }
     return @{ Status = 'collected'; Data = $data; enterprisePolicies = @(); environments = $data['environments'] }
 }
@@ -949,6 +997,49 @@ function Get-RebuildDataset {
     }
 }
 
+function New-AvdRebuildBlueprint {
+    <#
+    .SYNOPSIS
+        Builds the unified multi-plane rebuild blueprint index (avd-current-state-rebuild-blueprint/v1)
+        summarizing all in-scope control planes, their scrubbed output files, and the secret-stripping policy.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$Cloud,
+        [string]$LandingZoneCommit = '',
+        [Parameter(Mandatory)] [System.Collections.IDictionary]$PlanesCollected,
+        [System.Collections.IDictionary]$PlaneFiles = @{},
+        [object[]]$Withheld = @(),
+        [string]$GeneratedUtc = (Get-Date).ToUniversalTime().ToString('o')
+    )
+    $planeEntries = [ordered]@{}
+    foreach ($plane in @('azure', 'entra', 'intune', 'm365', 'power-platform')) {
+        $state = if ($PlanesCollected.Contains($plane)) { $PlanesCollected[$plane] } else { [ordered]@{ status = 'skipped'; reason = 'not-selected' } }
+        $files = if ($PlaneFiles.Contains($plane)) { @($PlaneFiles[$plane]) } else { @() }
+        $entry = [ordered]@{
+            status = Get-RebuildValue $state 'status' 'skipped'
+            files  = $files
+        }
+        $reason = Get-RebuildValue $state 'reason' ''
+        if (-not [string]::IsNullOrWhiteSpace("$reason")) { $entry['reason'] = "$reason" }
+        $planeEntries[$plane] = $entry
+    }
+    return [ordered]@{
+        schema            = 'avd-current-state-rebuild-blueprint/v1'
+        generatedUtc      = $GeneratedUtc
+        cloud             = $Cloud
+        landingZoneCommit = $LandingZoneCommit
+        secretPolicy      = [ordered]@{
+            mode               = 'stripped-and-must-recreate'
+            strippedProperties = @($script:SecretNames)
+            blockedPatterns    = @($script:SecretPatterns.Keys)
+            withheldCount      = @($Withheld).Count
+            withheld           = @($Withheld)
+        }
+        planes            = $planeEntries
+    }
+}
+
 Export-ModuleMember -Function Get-RebuildValue, Get-RebuildScope, Get-RebuildFileName, Get-RebuildQuery, Get-RebuildRestPath,
     ConvertTo-RebuildSafeObject, Get-RebuildSecretFinding, Invoke-RebuildGraphQuery, Invoke-RebuildRestRead, Get-RebuildEvidence, Get-RebuildDataset,
-    Resolve-AvdPlanes, Test-AvdReadOnlyToken, Resolve-AvdCloudEnvironment, Resolve-AvdScopeUri, Get-AvdStateEntra, Get-AvdStateIntune, Get-AvdStateM365, Get-AvdStatePowerPlatform
+    Resolve-AvdPlanes, Test-AvdReadOnlyToken, Resolve-AvdCloudEnvironment, Resolve-AvdScopeUri, Get-AvdStateEntra, Get-AvdStateIntune, Get-AvdStateM365, Get-AvdStatePowerPlatform,
+    New-AvdRebuildBlueprint
