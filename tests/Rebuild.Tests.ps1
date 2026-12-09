@@ -406,3 +406,97 @@ Describe 'collector: Read-RebuildEvidence with a fake Azure' {
     @(Get-RebuildDataset -Name 'arm-resources' -Rows $script:result).Count | Should -Be 1
   }
 }
+
+Describe 'Multi-plane rebuild blueprint completeness' {
+  It 'collects Entra namedLocations, roleDefinitions, and roleAssignments when consented' {
+    $invoker = {
+      param($uri)
+      switch -Regex ($uri) {
+        '/namedLocations$'  { return @{ StatusCode = 200; Content = '{"value":[{"id":"loc-1","displayName":"Corp"}]}' } }
+        '/roleDefinitions$' { return @{ StatusCode = 200; Content = '{"value":[{"id":"rd-1","displayName":"Global Reader"}]}' } }
+        '/roleAssignments$' { return @{ StatusCode = 200; Content = '{"value":[{"id":"ra-1","principalId":"p-1"}]}' } }
+        default             { return @{ StatusCode = 200; Content = '{"value":[{"id":"x-1"}]}' } }
+      }
+    }
+    $res = Get-AvdStateEntra -Invoker $invoker -Cloud 'commercial'
+    $res.Status | Should -Be 'collected'
+    @($res.Data['namedLocations']).Count | Should -Be 1
+    @($res.Data['roleDefinitions']).Count | Should -Be 1
+    @($res.Data['roleAssignments']).Count | Should -Be 1
+  }
+
+  It 'collects Intune Settings Catalog policy settings and assignments per policy' {
+    $invoker = {
+      param($uri)
+      switch -Regex ($uri) {
+        '/configurationPolicies$'            { return @{ StatusCode = 200; Content = '{"value":[{"id":"pol-1","name":"AVD Baseline"}]}' } }
+        '/configurationPolicies/pol-1/settings$'    { return @{ StatusCode = 200; Content = '{"value":[{"id":"0","settingInstance":{"settingDefinitionId":"def-1"}}]}' } }
+        '/configurationPolicies/pol-1/assignments$' { return @{ StatusCode = 200; Content = '{"value":[{"id":"asgn-1","target":{"groupId":"grp-1"}}]}' } }
+        default                              { return @{ StatusCode = 200; Content = '{"value":[{"id":"item-1"}]}' } }
+      }
+    }
+    $res = Get-AvdStateIntune -Invoker $invoker -Cloud 'commercial'
+    $res.Status | Should -Be 'collected'
+    @($res.Data['configurationPolicySettings']).Count | Should -Be 1
+    $res.Data['configurationPolicySettings'][0].policyId | Should -Be 'pol-1'
+    @($res.Data['configurationPolicyAssignments']).Count | Should -Be 1
+    $res.Data['configurationPolicyAssignments'][0].policyId | Should -Be 'pol-1'
+  }
+
+  It 'collects M365 organization profile alongside SharePoint settings' {
+    $invoker = {
+      param($uri)
+      switch -Regex ($uri) {
+        '/organization$' { return @{ StatusCode = 200; Content = '{"value":[{"id":"org-1","displayName":"Contoso"}]}' } }
+        default          { return @{ StatusCode = 200; Content = '{"value":[{"id":"m-1"}]}' } }
+      }
+    }
+    $res = Get-AvdStateM365 -Invoker $invoker -TeamsInvoker { @([pscustomobject]@{ Identity = 'Global' }) } -Cloud 'commercial'
+    $res.Status | Should -Be 'collected'
+    @($res.Data['organization']).Count | Should -Be 1
+    $res.Data['organization'][0].displayName | Should -Be 'Contoso'
+  }
+
+  It 'collects Power Platform Dataverse solutions and workflows from environment instanceApiUrl' {
+    $invoker = {
+      param($uri)
+      switch -Regex ($uri) {
+        '/scopes/admin/environments' { return @{ StatusCode = 200; Content = '{"value":[{"name":"env-avd","properties":{"linkedEnvironmentMetadata":{"instanceApiUrl":"https://contoso.api.crm.dynamics.com"}}}]}' } }
+        '/api/data/v9\.2/solutions$' { return @{ StatusCode = 200; Content = '{"value":[{"uniquename":"AvdDay2"}]}' } }
+        '/api/data/v9\.2/workflows$' { return @{ StatusCode = 200; Content = '{"value":[{"name":"HostAlertFlow"}]}' } }
+        default                      { return @{ StatusCode = 200; Content = '{"value":[{"id":"dlp-1"}]}' } }
+      }
+    }
+    $res = Get-AvdStatePowerPlatform -Invoker $invoker -Cloud 'commercial'
+    $res.Status | Should -Be 'collected'
+    @($res.Data['solutions']).Count | Should -Be 1
+    $res.Data['solutions'][0].environmentName | Should -Be 'env-avd'
+    @($res.Data['workflows']).Count | Should -Be 1
+    $res.Data['workflows'][0].items[0].name | Should -Be 'HostAlertFlow'
+  }
+
+  It 'builds a unified rebuild blueprint and strips secrets from non-Azure plane payloads' {
+    $bp = New-AvdRebuildBlueprint -Cloud 'commercial' -LandingZoneCommit '2c441569a5d584ac6beb473162ba1f1420caea3e' `
+      -PlanesCollected ([ordered]@{
+        azure = @{ status = 'collected' }
+        entra = @{ status = 'collected' }
+        intune = @{ status = 'collected' }
+        m365 = @{ status = 'partial'; reason = 'teams-ps-unavailable' }
+        'power-platform' = @{ status = 'skipped'; reason = 'bap-unavailable' }
+      }) `
+      -PlaneFiles ([ordered]@{
+        azure = @('sub-1/rebuild/rebuild-map.json')
+        entra = @('entra/groups.json', 'entra/conditionalAccessPolicies.json')
+      })
+    $bp.schema | Should -Be 'avd-current-state-rebuild-blueprint/v1'
+    $bp.secretPolicy.mode | Should -Be 'stripped-and-must-recreate'
+    $bp.planes.entra.files | Should -Contain 'entra/conditionalAccessPolicies.json'
+    $bp.planes.m365.reason | Should -Be 'teams-ps-unavailable'
+
+    $dirty = [pscustomobject]@{ id = 'sp-1'; secret = 'super-secret-value'; token = 'eyJabc1234567890.eyJdef1234567890.sig' }
+    $safe = ConvertTo-RebuildSafeObject -InputObject $dirty
+    $safe.Removed | Should -Be 2
+    $safe.Object.secret | Should -Be '[removed]'
+    $safe.Object.token | Should -Be '[removed]'
+  }
+}

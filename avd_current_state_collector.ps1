@@ -788,6 +788,20 @@ $planeRestInvoker = {
     @{ StatusCode = $r.StatusCode; Content = $r.Content }
 }
 
+$planeFiles = [ordered]@{}
+if ($script:SelectedPlanes -contains 'azure') {
+    $azureFiles = @(Get-ChildItem -Path $script:RootDir -Recurse -File -Filter '*.json' |
+        Where-Object { $_.FullName -match '[\\/]rebuild[\\/]' } |
+        ForEach-Object { $_.FullName.Replace($script:RootDir + [IO.Path]::DirectorySeparatorChar, '').Replace('\', '/') } |
+        Sort-Object)
+    $planeFiles['azure'] = $azureFiles
+}
+
+$teamsVdiInvoker = $null
+if (Get-Command Get-CsTeamsVdiPolicy -ErrorAction SilentlyContinue) {
+    $teamsVdiInvoker = { param($cmd) & $cmd }
+}
+
 foreach ($plane in @('entra', 'intune', 'm365', 'power-platform')) {
     if ($script:SelectedPlanes -notcontains $plane) {
         $script:PlanesCollected[$plane] = [ordered]@{ status = 'skipped'; reason = 'not-selected' }
@@ -795,21 +809,30 @@ foreach ($plane in @('entra', 'intune', 'm365', 'power-platform')) {
     }
     Write-Log "Collecting plane: $plane ..."
     $res = switch ($plane) {
-        'entra'          { Get-AvdStateEntra -Invoker $planeRestInvoker }
-        'intune'         { Get-AvdStateIntune -Invoker $planeRestInvoker }
-        'm365'           { Get-AvdStateM365 -Invoker $planeRestInvoker }
-        'power-platform' { Get-AvdStatePowerPlatform -Invoker $planeRestInvoker }
+        'entra'          { Get-AvdStateEntra -Invoker $planeRestInvoker -Cloud $Cloud }
+        'intune'         { Get-AvdStateIntune -Invoker $planeRestInvoker -Cloud $Cloud }
+        'm365'           { Get-AvdStateM365 -Invoker $planeRestInvoker -TeamsInvoker $teamsVdiInvoker -Cloud $Cloud }
+        'power-platform' { Get-AvdStatePowerPlatform -Invoker $planeRestInvoker -Cloud $Cloud }
     }
     $planeState = [ordered]@{ status = $res.Status }
     if ($res.ContainsKey('Reason') -and $res.Reason) { $planeState['reason'] = $res.Reason }
     $script:PlanesCollected[$plane] = $planeState
     if ($res.Data -and $res.Data.Keys.Count -gt 0) {
         $planeDir = Join-Path $script:RootDir $plane
+        $writtenPlaneFiles = [System.Collections.Generic.List[string]]::new()
         foreach ($dsKey in $res.Data.Keys) {
-            $null = Write-RebuildFile -Path (Join-Path $planeDir "$dsKey.json") -Data @($res.Data[$dsKey]) -Label "$plane/$dsKey"
+            $written = Write-RebuildFile -Path (Join-Path $planeDir "$dsKey.json") -Data @($res.Data[$dsKey]) -Label "$plane/$dsKey"
+            if ($null -ne $written) {
+                $writtenPlaneFiles.Add("$plane/$dsKey.json")
+            }
         }
+        $planeFiles[$plane] = @($writtenPlaneFiles.ToArray())
     }
 }
+
+$blueprint = New-AvdRebuildBlueprint -Cloud $Cloud -LandingZoneCommit $script:RebuildScope.landingZoneCommit `
+    -PlanesCollected $script:PlanesCollected -PlaneFiles $planeFiles -Withheld @($script:RebuildWithheld.ToArray())
+$null = Write-RebuildFile -Path (Join-Path $script:RootDir (Join-Path 'rebuild' 'blueprint.json')) -Data $blueprint -Label 'rebuild/blueprint'
 
 # endregion
 
@@ -975,7 +998,7 @@ Add-Line ""
 
 Add-Line "## Scope & Limitations"
 Add-Line ""
-Add-Line "- This collector reads Azure Resource Manager (ARM) data only. It does not inspect OS-level configuration, Group Policy, FSLogix registry settings, or Entra ID conditional access policies."
+Add-Line "- This collector reads control-plane APIs only across the selected planes ($($script:SelectedPlanes -join ', ')), strips secrets before writing, and produces a rebuild blueprint in rebuild/blueprint.json. It does not inspect OS-level configuration, Group Policy, or FSLogix registry settings outside ARM-exposed Run Command parameters."
 Add-Line "- Session host details depend on the AVD control plane; powered-off or unregistered hosts may show limited metadata."
 Add-Line "- The collector does not modify any resources. It is read-only."
 Add-Line "- Network and security datasets reflect ARM-level configuration. Effective NSG rules, NVA inspection, and DNS resolution behavior require separate validation."
