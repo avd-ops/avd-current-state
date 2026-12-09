@@ -215,10 +215,10 @@ Describe 'The pinned method over the fixture estate' {
 
   It 'gives <id> <outcome>' -ForEach @(
     @{ id = 'asm-personal-start-vm-on-connect'; outcome = 'warn' }
-    @{ id = 'asm-pooled-host-redundancy'; outcome = 'warn' }
+    @{ id = 'asm-pooled-host-redundancy'; outcome = 'gap' }
     @{ id = 'asm-files-private-endpoint'; outcome = 'unknown' }
-    @{ id = 'asm-files-zone-redundant'; outcome = 'warn' }
-    @{ id = 'asm-hosts-trusted-launch'; outcome = 'warn' }
+    @{ id = 'asm-files-zone-redundant'; outcome = 'gap' }
+    @{ id = 'asm-hosts-trusted-launch'; outcome = 'gap' }
     @{ id = 'asm-drive-usb-redirection-off'; outcome = 'warn' }
     @{ id = 'asm-defender-servers'; outcome = 'unknown' }
     @{ id = 'asm-files-smb-gcm'; outcome = 'unknown' }) {
@@ -230,7 +230,7 @@ Describe 'The pinned method over the fixture estate' {
   }
 
   It 'keeps subjects that passed beside the ones that did not' {
-    @((Get-Row $script:report 'asm-files-zone-redundant').subjects.outcome) | Should -Be @('pass', 'warn')
+    @((Get-Row $script:report 'asm-files-zone-redundant').subjects.outcome) | Should -Be @('pass', 'gap')
     @((Get-Row $script:report 'asm-defender-servers').subjects.outcome) | Should -Be @('pass', 'unknown')
   }
 

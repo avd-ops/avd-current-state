@@ -1,9 +1,9 @@
 {
     "description": "Byte-identical copies of avd-assess's foundation contract files (contracts/README.md there), from release `release`. Each must match the file at commit; `manifest` is the SHA-256 of the release's datapackage.json, vendored at assess/datapackage.json (tests/Facts.Tests.ps1 checks the hashes, tests/Assess.Tests.ps1 runs the verifier). Update the files, commit, release, manifest and the hashes in one PR.",
     "source": "https://github.com/avd-ops/avd-assess",
-    "commit": "bb35da95f283b26a4c47677a51cc3c0253414524",
-    "release": "v4.0.0",
-    "manifest": "fbc19af591a813eaf0fc64842daaa6282e94024fe0fd61eff83ac8cb555744ca",
+    "commit": "7fdba3933e051f4f69f78c498dc59de5b1ba44b2",
+    "release": "v4.1.0",
+    "manifest": "b425e29492493076d15bb46d04b7a6b53ed4d1798cec6bd9c00ce10ae5d10fa6",
     "files": {
         "fact-register.json": "19bb33fa2b1288971b8b38166bd0a9adf3f7c826cb1cc2ac783d2e4da63af65c",
         "current-state-facts.schema.json": "dbc15c3c3a78970e52cc08744a1c3bd68dee21d117815a98aa2c32c3558dd4c9",
