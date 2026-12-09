@@ -1741,7 +1741,7 @@
             "min": 2
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "hostPool.hosts"
@@ -1778,7 +1778,7 @@
             "eq": true
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "network"
@@ -1815,7 +1815,7 @@
             "eq": "Premium_ZRS"
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -1845,7 +1845,7 @@
             "max": 0
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -1907,7 +1907,7 @@
             "eq": "Standard"
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -1942,7 +1942,7 @@
             "eq": "gcm"
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -2000,7 +2000,7 @@
             "max": 0
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -2030,7 +2030,7 @@
             "max": 0
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "hostPool.appGroup"
@@ -2351,7 +2351,7 @@
             "eq": "enforced"
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -2545,7 +2545,7 @@
             "max": 150
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "region"
@@ -2576,7 +2576,7 @@
             "max": 100
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "hostPool.vmSize",
@@ -2639,7 +2639,7 @@
             "max": 5
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "hostPool.hosts"
@@ -2827,7 +2827,7 @@
             "min": 1
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -3008,7 +3008,7 @@
             "max": 0
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -3042,7 +3042,7 @@
             "eq": true
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "identity"
@@ -3113,7 +3113,7 @@
             "max": 12
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -3425,7 +3425,7 @@
             "min": 2
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -3531,7 +3531,7 @@
             "min": 2
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -3606,7 +3606,7 @@
             "eq": "vaulted"
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -3666,7 +3666,7 @@
             "max": 0
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [],
       "remediation": {
@@ -3914,7 +3914,7 @@
             "max": 0
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "hostPool.vmSize"
@@ -3951,7 +3951,7 @@
             "max": 0
           }
         },
-        "onFail": "warn"
+        "onFail": "gap"
       },
       "informs": [
         "hostPool.vmSize"

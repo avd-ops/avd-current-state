@@ -228,7 +228,7 @@ Describe 'avd_current_state_facts.ps1' {
     $outcome = @{}; foreach ($r in $doc.results) { $outcome[$r.check] = $r.outcome }
     $outcome['asm-pooled-host-redundancy'] | Should -Be 'pass'
     $outcome['asm-personal-start-vm-on-connect'] | Should -Be 'unknown'
-    $outcome['asm-files-zone-redundant'] | Should -Be 'warn'
+    $outcome['asm-files-zone-redundant'] | Should -Be 'gap'
     $outcome['asm-files-private-endpoint'] | Should -Be 'pass'
     $outcome['asm-defender-servers'] | Should -Be 'pass'
     ($log | Where-Object { $_ -like '*reliability: score*' }) | Should -Not -BeNullOrEmpty
@@ -507,7 +507,7 @@ Describe 'avd_current_state_facts.ps1' {
     $outcome['asm-profile-backup-ran'] | Should -Be 'pass'
     $outcome['asm-profile-backup-offsite'] | Should -Be 'pass'
     $outcome['asm-hosts-edr-present'] | Should -Be 'pass'
-    $outcome['asm-hosts-vulnerability-assessment'] | Should -Be 'warn'
+    $outcome['asm-hosts-vulnerability-assessment'] | Should -Be 'gap'
     $outcome['asm-hosts-no-public-rdp'] | Should -Be 'pass'
   }
 
