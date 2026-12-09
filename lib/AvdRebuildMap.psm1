@@ -179,7 +179,7 @@ function Get-LzHostPoolMap {
     $lawId = if ($law) { Get-LzLower $law.id } else { '' }
 
     # ---- Core ----
-    if ("$($HostPool.name)" -match '^vdpool-([a-z0-9]{2,8})-(dev|test|prod)$') {
+    if ("$($HostPool.name)" -match '^vdpool-([a-z0-9]{2,8})-(dev|test|prod)(?:-(?:b\d{8}-(?:\d{4}|[a-z0-9]{2,8})))?$') {
         $m.namePrefix = Get-LzEntry 'derived' $Matches[1] @($HostPool.id) 'From the landing zone host pool name vdpool-<prefix>-<environment>.'
         $m.environmentName = Get-LzEntry 'derived' $Matches[2] @($HostPool.id) 'From the host pool name.'
     } else {

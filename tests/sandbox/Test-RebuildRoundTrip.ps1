@@ -18,7 +18,11 @@
 param(
     [Parameter(Mandatory)] [string]$PackagePath,
     [string]$HostPoolName = 'vdpool-avdlz-dev',
-    # The sizing flags given to deploy.sh, when they differ from dev.bicepparam.
+    # The sizing and deployment flags given to deploy.sh, when they differ from dev.bicepparam.
+    [string]$NamePrefix = 'avdlz',
+    [string]$EnvironmentName = 'dev',
+    [string]$Location = 'northcentralus',
+    [string]$SessionHostNamePrefix = '',
     [string]$SessionHostVmSize = 'Standard_E4as_v5',
     [int]$SessionHostCount = 1,
     [string]$UsersGroup = 'AVD Users',
@@ -38,12 +42,14 @@ Write-Host 'Looking up the two group IDs ...'
 $usersId = az ad group show --group $UsersGroup --query id -o tsv
 $adminsId = az ad group show --group $AdminsGroup --query id -o tsv
 
+if (-not $SessionHostNamePrefix) { $SessionHostNamePrefix = "$($NamePrefix.ToLowerInvariant())dsh" }
+
 # parameters/dev.bicepparam at the landing zone commit in rebuild/lz-parameters.json, and the defaults it leaves.
 $expected = [ordered]@{
-    namePrefix = 'avdlz'; environmentName = 'dev'; location = 'northcentralus'; avdUsersGroupObjectId = $usersId; avdAdminsGroupObjectId = $adminsId
+    namePrefix = $NamePrefix; environmentName = $EnvironmentName; location = $Location; avdUsersGroupObjectId = $usersId; avdAdminsGroupObjectId = $adminsId
     enrollInIntune = $true; connectivityMode = 'Standalone'; spokeAddressPrefix = '10.100.0.0/22'; sessionHostSubnetPrefix = '10.100.0.0/23'
     privateEndpointSubnetPrefix = '10.100.2.0/27'; deployImageBuildSubnets = $false; enableAvdPrivateLink = $true; sessionHostCount = $SessionHostCount
-    sessionHostVmSize = $SessionHostVmSize; sessionHostNamePrefix = 'avdlzdsh'; encryptionAtHost = $true; localAdminUsername = 'avdbreakglass'
+    sessionHostVmSize = $SessionHostVmSize; sessionHostNamePrefix = $SessionHostNamePrefix; encryptionAtHost = $true; localAdminUsername = 'avdbreakglass'
     maxSessionLimit = 8; validationEnvironment = $true; profileStorageSku = 'Premium_LRS'; profileShareQuotaGiB = 100; fslogixProfileSizeMiB = 30720
     enableProfileBackup = $false; startVmOnConnect = $true; scalingTimeZone = 'UTC'; logRetentionDays = 30; monthlyBudgetAmount = 0
     enableAutoShutdown = $true; autoShutdownTime = '20:00'; autoShutdownTimeZone = 'Central Standard Time'; autoShutdownScheduleAction = 'Stop'

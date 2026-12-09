@@ -169,6 +169,16 @@ Describe 'Get-LzRebuildMap: the dev landing zone round trip' {
     @($script:p.availabilityZones.value).Count | Should -Be 0
   }
 
+  It 'derives namePrefix and environmentName for batch-suffixed host pools' {
+    $e = Get-DevEstate
+    $hp = $e.Rows['microsoft.desktopvirtualization/hostpools'][0]
+    $hp.name = 'vdpool-lz64ff-dev-b20261123-0039'
+    $hp.id = $hp.id -replace 'vdpool-avdlz-dev$', 'vdpool-lz64ff-dev-b20261123-0039'
+    $maps = Get-LzRebuildMap -Rows $e.Rows -Rest $e.Rest -RoleAssignments $e.Roles -ParameterList $script:params
+    $maps[0].parameters.namePrefix.value | Should -Be 'lz64ff'
+    $maps[0].parameters.environmentName.value | Should -Be 'dev'
+  }
+
   It 'recovers the landing zone defaults dev.bicepparam left alone' {
     $expected = [ordered]@{
       spokeAddressPrefix = '10.100.0.0/22'; sessionHostSubnetPrefix = '10.100.0.0/23'; privateEndpointSubnetPrefix = '10.100.2.0/27'
