@@ -146,6 +146,10 @@ Describe 'Resource Graph and REST helpers' {
     $failed = Invoke-RebuildRestRead -Path '/w' -Invoker (Get-SessionResponse @(@{ StatusCode = 500; Content = 'boom' })).Invoker
     $failed.Status | Should -Be 'failed'
     $failed.Error | Should -Be 'HTTP 500: boom'
+    $threw = Invoke-RebuildRestRead -Path 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01' -Invoker { param($u) $null = $u; throw 'Cannot find resource id(audience) for authentication' }
+    $threw.Status | Should -Be 'failed'
+    $threw.Error | Should -Match 'audience'
+    $threw.Complete | Should -BeFalse
     $r.Complete | Should -BeTrue
   }
 
