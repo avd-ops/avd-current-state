@@ -179,9 +179,12 @@ function Get-LzHostPoolMap {
     $lawId = if ($law) { Get-LzLower $law.id } else { '' }
 
     # ---- Core ----
-    if ("$($HostPool.name)" -match '^vdpool-([a-z0-9]{2,8})-(dev|test|prod)(?:-(?:b\d{8}-(?:\d{4}|[a-z0-9]{2,8})))?$') {
+    $lzBudgetName = ''
+    if ("$($HostPool.name)" -match '^vdpool-([a-z0-9]{2,8})-(dev|test|prod)(?:-(b\d{8}-(?:\d{4}|[a-z0-9]{2,8})))?$') {
         $m.namePrefix = Get-LzEntry 'derived' $Matches[1] @($HostPool.id) 'From the landing zone host pool name vdpool-<prefix>-<environment>.'
         $m.environmentName = Get-LzEntry 'derived' $Matches[2] @($HostPool.id) 'From the host pool name.'
+        $lzBaseName = if ($Matches[3]) { "$($Matches[1])-$($Matches[2])-$($Matches[3])" } else { "$($Matches[1])-$($Matches[2])" }
+        $lzBudgetName = "budget-$lzBaseName"
     } else {
         $m.namePrefix = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern; a rebuild needs a prefix chosen."
         $m.environmentName = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern."
@@ -350,6 +353,9 @@ function Get-LzHostPoolMap {
     $m.alertEmailAddresses = Get-LzEntry $(if ($emails.Count) { 'found' } else { 'derived' }) ($emails) @($groups | ForEach-Object { $_.id })
     $budgets = Get-LzRestOf $Rest 'budgets' @()
     $monthly = @($budgets.Items | Where-Object { (Get-RebuildValue $_ 'properties.timeGrain') -eq 'Monthly' })
+    if ($lzBudgetName) {
+        $monthly = @($monthly | Where-Object { (Get-LzLower (Get-RebuildValue $_ 'name')) -eq (Get-LzLower $lzBudgetName) })
+    }
     if ($budgets.Failed -or -not $budgets.Read) {
         $m.monthlyBudgetAmount = Get-LzEntry 'unknown' $null @() 'Budgets were not read (Cost Management needs Reader on the subscription).'
         $m.budgetStartDate = Get-LzEntry 'unknown' $null @() 'Budgets were not read.'
@@ -358,7 +364,11 @@ function Get-LzHostPoolMap {
         $m.budgetStartDate = Get-LzEntry 'derived' '' @() 'No monthly budget.'
     } else {
         $m.monthlyBudgetAmount = Get-LzOne @($monthly | ForEach-Object { [int](Get-RebuildValue $_ 'properties.amount') }) @($monthly | ForEach-Object { $_.id }) 'monthly budgets'
-        $m.budgetStartDate = Get-LzOne @($monthly | ForEach-Object { "$(Get-RebuildValue $_ 'properties.timePeriod.startDate')".Substring(0, [Math]::Min(10, "$(Get-RebuildValue $_ 'properties.timePeriod.startDate')".Length)) }) @() 'budget start dates'
+        $m.budgetStartDate = Get-LzOne @($monthly | ForEach-Object {
+                $sd = Get-RebuildValue $_ 'properties.timePeriod.startDate'
+                if ($sd -is [datetime]) { $sd.ToUniversalTime().ToString('yyyy-MM-dd') }
+                else { "$sd".Substring(0, [Math]::Min(10, "$sd".Length)) }
+            }) @() 'budget start dates'
     }
 
     # ---- Auto shutdown ----
