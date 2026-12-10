@@ -586,7 +586,11 @@ function Invoke-RebuildRestRead {
     $next = $Path
     $stoppedEarly = $false
     for ($page = 0; $page -lt $MaxPages -and $next; $page++) {
-        $response = & $Invoker $next
+        try {
+            $response = & $Invoker $next
+        } catch {
+            return @{ Status = 'failed'; Items = $items.ToArray(); Error = $_.Exception.Message; Complete = $false }
+        }
         $code = if ($response) { [int]$response.StatusCode } else { 0 }
         if ($code -eq 404 -and $page -eq 0) { return @{ Status = 'none'; Items = @(); Error = ''; Complete = $true } }
         if ($code -ne 200) {

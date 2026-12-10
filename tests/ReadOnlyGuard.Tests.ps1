@@ -175,6 +175,11 @@ Describe 'Runtime token and plane helpers' {
     (Get-AvdStateM365 -Invoker $denyInvoker).Status | Should -Be 'unconsented'
     (Get-AvdStatePowerPlatform -Invoker $denyInvoker).Status | Should -Be 'unconsented'
 
+    $throwInvoker = { param($u) $null = $u; throw 'Cannot find resource id(audience) for authentication' }
+    $ppSkipped = Get-AvdStatePowerPlatform -Invoker $throwInvoker
+    $ppSkipped.Status | Should -Be 'skipped'
+    $ppSkipped.Reason | Should -Be 'bap-unavailable'
+
     $okInvoker = { param($u) $null = $u; @{ StatusCode = 200; Content = '{"value":[{"id":"1"}]}' } }
     (Get-AvdStateEntra -Invoker $okInvoker).Status | Should -Be 'collected'
     (Get-AvdStateIntune -Invoker $okInvoker).Status | Should -Be 'collected'
