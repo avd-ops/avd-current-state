@@ -179,6 +179,26 @@ Describe 'Get-LzRebuildMap: the dev landing zone round trip' {
     $maps[0].parameters.environmentName.value | Should -Be 'dev'
   }
 
+  It 'ignores unrelated subscription monthly budgets when mapping landing-zone monthlyBudgetAmount' {
+    $e = Get-DevEstate
+    $hp = $e.Rows['microsoft.desktopvirtualization/hostpools'][0]
+    $hp.name = 'vdpool-lz64ff-dev-b20261123-0039'
+    $hp.id = $hp.id -replace 'vdpool-avdlz-dev$', 'vdpool-lz64ff-dev-b20261123-0039'
+    $e.Rest['budgets'] = @(@{ parentId = $script:sub; status = 'ok'; items = @(
+      (ConvertTo-Row @{ id = "$($script:sub)/providers/Microsoft.Consumption/budgets/standing-a"; name = 'standing-a'; properties = @{ timeGrain = 'Monthly'; amount = 150; timePeriod = @{ startDate = '2026-10-01T00:00:00Z' } } }),
+      (ConvertTo-Row @{ id = "$($script:sub)/providers/Microsoft.Consumption/budgets/standing-b"; name = 'standing-b'; properties = @{ timeGrain = 'Monthly'; amount = 300; timePeriod = @{ startDate = '2026-10-01T00:00:00Z' } } })
+    ) })
+    $noneMap = (Get-LzRebuildMap -Rows $e.Rows -Rest $e.Rest -RoleAssignments $e.Roles -ParameterList $script:params)[0]
+    $noneMap.parameters.monthlyBudgetAmount.status | Should -Be 'derived'
+    $noneMap.parameters.monthlyBudgetAmount.value | Should -Be 0
+
+    $e.Rest['budgets'][0].items += (ConvertTo-Row @{ id = "$($script:sub)/providers/Microsoft.Consumption/budgets/budget-lz64ff-dev-b20261123-0039"; name = 'budget-lz64ff-dev-b20261123-0039'; properties = @{ timeGrain = 'Monthly'; amount = 250; timePeriod = @{ startDate = '2026-11-01T00:00:00Z' } } })
+    $ownMap = (Get-LzRebuildMap -Rows $e.Rows -Rest $e.Rest -RoleAssignments $e.Roles -ParameterList $script:params)[0]
+    $ownMap.parameters.monthlyBudgetAmount.status | Should -Be 'found'
+    $ownMap.parameters.monthlyBudgetAmount.value | Should -Be 250
+    $ownMap.parameters.budgetStartDate.value | Should -Be '2026-11-01'
+  }
+
   It 'recovers the landing zone defaults dev.bicepparam left alone' {
     $expected = [ordered]@{
       spokeAddressPrefix = '10.100.0.0/22'; sessionHostSubnetPrefix = '10.100.0.0/23'; privateEndpointSubnetPrefix = '10.100.2.0/27'
