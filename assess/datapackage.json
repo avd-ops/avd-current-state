@@ -2,8 +2,8 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "4.1.0",
-  "created": "2026-12-09T11:08:25-06:00",
+  "version": "4.2.0",
+  "created": "2026-12-11T19:28:58-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.",
   "licenses": [
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "7fdba3933e051f4f69f78c498dc59de5b1ba44b2",
-    "tag": "v4.1.0",
+    "commit": "c498eed92183eedd4ee66d33e8d23c5255a7e3f5",
+    "tag": "v4.2.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -53,8 +53,8 @@
       "path": "contracts/README.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 7901,
-      "hash": "sha256:e59c263444e9d7d8b562431f3f14a067e08d4b80dcffbcdd37fc68fc7e40d5ca"
+      "bytes": 7970,
+      "hash": "sha256:a82142a5a83ec58510fff190cb8eb6b9ccfdae6b22c1cd5f3f3880128ef3ebbc"
     },
     {
       "name": "cloud-environments",
@@ -204,8 +204,8 @@
       "path": "contracts/examples/assess/security-outputs.example.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 372,
-      "hash": "sha256:21c1b6101ae4f10a5d0b96e56c346f85cb48c257f2ac2297304cf0da341cd5a3",
+      "bytes": 812,
+      "hash": "sha256:058d1eda5d6ac32d20598a8a619ec9a80138dcabb409d627d17739b7ced914eb",
       "schemaString": "avd-security-outputs/v1",
       "jsonSchema": "contracts/schemas/security-outputs.schema.json"
     },
@@ -214,8 +214,8 @@
       "path": "contracts/examples/assess/security-posture.example.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 1574,
-      "hash": "sha256:f8b384bd8f1f9764ed8562b2da9cd64417895431917364797c93ae9063db900d",
+      "bytes": 2222,
+      "hash": "sha256:15c8ad7477a5520e8388278bafdcc173f5e97f0b1761b1ba159b345f7f0ef65d",
       "schemaString": "avd-security-posture/v1",
       "jsonSchema": "contracts/schemas/security-posture.schema.json"
     },
@@ -293,8 +293,8 @@
       "path": "contracts/fact-register.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 90892,
-      "hash": "sha256:19bb33fa2b1288971b8b38166bd0a9adf3f7c826cb1cc2ac783d2e4da63af65c",
+      "bytes": 94392,
+      "hash": "sha256:173b6d680aad76e26043e08099091b59f1cd67d7559026357964f83ad5aec0d6",
       "schemaString": "avd-fact-register/v1",
       "jsonSchema": "contracts/schemas/fact-register.schema.json",
       "idPaths": [
@@ -407,8 +407,8 @@
       "path": "contracts/schemas/current-state-facts.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 29136,
-      "hash": "sha256:dbc15c3c3a78970e52cc08744a1c3bd68dee21d117815a98aa2c32c3558dd4c9"
+      "bytes": 31355,
+      "hash": "sha256:7a8e9492128ee7b2cecf1177a4c2bd04b024229b00f2d0b1da20b7d9bcaa9608"
     },
     {
       "name": "schema-fact-register",
@@ -503,16 +503,16 @@
       "path": "contracts/schemas/security-outputs.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 1391,
-      "hash": "sha256:e4201cec9442bb1f0153bd16748c12a48c06e3a0110451027cb5c12049fdcd81"
+      "bytes": 2618,
+      "hash": "sha256:12ec58768a798349d1a143949fee85af59eb69d23e75691f08ec27395be97c38"
     },
     {
       "name": "schema-security-posture",
       "path": "contracts/schemas/security-posture.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 1879,
-      "hash": "sha256:66af2c0527dffb950883f72b0e937eefdcc74ec9e72d3de74b2710c4fc393693"
+      "bytes": 2815,
+      "hash": "sha256:374fe587f9a85fbdb40771b5c420a2003dd28f1bec5269daf81de6d17e5b6ef0"
     },
     {
       "name": "schema-source-inventory",

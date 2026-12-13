@@ -300,6 +300,52 @@ function Read-RebuildEvidence {
     foreach ($r in $evidence.Reads) {
         $script:RebuildReads.Add([pscustomobject]@{ Subscription = $SubscriptionId; Read = $r.Read; Source = $r.Source; Items = $r.Items; Status = $r.Status; Error = $r.Error })
     }
+    $wsRows = if ($rows.ContainsKey('microsoft.operationalinsights/workspaces')) { @($rows['microsoft.operationalinsights/workspaces']) } else { @() }
+    $solRows = if ($rows.ContainsKey('microsoft.operationsmanagement/solutions')) { @($rows['microsoft.operationsmanagement/solutions']) } else { @() }
+    $siemCloud = 'commercial'
+    $cloudVar = Get-Variable -Name Cloud -ErrorAction SilentlyContinue
+    if ($null -ne $cloudVar -and "$($cloudVar.Value)" -in @('commercial', 'usgov')) { $siemCloud = "$($cloudVar.Value)" }
+    $kqlInvoker = $null
+    if (@($wsRows).Count -gt 0 -and (Get-Command Get-AzAccessToken -ErrorAction SilentlyContinue)) {
+        $laEnv = Resolve-AvdCloudEnvironment -Cloud $siemCloud
+        $laAudience = ("$(Get-RebuildValue $laEnv 'logAnalyticsApiHost' 'https://api.loganalytics.io')" -replace '/+$', '')
+        if ($laAudience -notmatch '^https?://') { $laAudience = "https://$laAudience" }
+        $kqlToken = $null
+        try {
+            $tokObj = Get-AzAccessToken -ResourceUrl $laAudience -ErrorAction Stop
+            if ($tokObj.Token -is [System.Security.SecureString]) {
+                $kqlToken = (New-Object System.Net.NetworkCredential('', $tokObj.Token)).Password
+            } elseif ($tokObj.Token) {
+                $kqlToken = "$($tokObj.Token)"
+            }
+        } catch {
+            Write-Log "  Log Analytics token unavailable for _LogOperation query: $($_.Exception.Message)" -Level WARN
+        }
+        if ($kqlToken) {
+            $kqlInvoker = {
+                param($laBase, $custId, $kqlQuery)
+                $hdr = @{ Authorization = "Bearer $kqlToken"; 'Content-Type' = 'application/json' }
+                $payload = (@{ query = $kqlQuery } | ConvertTo-Json -Compress)
+                try {
+                    $r = Invoke-RestMethod -Method POST -Uri "$laBase/v1/workspaces/$custId/query" -Headers $hdr -Body $payload -ErrorAction Stop
+                    return @{ StatusCode = 200; Content = ($r | ConvertTo-Json -Depth 12 -Compress) }
+                } catch {
+                    return @{ StatusCode = 500; Content = $_.Exception.Message }
+                }
+            }
+        }
+    }
+    $billingPost = {
+        param($acctName, $body)
+        $r = Invoke-AzRestMethod -Method POST -Path "/providers/Microsoft.Billing/billingAccounts/$acctName/providers/Microsoft.CostManagement/query?api-version=2023-11-01" -Payload ($body | ConvertTo-Json -Depth 10 -Compress)
+        @{ StatusCode = $r.StatusCode; Content = $r.Content }
+    }
+    if (@($wsRows).Count -gt 0 -or @($solRows).Count -gt 0) {
+        $siemRuntime = Get-AvdSiemRuntimeTelemetry -SubscriptionId $SubscriptionId -WorkspaceRows $wsRows -RestEvidence $evidence.Rest `
+            -Solutions $solRows -Cloud $siemCloud -KqlInvoker $kqlInvoker -RestInvoker $rest -BillingPostInvoker $billingPost -Log $log
+        $writtenSiem = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'siem-runtime.json')) -Data $siemRuntime -Label 'siem-runtime'
+        $script:RebuildRest['siem-runtime'] = if ($null -ne $writtenSiem) { @($writtenSiem) } else { @() }
+    }
     return $rows
 }
 

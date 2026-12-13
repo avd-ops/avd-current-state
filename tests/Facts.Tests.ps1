@@ -544,4 +544,63 @@ Describe 'avd_current_state_facts.ps1' {
     $repWarn = (Get-Content (Get-ChildItem $outWarn -Filter 'avd-assessment-*').FullName -Raw) | ConvertFrom-Json
     ($repWarn.results | Where-Object check -eq 'asm-gpu-graphics-diagnostics').outcome | Should -Be 'warn'
   }
+
+  It 'collects near-zero SIEM C11 fields (workspace cap, _LogOperation, billing headroom, alerts, lake isolation) without leaking names' {
+    $dir = Join-Path $TestDrive 'nz-siem'
+    $pkg = New-TestCollector $dir -Stamp '20261212T090000'
+    $subDir = Join-Path $pkg 'Contoso_Production'
+    $wsId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.OperationalInsights/workspaces/law-contoso"
+    $lakeId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.Storage/storageAccounts/stcontosolake"
+    Write-TestJson "$subDir/storage-accounts.json" @(
+      @{ StorageAccountName = 'stcontosoprofiles'; Location = 'eastus2'; Kind = 'FileStorage'; SkuName = 'Premium_LRS'
+         EnableHttpsOnly = $true; MinimumTlsVersion = 'TLS1_2'; AllowBlobPublicAccess = $false; NetworkRuleDefaultAction = 'Deny'; LargeFileShares = 'Enabled'; Id = $script:stId }
+      @{ StorageAccountName = 'stcontosolake'; Location = 'eastus2'; Kind = 'StorageV2'; SkuName = 'Standard_LRS'
+         EnableHttpsOnly = $true; MinimumTlsVersion = 'TLS1_2'; AllowBlobPublicAccess = $false; NetworkRuleDefaultAction = 'Deny'; LargeFileShares = 'Disabled'; Id = $lakeId }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.storage-storageaccounts.json" @(
+      @{ id = $script:stId; name = 'stcontosoprofiles'; properties = @{ allowSharedKeyAccess = $false; networkAcls = @{ defaultAction = 'Deny'; bypass = 'None' } } }
+      @{ id = $lakeId; name = 'stcontosolake'; properties = @{ allowSharedKeyAccess = $false; networkAcls = @{ defaultAction = 'Deny'; bypass = 'AzureServices' } } }
+    )
+    Write-TestJson "$subDir/rebuild/rest/storage-blob-diagnostic-settings.json" @(
+      @{ parentId = $lakeId; status = 'ok'; items = @(@{ id = "$lakeId/blobServices/default/providers/Microsoft.Insights/diagnosticSettings/diag-loop"; name = 'diag-loop'; properties = @{ storageAccountId = $lakeId; logs = @(@{ category = 'StorageWrite'; enabled = $true }) } }) }
+    )
+    Write-TestJson "$subDir/rebuild/rest/blob-containers.json" @(
+      @{ parentId = $lakeId; status = 'ok'; items = @(@{ name = 'raw-logs'; properties = @{ hasImmutabilityPolicy = $true; immutabilityPolicy = @{ state = 'Locked' } } }) }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.operationalinsights-workspaces.json" @(
+      @{ id = $wsId; name = 'law-contoso'; properties = @{ customerId = '2f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'; retentionInDays = 31; workspaceCapping = @{ dailyQuotaGb = 0.05 } } }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.operationsmanagement-solutions.json" @()
+    Write-TestJson "$subDir/rebuild/rest/siem-runtime.json" @(
+      @{ parentId = "/subscriptions/$($script:subId)"; status = 'ok'; items = @(@{ quotaSaturatedEvents = 2; billingAccountHeadroomStatus = 'warning-unverified-billing-read'; sentinelEnabled = $false; defenderPortalLinked = $false; sentinelDataLakeAttached = $false }) }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.insights-activitylogalerts.json" @(
+      @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.Insights/activityLogAlerts/al-contoso-sec"; name = 'al-contoso-sec'; properties = @{ enabled = $true; condition = @{ allOf = @(@{ field = 'category'; equals = 'Security' }) } } }
+      @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.Insights/activityLogAlerts/al-contoso-sh"; name = 'al-contoso-sh'; properties = @{ enabled = $true; condition = @{ allOf = @(@{ field = 'category'; equals = 'ServiceHealth' }) } } }
+    )
+
+    $out = Join-Path $TestDrive 'out-nz-siem'
+    $r = Invoke-Facts -Packages $dir -Key $script:key -Out $out
+    $errs = $null
+    Test-Json -Json $r.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    foreach ($s in ($script:secrets + @('stcontosolake', 'diag-loop', 'al-contoso-sec', 'al-contoso-sh'))) {
+      $r.Text | Should -Not -Match ([regex]::Escape($s))
+    }
+    $sub = $r.Data.subscriptions[0]
+    $sub.logAnalytics.dailyQuotaGb | Should -Be 0.05
+    $sub.logAnalytics.quotaSaturatedEvents | Should -Be 2
+    $sub.logAnalytics.billingAccountHeadroomStatus | Should -Be 'warning-unverified-billing-read'
+    $sub.logAnalytics.sentinelEnabled | Should -BeFalse
+    $sub.logAnalytics.defenderPortalLinked | Should -BeFalse
+    $sub.logAnalytics.sentinelDataLakeAttached | Should -BeFalse
+    $sub.monitoring.activityLogAlerts | Should -Be 2
+    $sub.monitoring.serviceHealthAlerts | Should -Be 1
+    $sub.monitoring.alerts | Should -Be 2
+    $sub.monitoring.diagnostics | Should -Be 1
+    $lake = $sub.storageAccounts[1]
+    $lake.sharedKeyAccess | Should -BeFalse
+    $lake.trustedServicesBypass | Should -BeTrue
+    $lake.selfTargetingDiagnostics | Should -BeTrue
+    $lake.hasLockedImmutability | Should -BeTrue
+  }
 }

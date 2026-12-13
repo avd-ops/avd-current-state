@@ -962,6 +962,127 @@
       "evidences": []
     },
     {
+      "id": "c11.logAnalytics.dailyQuotaGb",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/dailyQuotaGb",
+      "grain": "subscription",
+      "unit": "GB",
+      "privacy": "measure",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.quotaSaturatedEvents",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/quotaSaturatedEvents",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.billingAccountHeadroomStatus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/billingAccountHeadroomStatus",
+      "grain": "subscription",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.sentinelEnabled",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/sentinelEnabled",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.defenderPortalLinked",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/defenderPortalLinked",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.sentinelDataLakeAttached",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/sentinelDataLakeAttached",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.monitoring.activityLogAlerts",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/monitoring/activityLogAlerts",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.sharedKeyAccess",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/sharedKeyAccess",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.trustedServicesBypass",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/trustedServicesBypass",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.selfTargetingDiagnostics",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/selfTargetingDiagnostics",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.hasLockedImmutability",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/hasLockedImmutability",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": []
+    },
+    {
       "id": "c11.network.bastionHosts",
       "tier": "azure",
       "contract": "C11",
