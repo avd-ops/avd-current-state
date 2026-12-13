@@ -524,6 +524,57 @@ function Get-SubscriptionFact {
         }
         $hpGraphicsDiag[$parentId] = $hasGfxDiag
     }
+    $diagCheckedForSt = @{}
+    $selfLoopBySt = @{}
+    $storageDiagItemCount = 0
+    $hasAnyStorageDiagFile = $false
+    foreach ($diagRel in @('rest/storage-blob-diagnostic-settings.json', 'rest/storage-account-diagnostic-settings.json', 'rest/storage-diagnostic-settings.json')) {
+        $diagPath = Join-Path $rebuild $diagRel
+        if (-not (Test-Path -LiteralPath $diagPath)) { continue }
+        $hasAnyStorageDiagFile = $true
+        foreach ($read in @(Read-JsonFile -Path $diagPath)) {
+            $parentId = "$(Get-Prop $read 'parentId' '')".ToLowerInvariant()
+            if (-not $parentId) { continue }
+            $status = "$(Get-Prop $read 'status' 'ok')"
+            if ($status -in @('ok', 'none')) { $diagCheckedForSt[$parentId] = $true }
+            if ($status -ne 'ok') { continue }
+            foreach ($dsItem in @(Get-Prop $read 'items' @())) {
+                $storageDiagItemCount++
+                Add-KnownName (Get-Prop $dsItem 'name')
+                Add-KnownName (Get-Prop $dsItem 'id')
+                $targetSaId = "$(Get-PathValue $dsItem 'properties.storageAccountId' '')".Trim().ToLowerInvariant()
+                if ($targetSaId -eq $parentId) {
+                    $logsCfg = @(Get-PathValue $dsItem 'properties.logs' @())
+                    $metricsCfg = @(Get-PathValue $dsItem 'properties.metrics' @())
+                    $hasEnabledSink = (@($logsCfg | Where-Object { Test-True (Get-Prop $_ 'enabled') }).Count -gt 0) -or (@($metricsCfg | Where-Object { Test-True (Get-Prop $_ 'enabled') }).Count -gt 0)
+                    if ($hasEnabledSink -or ($logsCfg.Count -eq 0 -and $metricsCfg.Count -eq 0)) {
+                        $selfLoopBySt[$parentId] = $true
+                    }
+                }
+            }
+        }
+    }
+    $containersCheckedForSt = @{}
+    $lockedWormBySt = @{}
+    $containersPath = Join-Path $rebuild 'rest/blob-containers.json'
+    if (Test-Path -LiteralPath $containersPath) {
+        foreach ($read in @(Read-JsonFile -Path $containersPath)) {
+            $parentId = "$(Get-Prop $read 'parentId' '')".ToLowerInvariant()
+            if (-not $parentId) { continue }
+            $status = "$(Get-Prop $read 'status' 'ok')"
+            if ($status -in @('ok', 'none')) { $containersCheckedForSt[$parentId] = $true }
+            if ($status -ne 'ok') { continue }
+            foreach ($cItem in @(Get-Prop $read 'items' @())) {
+                Add-KnownName (Get-Prop $cItem 'name')
+                Add-KnownName (Get-Prop $cItem 'id')
+                $hasImp = Test-True (Get-PathValue $cItem 'properties.hasImmutabilityPolicy')
+                $impState = "$(Get-PathValue $cItem 'properties.immutabilityPolicy.state' '')".ToLowerInvariant()
+                if (($hasImp -and $impState -ne 'unlocked') -or $impState -eq 'locked') {
+                    $lockedWormBySt[$parentId] = $true
+                }
+            }
+        }
+    }
     $pricingFile = Join-Path $rebuild 'resources/microsoft.security-pricings.json'
     $defenderPlans = $null
     if (Test-Path -LiteralPath $pricingFile) {
@@ -1014,6 +1065,27 @@ function Get-SubscriptionFact {
             if ($rbById.ContainsKey($stId)) {
                 $source = "$(Get-PathValue $rbById[$stId] 'properties.azureFilesIdentityBasedAuthentication.directoryServiceOptions' 'None')"
                 $st.filesIdentity = $(if ($source -in @('AADKERB', 'AD', 'AADDS', 'None')) { $source } else { 'other' })
+                $rawSharedKey = Get-PathValue $rbById[$stId] 'properties.allowSharedKeyAccess'
+                if ($null -ne $rawSharedKey) {
+                    $st.sharedKeyAccess = (Test-True $rawSharedKey)
+                }
+                $netAcls = Get-PathValue $rbById[$stId] 'properties.networkAcls'
+                if ($null -ne $netAcls) {
+                    $bypassVal = "$(Get-Prop $netAcls 'bypass' '')"
+                    $st.trustedServicesBypass = ($bypassVal -match '(?i)\bAzureServices\b')
+                }
+            }
+            if ($hasAnyStorageDiagFile -and $diagCheckedForSt.ContainsKey($stId)) {
+                $st.selfTargetingDiagnostics = [bool]$selfLoopBySt.ContainsKey($stId)
+            }
+            $acctWorm = if ($rbById.ContainsKey($stId)) { Get-PathValue $rbById[$stId] 'properties.immutableStorageWithVersioning' } else { $null }
+            if ($containersCheckedForSt.ContainsKey($stId) -or $null -ne $acctWorm) {
+                $acctLocked = $false
+                if ($null -ne $acctWorm -and (Test-True (Get-PathValue $acctWorm 'enabled'))) {
+                    $acctState = "$(Get-PathValue $acctWorm 'immutabilityPolicy.state' '')".ToLowerInvariant()
+                    if ($acctState -ne 'unlocked') { $acctLocked = $true }
+                }
+                $st.hasLockedImmutability = [bool]($lockedWormBySt.ContainsKey($stId) -or $acctLocked)
             }
             if ($hasBackupItems) {
                 if ($backupStById.ContainsKey($stId)) {
@@ -1050,6 +1122,160 @@ function Get-SubscriptionFact {
         $counts[$key] = $ds[$n].Count
     }
 
+    $laFact = [ordered]@{
+        total         = $ds['log-analytics-workspaces'].Count
+        retentionDays = Get-CountMap @($ds['log-analytics-workspaces'] | ForEach-Object { Get-Prop $_ 'RetentionDays' }) '^[0-9]{1,5}$'
+    }
+    $laRebuildFile = Join-Path $rebuild 'resources/microsoft.operationalinsights-workspaces.json'
+    if (Test-Path -LiteralPath $laRebuildFile) {
+        $maxQuotaGb = $null
+        $hasCapping = $false
+        foreach ($wsRow in @(Read-JsonFile -Path $laRebuildFile)) {
+            Add-KnownName (Get-Prop $wsRow 'name')
+            Add-KnownName (Get-Prop $wsRow 'id')
+            $capObj = Get-PathValue $wsRow 'properties.workspaceCapping'
+            if ($null -ne $capObj) {
+                $hasCapping = $true
+                $dq = Get-Prop $capObj 'dailyQuotaGb'
+                if ($null -ne $dq -and "$dq" -ne '' -and [double]$dq -ge 0) {
+                    if ($null -eq $maxQuotaGb -or [double]$dq -gt $maxQuotaGb) { $maxQuotaGb = [double]$dq }
+                }
+            }
+        }
+        if ($hasCapping) { $laFact.dailyQuotaGb = $maxQuotaGb }
+    }
+    $solFile = Join-Path $rebuild 'resources/microsoft.operationsmanagement-solutions.json'
+    $sentinelOnboardFile = Join-Path $rebuild 'rest/sentinel-onboarding-states.json'
+    $sentinelSettingsFile = Join-Path $rebuild 'rest/sentinel-settings.json'
+    $siemRuntimeFile = Join-Path $rebuild 'rest/siem-runtime.json'
+    $hasSentinelSignal = (Test-Path -LiteralPath $solFile) -or (Test-Path -LiteralPath $sentinelOnboardFile)
+    $sentinelEnabled = $false
+    if (Test-Path -LiteralPath $solFile) {
+        foreach ($sol in @(Read-JsonFile -Path $solFile)) {
+            Add-KnownName (Get-Prop $sol 'name')
+            Add-KnownName (Get-Prop $sol 'id')
+            if ("$(Get-PathValue $sol 'plan.product' '')" -match '(?i)SecurityInsights' -or "$(Get-Prop $sol 'name' '')" -match '(?i)^SecurityInsights\(') {
+                $sentinelEnabled = $true
+            }
+        }
+    }
+    if (Test-Path -LiteralPath $sentinelOnboardFile) {
+        foreach ($read in @(Read-JsonFile -Path $sentinelOnboardFile)) {
+            if ("$(Get-Prop $read 'status' '')" -eq 'ok') {
+                foreach ($item in @(Get-Prop $read 'items' @())) {
+                    Add-KnownName (Get-Prop $item 'name')
+                    Add-KnownName (Get-Prop $item 'id')
+                }
+                if (@(Get-Prop $read 'items' @()).Count -gt 0) { $sentinelEnabled = $true }
+            }
+        }
+    }
+    $defLinked = $null
+    $lakeAttached = $null
+    if (Test-Path -LiteralPath $sentinelSettingsFile) {
+        foreach ($read in @(Read-JsonFile -Path $sentinelSettingsFile)) {
+            if ("$(Get-Prop $read 'status' '')" -ne 'ok') { continue }
+            foreach ($item in @(Get-Prop $read 'items' @())) {
+                Add-KnownName (Get-Prop $item 'name')
+                Add-KnownName (Get-Prop $item 'id')
+                $kind = "$(Get-Prop $item 'kind' '')"
+                $isEnabled = Get-PathValue $item 'properties.isEnabled'
+                if ($kind -match '(?i)(UnifiedPortal|DefenderPortal|Defender)' -and "$isEnabled".ToLowerInvariant() -ne 'false') { $defLinked = $true }
+                if ($kind -match '(?i)DataLake' -and "$isEnabled".ToLowerInvariant() -ne 'false') { $lakeAttached = $true }
+            }
+        }
+    }
+    if (Test-Path -LiteralPath $siemRuntimeFile) {
+        $hasQuotaSat = $false
+        $quotaSatTotal = 0
+        $headroomVal = $null
+        foreach ($read in @(Read-JsonFile -Path $siemRuntimeFile)) {
+            if ("$(Get-Prop $read 'status' '')" -ne 'ok') { continue }
+            foreach ($item in @(Get-Prop $read 'items' @())) {
+                $qSat = Get-Prop $item 'quotaSaturatedEvents'
+                if ($null -ne $qSat) { $hasQuotaSat = $true; $quotaSatTotal += [int]$qSat }
+                $hb = "$(Get-Prop $item 'billingAccountHeadroomStatus' '')"
+                if ($hb -in @('ok', 'warning-unverified-billing-read', 'exceeded')) {
+                    if ($hb -eq 'exceeded') { $headroomVal = 'exceeded' }
+                    elseif ($hb -eq 'warning-unverified-billing-read' -and $headroomVal -ne 'exceeded') { $headroomVal = 'warning-unverified-billing-read' }
+                    elseif ($null -eq $headroomVal) { $headroomVal = 'ok' }
+                }
+                $se = Get-OptionalBool (Get-Prop $item 'sentinelEnabled')
+                if ($null -ne $se) {
+                    $hasSentinelSignal = $true
+                    if ($se) { $sentinelEnabled = $true }
+                }
+                $dl = Get-OptionalBool (Get-Prop $item 'defenderPortalLinked')
+                if ($null -ne $dl) { $defLinked = if ($null -eq $defLinked) { $dl } else { $defLinked -or $dl } }
+                $sl = Get-OptionalBool (Get-Prop $item 'sentinelDataLakeAttached')
+                if ($null -ne $sl) { $lakeAttached = if ($null -eq $lakeAttached) { $sl } else { $lakeAttached -or $sl } }
+            }
+        }
+        if ($hasQuotaSat) { $laFact.quotaSaturatedEvents = [int]$quotaSatTotal }
+        if ($null -ne $headroomVal) { $laFact.billingAccountHeadroomStatus = $headroomVal }
+    }
+    if ($null -ne $defLinked) { $laFact.defenderPortalLinked = [bool]$defLinked }
+    if ($null -ne $lakeAttached) { $laFact.sentinelDataLakeAttached = [bool]$lakeAttached }
+    if ($hasSentinelSignal) { $laFact.sentinelEnabled = [bool]$sentinelEnabled }
+
+    $monitoringFact = [ordered]@{}
+    $actAlertFile = Join-Path $rebuild 'resources/microsoft.insights-activitylogalerts.json'
+    $sqRuleFile = Join-Path $rebuild 'resources/microsoft.insights-scheduledqueryrules.json'
+    $subDiagFile = Join-Path $rebuild 'rest/subscription-diagnostic-settings.json'
+    $genDiagFile = Join-Path $rebuild 'rest/diagnostic-settings.json'
+    $hasActAlerts = Test-Path -LiteralPath $actAlertFile
+    $hasSqRules = Test-Path -LiteralPath $sqRuleFile
+    $actCount = 0
+    $shCount = 0
+    $sqCount = 0
+    if ($hasActAlerts) {
+        foreach ($ar in @(Read-JsonFile -Path $actAlertFile)) {
+            Add-KnownName (Get-Prop $ar 'name')
+            Add-KnownName (Get-Prop $ar 'id')
+            $en = Get-PathValue $ar 'properties.enabled'
+            if ($null -ne $en -and "$en".ToLowerInvariant() -eq 'false') { continue }
+            $actCount++
+            $isSh = $false
+            foreach ($cond in @(Get-PathValue $ar 'properties.condition.allOf' @())) {
+                if ("$(Get-Prop $cond 'field' '')" -match '(?i)^category$' -and "$(Get-Prop $cond 'equals' '')" -match '(?i)^ServiceHealth$') {
+                    $isSh = $true
+                }
+            }
+            if ($isSh) { $shCount++ }
+        }
+        $monitoringFact.activityLogAlerts = [int]$actCount
+        $monitoringFact.serviceHealthAlerts = [int]$shCount
+    }
+    if ($hasSqRules) {
+        foreach ($qr in @(Read-JsonFile -Path $sqRuleFile)) {
+            Add-KnownName (Get-Prop $qr 'name')
+            Add-KnownName (Get-Prop $qr 'id')
+            $en = Get-PathValue $qr 'properties.enabled'
+            if ($null -ne $en -and "$en".ToLowerInvariant() -eq 'false') { continue }
+            $sqCount++
+        }
+    }
+    if ($hasActAlerts -or $hasSqRules) {
+        $monitoringFact.alerts = [int]($actCount + $sqCount)
+    }
+    $hasGenDiag = Test-Path -LiteralPath $genDiagFile
+    $hasSubDiag = Test-Path -LiteralPath $subDiagFile
+    if ($hasGenDiag -or $hasSubDiag -or $hasAnyStorageDiagFile) {
+        $totalDiag = $storageDiagItemCount
+        foreach ($df in @($genDiagFile, $subDiagFile)) {
+            if (-not (Test-Path -LiteralPath $df)) { continue }
+            foreach ($read in @(Read-JsonFile -Path $df)) {
+                if ("$(Get-Prop $read 'status' 'ok')" -ne 'ok') { continue }
+                foreach ($di in @(Get-Prop $read 'items' @())) {
+                    $totalDiag++
+                    Add-KnownName (Get-Prop $di 'name')
+                    Add-KnownName (Get-Prop $di 'id')
+                }
+            }
+        }
+        $monitoringFact.diagnostics = [int]$totalDiag
+    }
+
     $result = [ordered]@{
         id              = Get-Pseudonym 'sub' $SubscriptionId
         collectedUtc    = $CollectedUtc
@@ -1080,10 +1306,7 @@ function Get-SubscriptionFact {
             softDelete      = @($ds['key-vaults'] | Where-Object { Test-True (Get-Prop $_ 'EnableSoftDelete') }).Count
             purgeProtection = @($ds['key-vaults'] | Where-Object { Test-True (Get-Prop $_ 'EnablePurgeProtection') }).Count
         }
-        logAnalytics    = [ordered]@{
-            total         = $ds['log-analytics-workspaces'].Count
-            retentionDays = Get-CountMap @($ds['log-analytics-workspaces'] | ForEach-Object { Get-Prop $_ 'RetentionDays' }) '^[0-9]{1,5}$'
-        }
+        logAnalytics    = $laFact
         policy          = [ordered]@{
             assignments  = $ds['policy-assignments'].Count
             doNotEnforce = @($ds['policy-assignments'] | Where-Object { "$(Get-Prop $_ 'EnforcementMode' '')" -eq 'DoNotEnforce' }).Count
@@ -1093,6 +1316,7 @@ function Get-SubscriptionFact {
             objectTypes = Get-CountMap @($ds['role-assignments'] | ForEach-Object { Get-Prop $_ 'ObjectType' }) '^[A-Za-z]{2,40}$'
         }
     }
+    if ($monitoringFact.Count -gt 0) { $result.monitoring = $monitoringFact }
     if ($hasAzureLocalData) {
         $result.azureLocal = [ordered]@{
             clusters                       = [int]@($hciClusters).Count

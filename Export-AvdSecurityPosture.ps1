@@ -221,6 +221,82 @@ else {
     }
 }
 
+# 7. Optional Near-Zero SIEM posture checks (emitted only when new C11 SIEM fields are collected)
+$nearZeroSiemSummary = $null
+$laEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'logAnalytics' } | Where-Object { $null -ne $_ })
+$stEntries = @($subs | ForEach-Object { @(Get-FactProp -Obj $_ -Name 'storageAccounts' -Default @()) } | Where-Object { $null -ne $_ })
+$monEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'monitoring' } | Where-Object { $null -ne $_ })
+
+$hasSiemTelemetry = (
+    (@($laEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'dailyQuotaGb') -or $null -ne (Get-FactProp -Obj $_ -Name 'quotaSaturatedEvents') -or $null -ne (Get-FactProp -Obj $_ -Name 'billingAccountHeadroomStatus') }).Count -gt 0) -or
+    (@($stEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'selfTargetingDiagnostics') -or $null -ne (Get-FactProp -Obj $_ -Name 'sharedKeyAccess') }).Count -gt 0) -or
+    (@($monEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'activityLogAlerts') }).Count -gt 0)
+)
+
+if ($hasSiemTelemetry) {
+    $quotaSatCount = 0
+    $maxQuota = $null
+    $headroomStatus = 'ok'
+    $sentinelOn = $false
+    $defenderLinked = $false
+    $dataLakeOn = $false
+    foreach ($la in $laEntries) {
+        $qSat = Get-FactProp -Obj $la -Name 'quotaSaturatedEvents'
+        $dq = Get-FactProp -Obj $la -Name 'dailyQuotaGb'
+        $hb = Get-FactProp -Obj $la -Name 'billingAccountHeadroomStatus'
+        if ($null -ne $qSat) { $quotaSatCount += [int]$qSat }
+        if ($null -ne $dq -and ($null -eq $maxQuota -or [double]$dq -gt $maxQuota)) { $maxQuota = [double]$dq }
+        if ($hb -eq 'exceeded') { $headroomStatus = 'exceeded' }
+        elseif ($hb -eq 'warning-unverified-billing-read' -and $headroomStatus -ne 'exceeded') { $headroomStatus = 'warning-unverified-billing-read' }
+        if ($true -eq (Get-FactProp -Obj $la -Name 'sentinelEnabled' -Default $false)) { $sentinelOn = $true }
+        if ($true -eq (Get-FactProp -Obj $la -Name 'defenderPortalLinked' -Default $false)) { $defenderLinked = $true }
+        if ($true -eq (Get-FactProp -Obj $la -Name 'sentinelDataLakeAttached' -Default $false)) { $dataLakeOn = $true }
+    }
+
+    $selfLoop = (@($stEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'selfTargetingDiagnostics' -Default $false) }).Count -gt 0)
+    $sharedKeyOn = (@($stEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'sharedKeyAccess' -Default $false) }).Count -gt 0)
+    $alertTotal = 0
+    foreach ($m in $monEntries) {
+        $ac = Get-FactProp -Obj $m -Name 'activityLogAlerts'
+        if ($null -ne $ac) { $alertTotal += [int]$ac }
+    }
+
+    $nearZeroSiemSummary = [ordered]@{
+        sentinelEnabled              = $sentinelOn
+        defenderPortalLinked         = $defenderLinked
+        sentinelDataLakeAttached     = $dataLakeOn
+        dailyQuotaGb                 = if ($null -ne $maxQuota) { $maxQuota } else { 0.0 }
+        quotaSaturatedDetected       = ($quotaSatCount -gt 0)
+        billingAccountHeadroomStatus = $headroomStatus
+        activityLogAlertCount        = $alertTotal
+        lakeSelfLoggingDetected      = $selfLoop
+    }
+
+    if ($quotaSatCount -gt 0) {
+        $checks += (Format-PostureItem -Id 'sec-siem-quota-saturation' -AssessCheckId '' -Pillar 'operations' -Status 'fail' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message "Log Analytics workspace hit dailyQuotaGb saturation ($quotaSatCount _LogOperation events)." -RemediationHint 'Inspect ingested tables or raise dailyQuotaGb within the billing-account 5 GB/mo headroom.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-siem-quota-saturation' -AssessCheckId '' -Pillar 'operations' -Status 'pass' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Zero _LogOperation daily quota saturation events observed.')
+    }
+
+    if ($selfLoop -or $sharedKeyOn) {
+        $checks += (Format-PostureItem -Id 'sec-siem-cold-lake-isolation' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Cold-lake storage has sharedKeyAccess enabled or a self-targeting diagnostic setting.' -RemediationHint 'Disable allowSharedKeyAccess and remove self-targeting StorageRead/Write/Delete diagnostics.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-siem-cold-lake-isolation' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Cold-lake storage enforces sharedKeyAccess=false with zero self-targeting diagnostic settings.')
+    }
+
+    if ($headroomStatus -eq 'exceeded') {
+        $checks += (Format-PostureItem -Id 'sec-siem-billing-headroom' -AssessCheckId '' -Pillar 'cost' -Status 'fail' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Billing-account PAYG Log Analytics ingestion exceeds the 5 GB/mo free allowance.' -RemediationHint 'Lower dailyQuotaGb or register explicit go batch budget approval.')
+    }
+    elseif ($headroomStatus -eq 'warning-unverified-billing-read') {
+        $checks += (Format-PostureItem -Id 'sec-siem-billing-headroom' -AssessCheckId '' -Pillar 'cost' -Status 'warn' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Billing Account Reader access unavailable; 5 GB/mo PAYG headroom unverified.' -RemediationHint 'Lower dailyQuotaGb to 0.02 or grant read-only Billing Account Reader for preflight.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-siem-billing-headroom' -AssessCheckId '' -Pillar 'cost' -Status 'pass' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Billing-account PAYG Log Analytics headroom is within the 5 GB/mo allowance.')
+    }
+}
+
 $passCount = @($checks | Where-Object { $_.status -eq 'pass' }).Count
 $warnCount = @($checks | Where-Object { $_.status -eq 'warn' }).Count
 $failCount = @($checks | Where-Object { $_.status -eq 'fail' }).Count
@@ -238,6 +314,9 @@ $report = [ordered]@{
         unknown = $unknownCount
     }
     checks    = $checks
+}
+if ($null -ne $nearZeroSiemSummary) {
+    $report.nearZeroSiem = $nearZeroSiemSummary
 }
 
 if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {

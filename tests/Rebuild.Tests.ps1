@@ -504,3 +504,33 @@ Describe 'Multi-plane rebuild blueprint completeness' {
     $safe.Object.token | Should -Be '[removed]'
   }
 }
+
+Describe 'Near-Zero SIEM runtime collector helper' {
+  It 'queries _LogOperation on usgov endpoint, checks billing headroom, and degrades cleanly on 403' {
+    $seenUris = [System.Collections.Generic.List[string]]::new()
+    $wsRows = @([pscustomobject]@{
+      id         = "/subscriptions/$($script:subId)/resourceGroups/rg-avd/providers/Microsoft.OperationalInsights/workspaces/law-avd"
+      properties = [pscustomobject]@{
+        customerId       = '2f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'
+        workspaceCapping = [pscustomobject]@{ dailyQuotaGb = 0.05 }
+      }
+    })
+    $kql = {
+      param($laBase, $custId, $q)
+      $seenUris.Add("$laBase/v1/workspaces/$custId/query")
+      return @{ StatusCode = 200; Content = '{"tables":[{"rows":[[4]]}]}' }
+    }
+    $rest403 = { param($p) @{ StatusCode = 403; Content = '{"error":{"code":"AuthorizationFailed"}}' } }
+    $resNoBilling = Get-AvdSiemRuntimeTelemetry -SubscriptionId $script:subId -WorkspaceRows $wsRows -Cloud 'usgov' -KqlInvoker $kql -RestInvoker $rest403
+    $seenUris[0] | Should -Match '^https://api\.loganalytics\.us/v1/workspaces/'
+    $resNoBilling[0].items[0].quotaSaturatedEvents | Should -Be 4
+    $resNoBilling[0].items[0].billingAccountHeadroomStatus | Should -Be 'warning-unverified-billing-read'
+    $resNoBilling[0].items[0].sentinelEnabled | Should -BeFalse
+
+    $restOk = { param($p) @{ StatusCode = 200; Content = '{"value":[{"name":"ba-01"}]}' } }
+    $cmExceeded = { param($acct, $b) @{ StatusCode = 200; Content = '{"properties":{"rows":[[4.5]]}}' } }
+    $resExceeded = Get-AvdSiemRuntimeTelemetry -SubscriptionId $script:subId -WorkspaceRows $wsRows -Cloud 'commercial' -KqlInvoker $kql -RestInvoker $restOk -BillingPostInvoker $cmExceeded
+    $resExceeded[0].items[0].billingAccountHeadroomStatus | Should -Be 'exceeded'
+    $resExceeded[0].items[0].projectedMonthlyGb | Should -BeGreaterThan 5.0
+  }
+}

@@ -275,7 +275,11 @@
                 "backupTier": { "enum": ["vaulted", "snapshot", "none", "unknown"], "description": "Azure Backup protection tier for Azure Files shares on the account" },
                 "lastBackupJob": { "enum": ["succeeded", "failed", "in-progress", "none", "unknown"], "description": "Outcome of the most recent Azure Backup job for the storage account" },
                 "smbChannelEncryption": { "enum": ["gcm", "aes256-gcm-only", "includes-ccm", "default"], "description": "The file service's SMB channel encryption: 'gcm' allows AES-128-GCM and AES-256-GCM and no CCM; 'default' when it isn't set" },
-                "filesIdentity": { "enum": ["AADKERB", "AD", "AADDS", "None", "other"], "description": "Identity source for Azure Files SMB access (directoryServiceOptions)" }
+                "filesIdentity": { "enum": ["AADKERB", "AD", "AADDS", "None", "other"], "description": "Identity source for Azure Files SMB access (directoryServiceOptions)" },
+                "sharedKeyAccess": { "$ref": "#/$defs/flag", "description": "Whether allowSharedKeyAccess is enabled on the storage account" },
+                "trustedServicesBypass": { "$ref": "#/$defs/flag", "description": "Whether networkAcls.bypass includes AzureServices (required for Diagnostic Settings to a firewalled account)" },
+                "selfTargetingDiagnostics": { "$ref": "#/$defs/flag", "description": "True when a diagnostic setting on this account routes StorageRead/Write/Delete logs back to the same account" },
+                "hasLockedImmutability": { "$ref": "#/$defs/flag", "description": "Whether a locked blob immutability policy blocks container/account teardown" }
               }
             }
           },
@@ -310,7 +314,23 @@
             "additionalProperties": false,
             "properties": {
               "total": { "$ref": "#/$defs/count" },
-              "retentionDays": { "$ref": "#/$defs/countMap" }
+              "retentionDays": { "$ref": "#/$defs/countMap" },
+              "dailyQuotaGb": { "type": ["number", "null"], "minimum": 0, "description": "Maximum daily ingestion cap across collected Log Analytics workspaces (GB/day)" },
+              "quotaSaturatedEvents": { "$ref": "#/$defs/count", "description": "Count of _LogOperation 'Data collection stopped' quota-saturation events in the last 24h" },
+              "billingAccountHeadroomStatus": { "enum": ["ok", "warning-unverified-billing-read", "exceeded"], "description": "Billing-account 5 GB/month PAYG Log Analytics headroom status" },
+              "sentinelEnabled": { "$ref": "#/$defs/flag", "description": "Whether Microsoft Sentinel solution is enabled on a workspace in this subscription" },
+              "defenderPortalLinked": { "$ref": "#/$defs/flag", "description": "Whether a workspace is connected to the unified Microsoft Defender portal" },
+              "sentinelDataLakeAttached": { "$ref": "#/$defs/flag", "description": "Whether Sentinel Data Lake is attached in the tenant/region" }
+            }
+          },
+          "monitoring": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "alerts": { "$ref": "#/$defs/count" },
+              "diagnostics": { "$ref": "#/$defs/count" },
+              "activityLogAlerts": { "$ref": "#/$defs/count", "description": "Total active Activity Log Alert rules in the subscription (all types, toward the 100-rule limit)" },
+              "serviceHealthAlerts": { "$ref": "#/$defs/count" }
             }
           },
           "policy": {

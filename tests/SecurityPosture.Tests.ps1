@@ -53,4 +53,53 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         $report.summary.fail | Should -Be 5
         $report.summary.unknown | Should -Be 1
     }
+
+    It 'evaluates near-zero SIEM C11 telemetry, validates against security-posture schema, and catches failures' {
+        $scriptPath = Join-Path $repoRoot 'Export-AvdSecurityPosture.ps1'
+        $schemaPath = Join-Path $repoRoot 'contracts/security-posture.schema.json'
+        $c11 = @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    defenderPlans   = @{ VirtualMachines = 'Standard' }
+                    policy          = @{ assignments = 6; doNotEnforce = 0 }
+                    storageAccounts = @(
+                        @{ id = 'st-00000001'; sharedKeyAccess = $false; trustedServicesBypass = $true; selfTargetingDiagnostics = $false; hasLockedImmutability = $false }
+                    )
+                    logAnalytics    = @{
+                        dailyQuotaGb                 = 0.05
+                        quotaSaturatedEvents         = 0
+                        billingAccountHeadroomStatus = 'ok'
+                        sentinelEnabled              = $false
+                        defenderPortalLinked         = $false
+                        sentinelDataLakeAttached     = $false
+                    }
+                    monitoring      = @{ activityLogAlerts = 4 }
+                    hostPools       = @(
+                        @{
+                            redirection  = @{ drives = 'off'; clipboard = 'off'; usb = 'off' }
+                            sessionHosts = @{ total = 2; trustedLaunch = 2; encryptionAtHost = 2; edrMissing = 0 }
+                        }
+                    )
+                }
+            )
+        }
+
+        $passReport = & $scriptPath -Facts $c11
+        $passJson = $passReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $passJson -SchemaFile $schemaPath | Should -BeTrue
+        $passReport.summary.total | Should -Be 9
+        $passReport.summary.pass | Should -Be 9
+        $passReport.nearZeroSiem.dailyQuotaGb | Should -Be 0.05
+        $passReport.nearZeroSiem.quotaSaturatedDetected | Should -BeFalse
+        $passReport.nearZeroSiem.lakeSelfLoggingDetected | Should -BeFalse
+
+        $c11.subscriptions[0].logAnalytics.quotaSaturatedEvents = 3
+        $c11.subscriptions[0].logAnalytics.billingAccountHeadroomStatus = 'exceeded'
+        $c11.subscriptions[0].storageAccounts[0].selfTargetingDiagnostics = $true
+        $failReport = & $scriptPath -Facts $c11
+        $failReport.summary.fail | Should -Be 3
+        $failReport.nearZeroSiem.quotaSaturatedDetected | Should -BeTrue
+        $failReport.nearZeroSiem.lakeSelfLoggingDetected | Should -BeTrue
+    }
 }
