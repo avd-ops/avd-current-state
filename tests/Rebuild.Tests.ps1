@@ -527,10 +527,35 @@ Describe 'Near-Zero SIEM runtime collector helper' {
     $resNoBilling[0].items[0].billingAccountHeadroomStatus | Should -Be 'warning-unverified-billing-read'
     $resNoBilling[0].items[0].sentinelEnabled | Should -BeFalse
 
-    $restOk = { param($p) @{ StatusCode = 200; Content = '{"value":[{"name":"ba-01"}]}' } }
-    $cmExceeded = { param($acct, $b) @{ StatusCode = 200; Content = '{"properties":{"rows":[[4.5]]}}' } }
+    $restOk = { param($p) @{ StatusCode = 200; Content = '{"value":[{"name":"ba-01"},{"name":"ba-02"}]}' } }
+    $seenAccounts = [System.Collections.Generic.List[string]]::new()
+    $cmExceeded = {
+      param($acct, $b)
+      $seenAccounts.Add($acct)
+      $acct | Should -BeIn @('ba-01', 'ba-02')
+      ($b.dataset.filter.and | ConvertTo-Json -Depth 6) | Should -Match 'Analytics Logs Data Ingestion'
+      return @{ StatusCode = 200; Content = '{"properties":{"rows":[[2.3]]}}' }
+    }
     $resExceeded = Get-AvdSiemRuntimeTelemetry -SubscriptionId $script:subId -WorkspaceRows $wsRows -Cloud 'commercial' -KqlInvoker $kql -RestInvoker $restOk -BillingPostInvoker $cmExceeded
+    $seenAccounts.Count | Should -Be 2
     $resExceeded[0].items[0].billingAccountHeadroomStatus | Should -Be 'exceeded'
     $resExceeded[0].items[0].projectedMonthlyGb | Should -BeGreaterThan 5.0
+    $resExceeded[0].items[0].defenderPortalLinked | Should -BeNullOrEmpty
+    $resExceeded[0].items[0].sentinelDataLakeAttached | Should -BeNullOrEmpty
+
+    # Uncapped workspace (-1) + failed KQL redacts workspace GUID from warning logs.
+    $warnLogs = [System.Collections.Generic.List[string]]::new()
+    $wsUncapped = @([pscustomobject]@{
+      id         = "/subscriptions/$($script:subId)/resourceGroups/rg-avd/providers/Microsoft.OperationalInsights/workspaces/law-uncapped"
+      properties = [pscustomobject]@{
+        customerId       = 'deadbeef-1111-2222-3333-444455556666'
+        workspaceCapping = [pscustomobject]@{ dailyQuotaGb = -1 }
+      }
+    })
+    $kqlFail = { param($b, $c, $q) @{ StatusCode = 403; Content = '' } }
+    $resFail = Get-AvdSiemRuntimeTelemetry -SubscriptionId $script:subId -WorkspaceRows $wsUncapped -KqlInvoker $kqlFail -Log { param($m, $l) $warnLogs.Add($m) }
+    $resFail[0].items[0].uncappedWorkspaces | Should -Be 1
+    $resFail[0].items[0].quotaQueryStatus | Should -Be 'failed'
+    ($warnLogs -join "`n") | Should -Not -Match 'deadbeef-1111'
   }
 }

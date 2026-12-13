@@ -32,8 +32,8 @@ Describe 'PowerShell AST read-only guard' {
     # The only POSTs a read-only script may make, each read-shaped, with the reason it is a read.
     $script:postAllowlist = @(
       @{ Pattern = 'Microsoft\.ResourceGraph/resources'; Reason = 'Resource Graph queries are POSTs that only read' }
-      @{ Pattern = '/v1/workspaces/[^/]+/query'; Reason = 'Log Analytics KQL query API is a POST that only reads' }
-      @{ Pattern = 'Microsoft\.Billing/billingAccounts/[^/]+/providers/Microsoft\.CostManagement/query'; Reason = 'Cost Management query API is a POST that only reads usage' }
+      @{ Pattern = '^"?(\$laBase|https://api\.loganalytics\.(io|us))/v1/workspaces/[^/]+/query"?$'; Reason = 'Log Analytics KQL query API is a POST that only reads' }
+      @{ Pattern = '^"?/providers/Microsoft\.Billing/billingAccounts/[^/]+/providers/Microsoft\.CostManagement/query"?$'; Reason = 'Cost Management query API is a POST that only reads usage' }
     )
 
     # Returns one line per write call: a write cmdlet, a PUT, PATCH or DELETE, a POST whose path is

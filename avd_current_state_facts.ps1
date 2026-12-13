@@ -568,8 +568,9 @@ function Get-SubscriptionFact {
                 Add-KnownName (Get-Prop $cItem 'name')
                 Add-KnownName (Get-Prop $cItem 'id')
                 $hasImp = Test-True (Get-PathValue $cItem 'properties.hasImmutabilityPolicy')
+                $hasHold = Test-True (Get-PathValue $cItem 'properties.hasLegalHold')
                 $impState = "$(Get-PathValue $cItem 'properties.immutabilityPolicy.state' '')".ToLowerInvariant()
-                if (($hasImp -and $impState -ne 'unlocked') -or $impState -eq 'locked') {
+                if (($hasImp -and $impState -ne 'unlocked') -or $impState -eq 'locked' -or $hasHold) {
                     $lockedWormBySt[$parentId] = $true
                 }
             }
@@ -1047,6 +1048,11 @@ function Get-SubscriptionFact {
     $storage = @($ds['storage-accounts'] | ForEach-Object {
             $name = "$(Get-Prop $_ 'StorageAccountName' '')".ToLowerInvariant()
             $stId = "$(Get-Prop $_ 'Id' '')".ToLowerInvariant()
+            $isColdLake = $false
+            $rawTags = Get-Prop $_ 'Tags'
+            if ($null -ne $rawTags -and "$rawTags" -match '"avd-siem-role"\s*:\s*"cold-lake"') {
+                $isColdLake = $true
+            }
             $st = [ordered]@{
                 id                   = Get-Pseudonym 'st' (Get-Prop $_ 'Id' '')
                 region               = Get-PublicValue (Get-Prop $_ 'Location') '^[a-z0-9]{2,40}$'
@@ -1063,6 +1069,10 @@ function Get-SubscriptionFact {
                 $st.smbChannelEncryption = Get-SmbChannelEncryptionFact "$(Get-PathValue $fileServices[$stId] 'properties.protocolSettings.smb.channelEncryption' '')"
             }
             if ($rbById.ContainsKey($stId)) {
+                $rbTags = Get-Prop $rbById[$stId] 'tags'
+                if ($null -ne $rbTags -and "$(Get-Prop $rbTags 'avd-siem-role' '')" -eq 'cold-lake') {
+                    $isColdLake = $true
+                }
                 $source = "$(Get-PathValue $rbById[$stId] 'properties.azureFilesIdentityBasedAuthentication.directoryServiceOptions' 'None')"
                 $st.filesIdentity = $(if ($source -in @('AADKERB', 'AD', 'AADDS', 'None')) { $source } else { 'other' })
                 $rawSharedKey = Get-PathValue $rbById[$stId] 'properties.allowSharedKeyAccess'
@@ -1078,6 +1088,7 @@ function Get-SubscriptionFact {
             if ($hasAnyStorageDiagFile -and $diagCheckedForSt.ContainsKey($stId)) {
                 $st.selfTargetingDiagnostics = [bool]$selfLoopBySt.ContainsKey($stId)
             }
+            $st.isColdLake = [bool]$isColdLake
             $acctWorm = if ($rbById.ContainsKey($stId)) { Get-PathValue $rbById[$stId] 'properties.immutableStorageWithVersioning' } else { $null }
             if ($containersCheckedForSt.ContainsKey($stId) -or $null -ne $acctWorm) {
                 $acctLocked = $false
@@ -1128,21 +1139,29 @@ function Get-SubscriptionFact {
     }
     $laRebuildFile = Join-Path $rebuild 'resources/microsoft.operationalinsights-workspaces.json'
     if (Test-Path -LiteralPath $laRebuildFile) {
-        $maxQuotaGb = $null
-        $hasCapping = $false
+        $sumPositiveQuotaGb = 0.0
+        $hasPositiveCap = $false
+        $uncappedCount = 0
+        $wsRowCount = 0
         foreach ($wsRow in @(Read-JsonFile -Path $laRebuildFile)) {
+            $wsRowCount++
             Add-KnownName (Get-Prop $wsRow 'name')
             Add-KnownName (Get-Prop $wsRow 'id')
             $capObj = Get-PathValue $wsRow 'properties.workspaceCapping'
-            if ($null -ne $capObj) {
-                $hasCapping = $true
-                $dq = Get-Prop $capObj 'dailyQuotaGb'
-                if ($null -ne $dq -and "$dq" -ne '' -and [double]$dq -ge 0) {
-                    if ($null -eq $maxQuotaGb -or [double]$dq -gt $maxQuotaGb) { $maxQuotaGb = [double]$dq }
-                }
+            $dq = if ($null -ne $capObj) { Get-Prop $capObj 'dailyQuotaGb' } else { $null }
+            if ($null -ne $dq -and "$dq" -ne '' -and [double]$dq -ge 0) {
+                $sumPositiveQuotaGb += [double]$dq
+                $hasPositiveCap = $true
+            } else {
+                $uncappedCount++
             }
         }
-        if ($hasCapping) { $laFact.dailyQuotaGb = $maxQuotaGb }
+        if ($wsRowCount -gt 0) {
+            $laFact.uncappedWorkspaces = [int]$uncappedCount
+            if ($hasPositiveCap) {
+                $laFact.dailyQuotaGb = [Math]::Round($sumPositiveQuotaGb, 4)
+            }
+        }
     }
     $solFile = Join-Path $rebuild 'resources/microsoft.operationsmanagement-solutions.json'
     $sentinelOnboardFile = Join-Path $rebuild 'rest/sentinel-onboarding-states.json'
@@ -1188,12 +1207,20 @@ function Get-SubscriptionFact {
     if (Test-Path -LiteralPath $siemRuntimeFile) {
         $hasQuotaSat = $false
         $quotaSatTotal = 0
+        $quotaStatusVal = $null
         $headroomVal = $null
         foreach ($read in @(Read-JsonFile -Path $siemRuntimeFile)) {
             if ("$(Get-Prop $read 'status' '')" -ne 'ok') { continue }
             foreach ($item in @(Get-Prop $read 'items' @())) {
+                $qs = "$(Get-Prop $item 'quotaQueryStatus' '')"
+                if ($qs -in @('ok', 'partial', 'failed', 'skipped')) {
+                    if ($qs -eq 'failed') { $quotaStatusVal = 'failed' }
+                    elseif ($qs -eq 'skipped' -and $quotaStatusVal -ne 'failed') { $quotaStatusVal = 'skipped' }
+                    elseif ($qs -eq 'partial' -and $quotaStatusVal -notin @('failed', 'skipped')) { $quotaStatusVal = 'partial' }
+                    elseif ($null -eq $quotaStatusVal) { $quotaStatusVal = 'ok' }
+                }
                 $qSat = Get-Prop $item 'quotaSaturatedEvents'
-                if ($null -ne $qSat) { $hasQuotaSat = $true; $quotaSatTotal += [int]$qSat }
+                if ($null -ne $qSat -and $qs -in @('ok', 'partial', '')) { $hasQuotaSat = $true; $quotaSatTotal += [int]$qSat }
                 $hb = "$(Get-Prop $item 'billingAccountHeadroomStatus' '')"
                 if ($hb -in @('ok', 'warning-unverified-billing-read', 'exceeded')) {
                     if ($hb -eq 'exceeded') { $headroomVal = 'exceeded' }
@@ -1211,7 +1238,8 @@ function Get-SubscriptionFact {
                 if ($null -ne $sl) { $lakeAttached = if ($null -eq $lakeAttached) { $sl } else { $lakeAttached -or $sl } }
             }
         }
-        if ($hasQuotaSat) { $laFact.quotaSaturatedEvents = [int]$quotaSatTotal }
+        if ($null -ne $quotaStatusVal) { $laFact.quotaQueryStatus = $quotaStatusVal }
+        if ($hasQuotaSat -and $quotaStatusVal -in @($null, 'ok', 'partial')) { $laFact.quotaSaturatedEvents = [int]$quotaSatTotal }
         if ($null -ne $headroomVal) { $laFact.billingAccountHeadroomStatus = $headroomVal }
     }
     if ($null -ne $defLinked) { $laFact.defenderPortalLinked = [bool]$defLinked }

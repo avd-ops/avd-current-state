@@ -279,7 +279,8 @@
                 "sharedKeyAccess": { "$ref": "#/$defs/flag", "description": "Whether allowSharedKeyAccess is enabled on the storage account" },
                 "trustedServicesBypass": { "$ref": "#/$defs/flag", "description": "Whether networkAcls.bypass includes AzureServices (required for Diagnostic Settings to a firewalled account)" },
                 "selfTargetingDiagnostics": { "$ref": "#/$defs/flag", "description": "True when a diagnostic setting on this account routes StorageRead/Write/Delete logs back to the same account" },
-                "hasLockedImmutability": { "$ref": "#/$defs/flag", "description": "Whether a locked blob immutability policy blocks container/account teardown" }
+                "hasLockedImmutability": { "$ref": "#/$defs/flag", "description": "Whether a locked blob immutability policy or legal hold blocks container/account teardown" },
+                "isColdLake": { "$ref": "#/$defs/flag", "description": "True when this storage account is designated or tagged as a near-zero SIEM cold lake" }
               }
             }
           },
@@ -315,8 +316,10 @@
             "properties": {
               "total": { "$ref": "#/$defs/count" },
               "retentionDays": { "$ref": "#/$defs/countMap" },
-              "dailyQuotaGb": { "type": ["number", "null"], "minimum": 0, "description": "Maximum daily ingestion cap across collected Log Analytics workspaces (GB/day)" },
-              "quotaSaturatedEvents": { "$ref": "#/$defs/count", "description": "Count of _LogOperation 'Data collection stopped' quota-saturation events in the last 24h" },
+              "dailyQuotaGb": { "type": ["number", "null"], "minimum": 0, "description": "Sum of positive daily ingestion caps across capped Log Analytics workspaces (GB/day); null when uncollected or uncapped only" },
+              "uncappedWorkspaces": { "$ref": "#/$defs/count", "description": "Count of Log Analytics workspaces with no daily cap (dailyQuotaGb < 0 or null)" },
+              "quotaQueryStatus": { "enum": ["ok", "partial", "failed", "skipped"], "description": "Outcome of the _LogOperation OverQuota telemetry query" },
+              "quotaSaturatedEvents": { "$ref": "#/$defs/count", "description": "Count of _LogOperation 'Data collection stopped' / OverQuota events in the last 24h" },
               "billingAccountHeadroomStatus": { "enum": ["ok", "warning-unverified-billing-read", "exceeded"], "description": "Billing-account 5 GB/month PAYG Log Analytics headroom status" },
               "sentinelEnabled": { "$ref": "#/$defs/flag", "description": "Whether Microsoft Sentinel solution is enabled on a workspace in this subscription" },
               "defenderPortalLinked": { "$ref": "#/$defs/flag", "description": "Whether a workspace is connected to the unified Microsoft Defender portal" },

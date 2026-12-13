@@ -969,7 +969,29 @@
       "grain": "subscription",
       "unit": "GB",
       "privacy": "measure",
-      "status": "specified",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.uncappedWorkspaces",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/uncappedWorkspaces",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.quotaQueryStatus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/quotaQueryStatus",
+      "grain": "subscription",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
       "evidences": []
     },
     {
@@ -980,7 +1002,7 @@
       "grain": "subscription",
       "unit": "count",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -991,7 +1013,7 @@
       "grain": "subscription",
       "unit": "enum",
       "privacy": "public",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1002,7 +1024,7 @@
       "grain": "subscription",
       "unit": "boolean",
       "privacy": "boolean",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1013,7 +1035,7 @@
       "grain": "subscription",
       "unit": "boolean",
       "privacy": "boolean",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1024,7 +1046,7 @@
       "grain": "subscription",
       "unit": "boolean",
       "privacy": "boolean",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1035,7 +1057,7 @@
       "grain": "subscription",
       "unit": "count",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1046,7 +1068,7 @@
       "grain": "storageAccount",
       "unit": "boolean",
       "privacy": "boolean",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1057,7 +1079,7 @@
       "grain": "storageAccount",
       "unit": "boolean",
       "privacy": "boolean",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1068,7 +1090,7 @@
       "grain": "storageAccount",
       "unit": "boolean",
       "privacy": "boolean",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1079,7 +1101,18 @@
       "grain": "storageAccount",
       "unit": "boolean",
       "privacy": "boolean",
-      "status": "specified",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.isColdLake",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/isColdLake",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
       "evidences": []
     },
     {

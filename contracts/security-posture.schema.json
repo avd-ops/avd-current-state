@@ -41,14 +41,16 @@
       "description": "Optional redacted posture summary for near-zero SIEM guardrails (daily cap, quota saturation, lake isolation, Activity Log Alert headroom).",
       "additionalProperties": false,
       "properties": {
-        "sentinelEnabled": { "type": "boolean" },
-        "defenderPortalLinked": { "type": "boolean" },
-        "sentinelDataLakeAttached": { "type": "boolean" },
-        "dailyQuotaGb": { "type": "number", "minimum": 0 },
-        "quotaSaturatedDetected": { "type": "boolean" },
+        "sentinelEnabled": { "type": ["boolean", "null"] },
+        "defenderPortalLinked": { "type": ["boolean", "null"] },
+        "sentinelDataLakeAttached": { "type": ["boolean", "null"] },
+        "dailyQuotaGb": { "type": ["number", "null"], "minimum": 0 },
+        "uncappedWorkspaces": { "type": "integer", "minimum": 0 },
+        "quotaQueryStatus": { "enum": ["ok", "partial", "failed", "skipped", "unknown"] },
+        "quotaSaturatedDetected": { "type": ["boolean", "null"] },
         "billingAccountHeadroomStatus": { "enum": ["ok", "warning-unverified-billing-read", "exceeded"] },
         "activityLogAlertCount": { "type": "integer", "minimum": 0 },
-        "lakeSelfLoggingDetected": { "type": "boolean" },
+        "lakeSelfLoggingDetected": { "type": ["boolean", "null"] },
         "keepRunningUntil": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
       }
     },

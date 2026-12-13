@@ -2,8 +2,8 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "4.2.0",
-  "created": "2026-12-11T19:28:58-06:00",
+  "version": "4.3.0",
+  "created": "2026-12-12T19:40:57-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.",
   "licenses": [
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "c498eed92183eedd4ee66d33e8d23c5255a7e3f5",
-    "tag": "v4.2.0",
+    "commit": "a076c09a52a86c366a2c09dcbf5484bb08ae5c1f",
+    "tag": "v4.3.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -204,8 +204,8 @@
       "path": "contracts/examples/assess/security-outputs.example.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 812,
-      "hash": "sha256:058d1eda5d6ac32d20598a8a619ec9a80138dcabb409d627d17739b7ced914eb",
+      "bytes": 824,
+      "hash": "sha256:4f1963ffca0271136f4057bed93ce5e3a514b523e213fc746a46f878b89e3a6b",
       "schemaString": "avd-security-outputs/v1",
       "jsonSchema": "contracts/schemas/security-outputs.schema.json"
     },
@@ -214,8 +214,8 @@
       "path": "contracts/examples/assess/security-posture.example.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 2222,
-      "hash": "sha256:15c8ad7477a5520e8388278bafdcc173f5e97f0b1761b1ba159b345f7f0ef65d",
+      "bytes": 2279,
+      "hash": "sha256:95f8b3955fcfa1a2ab22a21d4f42f5f5b791ed13d4db17504015088d19cecf06",
       "schemaString": "avd-security-posture/v1",
       "jsonSchema": "contracts/schemas/security-posture.schema.json"
     },
@@ -293,8 +293,8 @@
       "path": "contracts/fact-register.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 94392,
-      "hash": "sha256:173b6d680aad76e26043e08099091b59f1cd67d7559026357964f83ad5aec0d6",
+      "bytes": 95257,
+      "hash": "sha256:b670d38af86c89e7412be9207dc7a9b8db9b13dbe9e32550b01b962a4db0f21b",
       "schemaString": "avd-fact-register/v1",
       "jsonSchema": "contracts/schemas/fact-register.schema.json",
       "idPaths": [
@@ -407,8 +407,8 @@
       "path": "contracts/schemas/current-state-facts.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 31355,
-      "hash": "sha256:7a8e9492128ee7b2cecf1177a4c2bd04b024229b00f2d0b1da20b7d9bcaa9608"
+      "bytes": 31892,
+      "hash": "sha256:d13faa13b58ae4f3389e88ddd7c8e42c74116343f955a27b1315e159af548d38"
     },
     {
       "name": "schema-fact-register",
@@ -503,16 +503,16 @@
       "path": "contracts/schemas/security-outputs.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 2618,
-      "hash": "sha256:12ec58768a798349d1a143949fee85af59eb69d23e75691f08ec27395be97c38"
+      "bytes": 2706,
+      "hash": "sha256:7d1ca630703c990bb2f0cfe7585de3dd91fc902492de5af163fe463ea3b45015"
     },
     {
       "name": "schema-security-posture",
       "path": "contracts/schemas/security-posture.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 2815,
-      "hash": "sha256:374fe587f9a85fbdb40771b5c420a2003dd28f1bec5269daf81de6d17e5b6ef0"
+      "bytes": 3033,
+      "hash": "sha256:04ef4ab9c9bbf2131233308f7b058b6ca7899c70008965e5cbad0eb64ec99ec0"
     },
     {
       "name": "schema-source-inventory",
