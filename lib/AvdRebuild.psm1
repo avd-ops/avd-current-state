@@ -1066,15 +1066,21 @@ function Get-AvdSiemRuntimeTelemetry {
     $quotaSatTotal = 0
     $quotaQuerySucceeded = $false
     $quotaQueryFailed = $false
-    $quotaQuery = "_LogOperation | where TimeGenerated > ago(24h) | where Category == 'Ingestion' and (Operation == 'Data collection stopped' or Detail has 'Data collection stopped') | summarize Events = count()"
+    $quotaQuery = "_LogOperation | where TimeGenerated > ago(24h) | where Category =~ 'Ingestion' and (Detail contains 'OverQuota' or Operation == 'Data collection stopped') | summarize Events = count()"
 
-    $maxQuotaGb = $null
+    $sumPositiveQuotaGb = 0.0
+    $hasPositiveCap = $false
+    $uncappedCount = 0
+    $wsIdx = 0
     foreach ($ws in @($WorkspaceRows | Where-Object { $null -ne $_ })) {
-        $dq = Get-RebuildValue $ws 'properties.workspaceCapping.dailyQuotaGb'
+        $wsIdx++
+        $capObj = Get-RebuildValue $ws 'properties.workspaceCapping'
+        $dq = if ($null -ne $capObj) { Get-RebuildValue $capObj 'dailyQuotaGb' } else { $null }
         if ($null -ne $dq -and "$dq" -ne '' -and [double]$dq -ge 0) {
-            if ($null -eq $maxQuotaGb -or [double]$dq -gt $maxQuotaGb) {
-                $maxQuotaGb = [double]$dq
-            }
+            $sumPositiveQuotaGb += [double]$dq
+            $hasPositiveCap = $true
+        } else {
+            $uncappedCount++
         }
         $custId = "$(Get-RebuildValue $ws 'properties.customerId' '')".Trim()
         if ($custId -and $null -ne $KqlInvoker) {
@@ -1094,41 +1100,45 @@ function Get-AvdSiemRuntimeTelemetry {
                 } else {
                     $code = if ($resp) { $resp.StatusCode } else { 'none' }
                     $quotaQueryFailed = $true
-                    & $Log "  _LogOperation query failed for workspace ${custId}: HTTP $code" 'WARN'
+                    & $Log "  _LogOperation query failed for workspace #${wsIdx}: HTTP $code" 'WARN'
                 }
             } catch {
                 $quotaQueryFailed = $true
-                & $Log "  _LogOperation query failed for workspace ${custId}: $($_.Exception.Message)" 'WARN'
+                & $Log "  _LogOperation query failed for workspace #${wsIdx}: $($_.Exception.Message)" 'WARN'
             }
         }
     }
 
     $quotaStatus = if ($quotaQuerySucceeded -and -not $quotaQueryFailed) { 'ok' } elseif ($quotaQuerySucceeded) { 'partial' } elseif ($quotaQueryFailed) { 'failed' } else { 'skipped' }
 
-    # Billing-account 5 GB/mo PAYG headroom check (degrades cleanly to warning-unverified-billing-read when unauthorized).
+    # Billing-account 5 GB/mo PAYG headroom check across all readable billing accounts (Analytics + Basic ingestion meters only).
     $billingReadAccess = $false
     $existingPaygGb = 0.0
     $headroomStatus = 'warning-unverified-billing-read'
     if ($null -ne $RestInvoker) {
         $baRes = Invoke-RebuildRestRead -Path '/providers/Microsoft.Billing/billingAccounts?api-version=2024-04-01' -Invoker $RestInvoker
-        if ($baRes.Status -eq 'ok' -and @($baRes.Items).Count -gt 0) {
-            $firstAcct = $baRes.Items[0]
-            $acctName = "$(Get-RebuildValue $firstAcct 'name' '')".Trim()
-            if ($acctName -and $null -ne $BillingPostInvoker) {
-                $nowUtc = (Get-Date).ToUniversalTime()
-                $monthStart = [datetime]::new($nowUtc.Year, $nowUtc.Month, 1, 0, 0, 0, [DateTimeKind]::Utc)
-                $cmBody = @{
-                    type       = 'Usage'
-                    timeframe  = 'Custom'
-                    timePeriod = @{ from = $monthStart.ToString('o'); to = $nowUtc.ToString('o') }
-                    dataset    = @{
-                        granularity = 'None'
-                        aggregation = @{ totalUsage = @{ name = 'UsageQuantity'; function = 'Sum' } }
-                        filter      = @{
-                            dimensions = @{ name = 'MeterCategory'; operator = 'In'; values = @('Log Analytics', 'Azure Monitor') }
-                        }
+        if ($baRes.Status -eq 'ok' -and @($baRes.Items).Count -gt 0 -and $null -ne $BillingPostInvoker) {
+            $nowUtc = (Get-Date).ToUniversalTime()
+            $monthStart = [datetime]::new($nowUtc.Year, $nowUtc.Month, 1, 0, 0, 0, [DateTimeKind]::Utc)
+            $cmBody = @{
+                type       = 'Usage'
+                timeframe  = 'Custom'
+                timePeriod = @{ from = $monthStart.ToString('o'); to = $nowUtc.ToString('o') }
+                dataset    = @{
+                    granularity = 'None'
+                    aggregation = @{ totalUsage = @{ name = 'UsageQuantity'; function = 'Sum' } }
+                    filter      = @{
+                        and = @(
+                            @{ dimensions = @{ name = 'MeterCategory'; operator = 'In'; values = @('Log Analytics', 'Azure Monitor') } }
+                            @{ dimensions = @{ name = 'MeterName'; operator = 'In'; values = @('Analytics Logs Data Ingestion', 'Basic Logs Data Ingestion') } }
+                        )
                     }
                 }
+            }
+            $anyAccountOk = $false
+            foreach ($acct in @($baRes.Items | Where-Object { $null -ne $_ })) {
+                $acctName = "$(Get-RebuildValue $acct 'name' '')".Trim()
+                if (-not $acctName) { continue }
                 try {
                     $cmResp = & $BillingPostInvoker $acctName $cmBody
                     if ($null -ne $cmResp -and [int]$cmResp.StatusCode -eq 200 -and $cmResp.Content) {
@@ -1140,26 +1150,25 @@ function Get-AvdSiemRuntimeTelemetry {
                                     $existingPaygGb += [double]$r[0]
                                 }
                             }
-                            $billingReadAccess = $true
+                            $anyAccountOk = $true
                         }
                     }
                 } catch {
-                    $billingReadAccess = $false
+                    # Ignore per-account Cost Management query failure and continue checking remaining accounts.
                 }
-            } elseif ($null -ne (Get-RebuildValue $firstAcct 'properties.existingPaygGb')) {
-                $existingPaygGb = [double](Get-RebuildValue $firstAcct 'properties.existingPaygGb' 0.0)
-                $billingReadAccess = $true
             }
+            $billingReadAccess = $anyAccountOk
         }
     }
 
-    $capForProjection = if ($null -ne $maxQuotaGb) { [double]$maxQuotaGb } else { 0.0 }
+    $capForProjection = if ($hasPositiveCap) { [double]$sumPositiveQuotaGb } else { 0.0 }
     $projectedMonthlyGb = [Math]::Round(($existingPaygGb + ($capForProjection * 31.0) + $EstimatedBurstGb), 3)
     if ($billingReadAccess) {
         $headroomStatus = if ($projectedMonthlyGb -gt 5.0) { 'exceeded' } else { 'ok' }
     }
 
     # Sentinel / Defender portal / Sentinel Data Lake posture signals.
+    # Defender portal & Data Lake are portal-only states without a documented ARM GET: return $null when unverified.
     $sentinelOn = $false
     foreach ($sol in @($Solutions | Where-Object { $null -ne $_ })) {
         $prod = "$(Get-RebuildValue $sol 'plan.product' '')"
@@ -1175,8 +1184,8 @@ function Get-AvdSiemRuntimeTelemetry {
         }
     }
 
-    $defenderLinked = $false
-    $dataLakeAttached = $false
+    $defenderLinked = $null
+    $dataLakeAttached = $null
     $settingReads = if ($RestEvidence.Contains('sentinel-settings')) { @($RestEvidence['sentinel-settings']) } else { @() }
     foreach ($sread in $settingReads) {
         if ("$(Get-RebuildValue $sread 'status' '')" -ne 'ok') { continue }
@@ -1191,7 +1200,7 @@ function Get-AvdSiemRuntimeTelemetry {
             }
         }
     }
-    if (-not $defenderLinked -and $sentinelOn) {
+    if ($null -eq $defenderLinked -and $sentinelOn) {
         foreach ($orow in $onboardReads) {
             foreach ($item in @(Get-RebuildValue $orow 'items' @())) {
                 if ("$(Get-RebuildValue $item 'properties.defenderPortalLinked' '')" -match '(?i)^true$') {
@@ -1205,6 +1214,7 @@ function Get-AvdSiemRuntimeTelemetry {
     }
 
     $runtimeItem = [ordered]@{
+        uncappedWorkspaces           = [int]$uncappedCount
         quotaQueryStatus             = $quotaStatus
         billingAccountReadAccess     = $billingReadAccess
         billingAccountHeadroomStatus = $headroomStatus

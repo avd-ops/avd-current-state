@@ -228,59 +228,169 @@ $stEntries = @($subs | ForEach-Object { @(Get-FactProp -Obj $_ -Name 'storageAcc
 $monEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'monitoring' } | Where-Object { $null -ne $_ })
 
 $hasSiemTelemetry = (
-    (@($laEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'dailyQuotaGb') -or $null -ne (Get-FactProp -Obj $_ -Name 'quotaSaturatedEvents') -or $null -ne (Get-FactProp -Obj $_ -Name 'billingAccountHeadroomStatus') }).Count -gt 0) -or
-    (@($stEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'selfTargetingDiagnostics') -or $null -ne (Get-FactProp -Obj $_ -Name 'sharedKeyAccess') }).Count -gt 0) -or
+    (@($laEntries | Where-Object {
+        $null -ne (Get-FactProp -Obj $_ -Name 'dailyQuotaGb') -or
+        $null -ne (Get-FactProp -Obj $_ -Name 'uncappedWorkspaces') -or
+        $null -ne (Get-FactProp -Obj $_ -Name 'quotaQueryStatus') -or
+        $null -ne (Get-FactProp -Obj $_ -Name 'quotaSaturatedEvents') -or
+        $null -ne (Get-FactProp -Obj $_ -Name 'billingAccountHeadroomStatus')
+    }).Count -gt 0) -or
+    (@($stEntries | Where-Object {
+        $null -ne (Get-FactProp -Obj $_ -Name 'isColdLake') -or
+        $null -ne (Get-FactProp -Obj $_ -Name 'selfTargetingDiagnostics') -or
+        $null -ne (Get-FactProp -Obj $_ -Name 'sharedKeyAccess')
+    }).Count -gt 0) -or
     (@($monEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'activityLogAlerts') }).Count -gt 0)
 )
 
 if ($hasSiemTelemetry) {
     $quotaSatCount = 0
-    $maxQuota = $null
+    $sumPositiveQuota = 0.0
+    $hasPositiveQuota = $false
+    $uncappedCount = 0
+    $quotaQueryStatus = 'unknown'
     $headroomStatus = 'ok'
-    $sentinelOn = $false
-    $defenderLinked = $false
-    $dataLakeOn = $false
+    $sentinelOn = $null
+    $defenderLinked = $null
+    $dataLakeOn = $null
+
     foreach ($la in $laEntries) {
         $qSat = Get-FactProp -Obj $la -Name 'quotaSaturatedEvents'
         $dq = Get-FactProp -Obj $la -Name 'dailyQuotaGb'
+        $uc = Get-FactProp -Obj $la -Name 'uncappedWorkspaces'
+        $qs = Get-FactProp -Obj $la -Name 'quotaQueryStatus'
         $hb = Get-FactProp -Obj $la -Name 'billingAccountHeadroomStatus'
+
         if ($null -ne $qSat) { $quotaSatCount += [int]$qSat }
-        if ($null -ne $dq -and ($null -eq $maxQuota -or [double]$dq -gt $maxQuota)) { $maxQuota = [double]$dq }
+        if ($null -ne $uc) {
+            $uncappedCount += [int]$uc
+        }
+        if ($null -ne $dq) {
+            if ([double]$dq -lt 0) {
+                if ($null -eq $uc) { $uncappedCount += 1 }
+            }
+            else {
+                $sumPositiveQuota += [double]$dq
+                $hasPositiveQuota = $true
+            }
+        }
+
+        if ($null -ne $qs) {
+            $qsStr = [string]$qs
+            if ($qsStr -eq 'failed') { $quotaQueryStatus = 'failed' }
+            elseif ($qsStr -eq 'skipped' -and $quotaQueryStatus -ne 'failed') { $quotaQueryStatus = 'skipped' }
+            elseif ($qsStr -eq 'partial' -and $quotaQueryStatus -notin @('failed', 'skipped')) { $quotaQueryStatus = 'partial' }
+            elseif ($qsStr -eq 'ok' -and $quotaQueryStatus -eq 'unknown') { $quotaQueryStatus = 'ok' }
+        }
+
         if ($hb -eq 'exceeded') { $headroomStatus = 'exceeded' }
         elseif ($hb -eq 'warning-unverified-billing-read' -and $headroomStatus -ne 'exceeded') { $headroomStatus = 'warning-unverified-billing-read' }
-        if ($true -eq (Get-FactProp -Obj $la -Name 'sentinelEnabled' -Default $false)) { $sentinelOn = $true }
-        if ($true -eq (Get-FactProp -Obj $la -Name 'defenderPortalLinked' -Default $false)) { $defenderLinked = $true }
-        if ($true -eq (Get-FactProp -Obj $la -Name 'sentinelDataLakeAttached' -Default $false)) { $dataLakeOn = $true }
+
+        $laSent = Get-FactProp -Obj $la -Name 'sentinelEnabled'
+        if ($null -ne $laSent) {
+            if ($true -eq [bool]$laSent) { $sentinelOn = $true }
+            elseif ($null -eq $sentinelOn) { $sentinelOn = $false }
+        }
+        $laDef = Get-FactProp -Obj $la -Name 'defenderPortalLinked'
+        if ($null -ne $laDef) {
+            if ($true -eq [bool]$laDef) { $defenderLinked = $true }
+            elseif ($null -eq $defenderLinked) { $defenderLinked = $false }
+        }
+        $laLake = Get-FactProp -Obj $la -Name 'sentinelDataLakeAttached'
+        if ($null -ne $laLake) {
+            if ($true -eq [bool]$laLake) { $dataLakeOn = $true }
+            elseif ($null -eq $dataLakeOn) { $dataLakeOn = $false }
+        }
     }
 
-    $selfLoop = (@($stEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'selfTargetingDiagnostics' -Default $false) }).Count -gt 0)
-    $sharedKeyOn = (@($stEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'sharedKeyAccess' -Default $false) }).Count -gt 0)
+    $markedColdLake = @($stEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'isColdLake') })
+    $coldLakeAccounts = if ($markedColdLake.Count -gt 0) {
+        @($stEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'isColdLake' -Default $false) })
+    }
+    else {
+        @()
+    }
+
+    $selfLoop = $null
+    $sharedKeyOn = $null
+    if ($coldLakeAccounts.Count -gt 0) {
+        $selfLoop = (@($coldLakeAccounts | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'selfTargetingDiagnostics' -Default $false) }).Count -gt 0)
+        $sharedKeyOn = (@($coldLakeAccounts | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'sharedKeyAccess' -Default $false) }).Count -gt 0)
+    }
+    elseif (@($stEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'selfTargetingDiagnostics' -Default $false) }).Count -gt 0) {
+        $selfLoop = $true
+    }
+
     $alertTotal = 0
     foreach ($m in $monEntries) {
         $ac = Get-FactProp -Obj $m -Name 'activityLogAlerts'
         if ($null -ne $ac) { $alertTotal += [int]$ac }
     }
 
+    $dailyQuotaOut = if ($uncappedCount -gt 0 -and -not $hasPositiveQuota) {
+        $null
+    }
+    elseif ($hasPositiveQuota) {
+        [Math]::Round($sumPositiveQuota, 4)
+    }
+    else {
+        $null
+    }
+
+    $quotaSaturatedOut = if ($quotaSatCount -gt 0) {
+        $true
+    }
+    elseif ($quotaQueryStatus -eq 'ok') {
+        $false
+    }
+    else {
+        $null
+    }
+
     $nearZeroSiemSummary = [ordered]@{
         sentinelEnabled              = $sentinelOn
         defenderPortalLinked         = $defenderLinked
         sentinelDataLakeAttached     = $dataLakeOn
-        dailyQuotaGb                 = if ($null -ne $maxQuota) { $maxQuota } else { 0.0 }
-        quotaSaturatedDetected       = ($quotaSatCount -gt 0)
+        dailyQuotaGb                 = $dailyQuotaOut
+        uncappedWorkspaces           = $uncappedCount
+        quotaQueryStatus             = $quotaQueryStatus
+        quotaSaturatedDetected       = $quotaSaturatedOut
         billingAccountHeadroomStatus = $headroomStatus
         activityLogAlertCount        = $alertTotal
         lakeSelfLoggingDetected      = $selfLoop
     }
 
+    if ($uncappedCount -gt 0) {
+        $checks += (Format-PostureItem -Id 'sec-siem-near-zero-cap' -AssessCheckId '' -Pillar 'cost' -Status 'fail' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message "$uncappedCount Log Analytics workspace(s) are uncapped (dailyQuotaGb = -1)." -RemediationHint 'Set dailyQuotaGb to 0.05 in lab (<= 0.02 if Billing Account Reader is unavailable).')
+    }
+    elseif ($null -eq $dailyQuotaOut) {
+        $checks += (Format-PostureItem -Id 'sec-siem-near-zero-cap' -AssessCheckId '' -Pillar 'cost' -Status 'unknown' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Log Analytics dailyQuotaGb telemetry not collected.' -RemediationHint 'Run avd-current-state C11 collector against Log Analytics workspaces.')
+    }
+    elseif ($dailyQuotaOut -gt 0.05) {
+        $checks += (Format-PostureItem -Id 'sec-siem-near-zero-cap' -AssessCheckId '' -Pillar 'cost' -Status 'warn' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message "Combined Log Analytics dailyQuotaGb ($dailyQuotaOut GB/day) exceeds the 0.05 GB/day lab baseline." -RemediationHint 'Verify 5 GB/mo billing-account headroom or lower dailyQuotaGb.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-siem-near-zero-cap' -AssessCheckId '' -Pillar 'cost' -Status 'pass' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message "All Log Analytics workspaces are capped (combined dailyQuotaGb = $dailyQuotaOut GB/day).")
+    }
+
     if ($quotaSatCount -gt 0) {
         $checks += (Format-PostureItem -Id 'sec-siem-quota-saturation' -AssessCheckId '' -Pillar 'operations' -Status 'fail' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message "Log Analytics workspace hit dailyQuotaGb saturation ($quotaSatCount _LogOperation events)." -RemediationHint 'Inspect ingested tables or raise dailyQuotaGb within the billing-account 5 GB/mo headroom.')
+    }
+    elseif ($quotaQueryStatus -in @('failed', 'skipped', 'unknown')) {
+        $checks += (Format-PostureItem -Id 'sec-siem-quota-saturation' -AssessCheckId '' -Pillar 'operations' -Status 'unknown' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message "_LogOperation OverQuota telemetry unavailable (status: $quotaQueryStatus)." -RemediationHint 'Grant Log Analytics Reader on the workspace and re-run C11 collection.')
+    }
+    elseif ($quotaQueryStatus -eq 'partial') {
+        $checks += (Format-PostureItem -Id 'sec-siem-quota-saturation' -AssessCheckId '' -Pillar 'operations' -Status 'warn' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message '_LogOperation OverQuota telemetry was partial across workspaces.' -RemediationHint 'Verify workspace query permissions on every SIEM workspace.')
     }
     else {
         $checks += (Format-PostureItem -Id 'sec-siem-quota-saturation' -AssessCheckId '' -Pillar 'operations' -Status 'pass' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Zero _LogOperation daily quota saturation events observed.')
     }
 
-    if ($selfLoop -or $sharedKeyOn) {
+    if ($true -eq $selfLoop -or $true -eq $sharedKeyOn) {
         $checks += (Format-PostureItem -Id 'sec-siem-cold-lake-isolation' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Cold-lake storage has sharedKeyAccess enabled or a self-targeting diagnostic setting.' -RemediationHint 'Disable allowSharedKeyAccess and remove self-targeting StorageRead/Write/Delete diagnostics.')
+    }
+    elseif ($coldLakeAccounts.Count -eq 0) {
+        $checks += (Format-PostureItem -Id 'sec-siem-cold-lake-isolation' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'No storage account marked as cold-lake (isColdLake=true) in C11 telemetry.' -RemediationHint 'Tag the cold-lake account with avd-siem-role=cold-lake and collect C11 storageAccounts.isColdLake.')
     }
     else {
         $checks += (Format-PostureItem -Id 'sec-siem-cold-lake-isolation' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Cold-lake storage enforces sharedKeyAccess=false with zero self-targeting diagnostic settings.')

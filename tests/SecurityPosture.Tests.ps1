@@ -64,15 +64,18 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
                     defenderPlans   = @{ VirtualMachines = 'Standard' }
                     policy          = @{ assignments = 6; doNotEnforce = 0 }
                     storageAccounts = @(
-                        @{ id = 'st-00000001'; sharedKeyAccess = $false; trustedServicesBypass = $true; selfTargetingDiagnostics = $false; hasLockedImmutability = $false }
+                        @{ id = 'st-00000001'; isColdLake = $true; sharedKeyAccess = $false; trustedServicesBypass = $true; selfTargetingDiagnostics = $false; hasLockedImmutability = $false },
+                        @{ id = 'st-fslogix'; isColdLake = $false; sharedKeyAccess = $true; selfTargetingDiagnostics = $false }
                     )
                     logAnalytics    = @{
                         dailyQuotaGb                 = 0.05
+                        uncappedWorkspaces           = 0
+                        quotaQueryStatus             = 'ok'
                         quotaSaturatedEvents         = 0
                         billingAccountHeadroomStatus = 'ok'
                         sentinelEnabled              = $false
-                        defenderPortalLinked         = $false
-                        sentinelDataLakeAttached     = $false
+                        defenderPortalLinked         = $null
+                        sentinelDataLakeAttached     = $null
                     }
                     monitoring      = @{ activityLogAlerts = 4 }
                     hostPools       = @(
@@ -88,18 +91,27 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         $passReport = & $scriptPath -Facts $c11
         $passJson = $passReport | ConvertTo-Json -Depth 6
         Test-Json -Json $passJson -SchemaFile $schemaPath | Should -BeTrue
-        $passReport.summary.total | Should -Be 9
-        $passReport.summary.pass | Should -Be 9
+        $passReport.summary.total | Should -Be 10
+        $passReport.summary.pass | Should -Be 10
         $passReport.nearZeroSiem.dailyQuotaGb | Should -Be 0.05
+        $passReport.nearZeroSiem.uncappedWorkspaces | Should -Be 0
+        $passReport.nearZeroSiem.quotaQueryStatus | Should -Be 'ok'
         $passReport.nearZeroSiem.quotaSaturatedDetected | Should -BeFalse
         $passReport.nearZeroSiem.lakeSelfLoggingDetected | Should -BeFalse
+        $passReport.nearZeroSiem.defenderPortalLinked | Should -BeNullOrEmpty
 
-        $c11.subscriptions[0].logAnalytics.quotaSaturatedEvents = 3
+        $c11.subscriptions[0].logAnalytics.quotaQueryStatus = 'failed'
+        $c11.subscriptions[0].logAnalytics.quotaSaturatedEvents = $null
+        $c11.subscriptions[0].logAnalytics.uncappedWorkspaces = 1
+        $c11.subscriptions[0].logAnalytics.dailyQuotaGb = $null
         $c11.subscriptions[0].logAnalytics.billingAccountHeadroomStatus = 'exceeded'
         $c11.subscriptions[0].storageAccounts[0].selfTargetingDiagnostics = $true
         $failReport = & $scriptPath -Facts $c11
+        $failJson = $failReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $failJson -SchemaFile $schemaPath | Should -BeTrue
         $failReport.summary.fail | Should -Be 3
-        $failReport.nearZeroSiem.quotaSaturatedDetected | Should -BeTrue
+        $failReport.summary.unknown | Should -Be 1
+        $failReport.nearZeroSiem.quotaSaturatedDetected | Should -BeNullOrEmpty
         $failReport.nearZeroSiem.lakeSelfLoggingDetected | Should -BeTrue
     }
 }

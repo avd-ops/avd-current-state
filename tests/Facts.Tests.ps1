@@ -553,26 +553,26 @@ Describe 'avd_current_state_facts.ps1' {
     $lakeId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.Storage/storageAccounts/stcontosolake"
     Write-TestJson "$subDir/storage-accounts.json" @(
       @{ StorageAccountName = 'stcontosoprofiles'; Location = 'eastus2'; Kind = 'FileStorage'; SkuName = 'Premium_LRS'
-         EnableHttpsOnly = $true; MinimumTlsVersion = 'TLS1_2'; AllowBlobPublicAccess = $false; NetworkRuleDefaultAction = 'Deny'; LargeFileShares = 'Enabled'; Id = $script:stId }
+         EnableHttpsOnly = $true; MinimumTlsVersion = 'TLS1_2'; AllowBlobPublicAccess = $false; NetworkRuleDefaultAction = 'Deny'; LargeFileShares = 'Enabled'; Tags = '{}'; Id = $script:stId }
       @{ StorageAccountName = 'stcontosolake'; Location = 'eastus2'; Kind = 'StorageV2'; SkuName = 'Standard_LRS'
-         EnableHttpsOnly = $true; MinimumTlsVersion = 'TLS1_2'; AllowBlobPublicAccess = $false; NetworkRuleDefaultAction = 'Deny'; LargeFileShares = 'Disabled'; Id = $lakeId }
+         EnableHttpsOnly = $true; MinimumTlsVersion = 'TLS1_2'; AllowBlobPublicAccess = $false; NetworkRuleDefaultAction = 'Deny'; LargeFileShares = 'Disabled'; Tags = '{"avd-siem-role":"cold-lake"}'; Id = $lakeId }
     )
     Write-TestJson "$subDir/rebuild/resources/microsoft.storage-storageaccounts.json" @(
-      @{ id = $script:stId; name = 'stcontosoprofiles'; properties = @{ allowSharedKeyAccess = $false; networkAcls = @{ defaultAction = 'Deny'; bypass = 'None' } } }
-      @{ id = $lakeId; name = 'stcontosolake'; properties = @{ allowSharedKeyAccess = $false; networkAcls = @{ defaultAction = 'Deny'; bypass = 'AzureServices' } } }
+      @{ id = $script:stId; name = 'stcontosoprofiles'; properties = @{ allowSharedKeyAccess = $true; networkAcls = @{ defaultAction = 'Deny'; bypass = 'None' } } }
+      @{ id = $lakeId; name = 'stcontosolake'; tags = @{ 'avd-siem-role' = 'cold-lake' }; properties = @{ allowSharedKeyAccess = $false; networkAcls = @{ defaultAction = 'Deny'; bypass = 'AzureServices' } } }
     )
     Write-TestJson "$subDir/rebuild/rest/storage-blob-diagnostic-settings.json" @(
       @{ parentId = $lakeId; status = 'ok'; items = @(@{ id = "$lakeId/blobServices/default/providers/Microsoft.Insights/diagnosticSettings/diag-loop"; name = 'diag-loop'; properties = @{ storageAccountId = $lakeId; logs = @(@{ category = 'StorageWrite'; enabled = $true }) } }) }
     )
     Write-TestJson "$subDir/rebuild/rest/blob-containers.json" @(
-      @{ parentId = $lakeId; status = 'ok'; items = @(@{ name = 'raw-logs'; properties = @{ hasImmutabilityPolicy = $true; immutabilityPolicy = @{ state = 'Locked' } } }) }
+      @{ parentId = $lakeId; status = 'ok'; items = @(@{ name = 'insights-activity-logs'; properties = @{ hasImmutabilityPolicy = $true; immutabilityPolicy = @{ state = 'Locked' } } }) }
     )
     Write-TestJson "$subDir/rebuild/resources/microsoft.operationalinsights-workspaces.json" @(
       @{ id = $wsId; name = 'law-contoso'; properties = @{ customerId = '2f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'; retentionInDays = 31; workspaceCapping = @{ dailyQuotaGb = 0.05 } } }
     )
     Write-TestJson "$subDir/rebuild/resources/microsoft.operationsmanagement-solutions.json" @()
     Write-TestJson "$subDir/rebuild/rest/siem-runtime.json" @(
-      @{ parentId = "/subscriptions/$($script:subId)"; status = 'ok'; items = @(@{ quotaSaturatedEvents = 2; billingAccountHeadroomStatus = 'warning-unverified-billing-read'; sentinelEnabled = $false; defenderPortalLinked = $false; sentinelDataLakeAttached = $false }) }
+      @{ parentId = "/subscriptions/$($script:subId)"; status = 'ok'; items = @(@{ uncappedWorkspaces = 0; quotaQueryStatus = 'ok'; quotaSaturatedEvents = 2; billingAccountHeadroomStatus = 'warning-unverified-billing-read'; sentinelEnabled = $false; defenderPortalLinked = $null; sentinelDataLakeAttached = $null }) }
     )
     Write-TestJson "$subDir/rebuild/resources/microsoft.insights-activitylogalerts.json" @(
       @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.Insights/activityLogAlerts/al-contoso-sec"; name = 'al-contoso-sec'; properties = @{ enabled = $true; condition = @{ allOf = @(@{ field = 'category'; equals = 'Security' }) } } }
@@ -588,16 +588,20 @@ Describe 'avd_current_state_facts.ps1' {
     }
     $sub = $r.Data.subscriptions[0]
     $sub.logAnalytics.dailyQuotaGb | Should -Be 0.05
+    $sub.logAnalytics.uncappedWorkspaces | Should -Be 0
+    $sub.logAnalytics.quotaQueryStatus | Should -Be 'ok'
     $sub.logAnalytics.quotaSaturatedEvents | Should -Be 2
     $sub.logAnalytics.billingAccountHeadroomStatus | Should -Be 'warning-unverified-billing-read'
     $sub.logAnalytics.sentinelEnabled | Should -BeFalse
-    $sub.logAnalytics.defenderPortalLinked | Should -BeFalse
-    $sub.logAnalytics.sentinelDataLakeAttached | Should -BeFalse
+    $sub.logAnalytics.defenderPortalLinked | Should -BeNullOrEmpty
+    $sub.logAnalytics.sentinelDataLakeAttached | Should -BeNullOrEmpty
     $sub.monitoring.activityLogAlerts | Should -Be 2
     $sub.monitoring.serviceHealthAlerts | Should -Be 1
     $sub.monitoring.alerts | Should -Be 2
     $sub.monitoring.diagnostics | Should -Be 1
+    $sub.storageAccounts[0].isColdLake | Should -BeFalse
     $lake = $sub.storageAccounts[1]
+    $lake.isColdLake | Should -BeTrue
     $lake.sharedKeyAccess | Should -BeFalse
     $lake.trustedServicesBypass | Should -BeTrue
     $lake.selfTargetingDiagnostics | Should -BeTrue
