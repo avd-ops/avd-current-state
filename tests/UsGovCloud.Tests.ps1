@@ -45,6 +45,17 @@ Describe 'C26 Cloud Environment Contract and Scope URI Resolution' {
     Resolve-AvdScopeUri -Uri 'https://{logAnalyticsHost}/v1/workspaces/w/query' -Cloud 'usgov' |
       Should -Be 'https://api.loganalytics.us/v1/workspaces/w/query'
   }
+
+  It 'resolves the usgov Log Analytics token audience in avd_current_state_collector.ps1 without commercial fallback' {
+    $collectorText = Get-Content -LiteralPath $script:collector -Raw
+    $collectorText | Should -Not -Match "logAnalyticsApiHost'\s+'https://api\.loganalytics\.io'"
+    $collectorText | Should -Match "Resolve-AvdScopeUri\s+-UriPattern\s+'https://\{logAnalyticsHost\}'\s+-Cloud\s+\`$siemCloud"
+    $usgovAud = Resolve-AvdScopeUri -UriPattern 'https://{logAnalyticsHost}' -Cloud 'usgov'
+    $commAud = Resolve-AvdScopeUri -UriPattern 'https://{logAnalyticsHost}' -Cloud 'commercial'
+    $usgovAud | Should -Be 'https://api.loganalytics.us'
+    $usgovAud | Should -Not -Match '\.io$'
+    $commAud | Should -Be 'https://api.loganalytics.io'
+  }
 }
 
 Describe 'Collector and Validator -Cloud Parameter and Cross-Cloud Guard' {
