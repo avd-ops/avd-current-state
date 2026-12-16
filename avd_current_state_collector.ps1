@@ -307,9 +307,7 @@ function Read-RebuildEvidence {
     if ($null -ne $cloudVar -and "$($cloudVar.Value)" -in @('commercial', 'usgov')) { $siemCloud = "$($cloudVar.Value)" }
     $kqlInvoker = $null
     if (@($wsRows).Count -gt 0 -and (Get-Command Get-AzAccessToken -ErrorAction SilentlyContinue)) {
-        $laEnv = Resolve-AvdCloudEnvironment -Cloud $siemCloud
-        $laAudience = ("$(Get-RebuildValue $laEnv 'logAnalyticsApiHost' 'https://api.loganalytics.io')" -replace '/+$', '')
-        if ($laAudience -notmatch '^https?://') { $laAudience = "https://$laAudience" }
+        $laAudience = Resolve-AvdScopeUri -UriPattern 'https://{logAnalyticsHost}' -Cloud $siemCloud
         $kqlToken = $null
         try {
             $tokObj = Get-AzAccessToken -ResourceUrl $laAudience -ErrorAction Stop
