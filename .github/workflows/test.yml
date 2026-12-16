@@ -41,9 +41,9 @@ jobs:
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Invoke-Pester -Path ./tests -CI -Output Detailed
 
-  # Runs anywhere (avd-ops docs/run-anywhere.md): the same Pester suite on the desktop systems people
-  # run the scripts on. Windows PowerShell 5.1 gets a load check: every script and module parses and
-  # its parameters bind, because the test suite itself needs PowerShell 7.
+  # Runs anywhere (avd-ops docs/run-anywhere.md): the same Pester suite on Windows PowerShell 7;
+  # Windows PowerShell 5.1 gets a load check: every script and module parses and its parameters bind,
+  # because the test suite itself needs PowerShell 7. macOS runs at release time in release-local.yml.
   other-os:
     name: Tests on ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -52,7 +52,6 @@ jobs:
       matrix:
         include:
           - { name: Windows (PowerShell 7), os: windows-latest, shell: pwsh }
-          - { name: macOS (PowerShell 7), os: macos-latest, shell: pwsh }
           - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
