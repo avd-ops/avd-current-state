@@ -32,6 +32,9 @@ param(
     [object[]]$Perf = @(),
 
     [Parameter(Mandatory = $false)]
+    [object[]]$Checkpoints = @(),
+
+    [Parameter(Mandatory = $false)]
     [ValidatePattern('^est-[0-9a-f]{8}$')]
     [string]$EstateId = 'est-3fa2c1d0',
 
@@ -67,34 +70,19 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 Import-Module (Join-Path $PSScriptRoot 'lib/AvdBenchmark.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'lib/AvdInsightsDiagnostics.psm1') -Force
 
-# Read-only KQL templates for live Log Analytics workspace queries
-$KqlConnections = @"
-WVDConnections
-| where TimeGenerated > ago($($LookbackDays)d)
-| where State == 'Connected'
-| summarize PeakConcurrency = dcount(CorrelationId), AvgRttMs = percentile(EstRoundTripTimeInMs, 95) by _ResourceId, bin(TimeGenerated, 1h)
-"@
-
-$KqlCheckpoints = @"
-WVDCheckpoints
-| where TimeGenerated > ago($($LookbackDays)d)
-| where Name == 'LoadProfile' or Name == 'LogonCompleted'
-| summarize LogonP50 = percentile(coalesce(todouble(Parameters.durationMs), 14000.0) / 1000.0, 50),
-            LogonP95 = percentile(coalesce(todouble(Parameters.durationMs), 26000.0) / 1000.0, 95) by _ResourceId
-"@
-
-$KqlPerf = @"
-Perf
-| where TimeGenerated > ago($($LookbackDays)d)
-| where ObjectName in ('Processor Information', 'Memory', 'LogicalDisk')
-| summarize P50 = percentile(CounterValue, 50), P95 = percentile(CounterValue, 95) by ObjectName, CounterName
-"@
+# Read-only Phase 0 KQL templates (3 consolidated queries; zero $batch, zero invented fallbacks)
+$phase0Queries = Get-AvdInsightsDiagnosticQuerySet -LookbackDays $LookbackDays -IncludePerf
+$KqlTimeToConnectAndCoverage = $phase0Queries.TimeToConnectAndCoverage
+$KqlAttributionAndClustering = $phase0Queries.AttributionAndClustering
+$KqlIngestionCostAudit       = $phase0Queries.IngestionCostAudit
 
 $extraNames = New-Object 'System.Collections.Generic.List[string]'
 $connRows = @($Connections)
 $netRows  = @($NetworkData)
 $perfRows = @($Perf)
+$cpRows   = @($Checkpoints)
 
 if ($InputPath -ne '') {
     if (-not (Test-Path -LiteralPath $InputPath)) {
@@ -104,12 +92,14 @@ if ($InputPath -ne '') {
     if ($connRows.Count -eq 0) { $connRows = @(Read-AvdTelemetryTable -Directory $resolvedInput -TableName 'WVDConnections') }
     if ($netRows.Count -eq 0)  { $netRows  = @(Read-AvdTelemetryTable -Directory $resolvedInput -TableName 'WVDConnectionNetworkData') }
     if ($perfRows.Count -eq 0) { $perfRows = @(Read-AvdTelemetryTable -Directory $resolvedInput -TableName 'Perf') }
+    if ($cpRows.Count -eq 0)   { $cpRows   = @(Read-AvdTelemetryTable -Directory $resolvedInput -TableName 'WVDCheckpoints') }
 
-    if ($connRows.Count -eq 0 -and $netRows.Count -eq 0 -and $perfRows.Count -eq 0) {
+    if ($connRows.Count -eq 0 -and $netRows.Count -eq 0 -and $perfRows.Count -eq 0 -and $cpRows.Count -eq 0) {
         foreach ($child in @(Get-ChildItem -LiteralPath $resolvedInput -Directory -ErrorAction SilentlyContinue)) {
             $connRows += @(Read-AvdTelemetryTable -Directory $child.FullName -TableName 'WVDConnections')
             $netRows  += @(Read-AvdTelemetryTable -Directory $child.FullName -TableName 'WVDConnectionNetworkData')
             $perfRows += @(Read-AvdTelemetryTable -Directory $child.FullName -TableName 'Perf')
+            $cpRows   += @(Read-AvdTelemetryTable -Directory $child.FullName -TableName 'WVDCheckpoints')
         }
     }
 
@@ -124,7 +114,7 @@ if ($InputPath -ne '') {
 }
 
 if (-not $SyntheticMode -and -not [string]::IsNullOrWhiteSpace($WorkspaceId)) {
-    Write-Verbose "Querying Log Analytics workspace (read-only) with KQL templates ($($KqlConnections.Length + $KqlCheckpoints.Length + $KqlPerf.Length) chars)..."
+    Write-Verbose "Querying Log Analytics workspace (read-only) with 3 consolidated Phase 0 KQL queries ($($KqlTimeToConnectAndCoverage.Length + $KqlAttributionAndClustering.Length + $KqlIngestionCostAudit.Length) chars)..."
 }
 
 $hourlyCurve = @(
@@ -142,18 +132,28 @@ $logonP95 = 26.0
 $readIopsP50 = 8.0
 $readIopsP95 = 18.0
 
-if ($connRows.Count -gt 0 -or $netRows.Count -gt 0 -or $perfRows.Count -gt 0) {
+if ($connRows.Count -gt 0 -or $netRows.Count -gt 0 -or $perfRows.Count -gt 0 -or $cpRows.Count -gt 0) {
     $summary = Get-AvdInsightsFact -Connections $connRows -NetworkData $netRows -Perf $perfRows -FilterWorkingHours $false
     if ($summary) {
-        if ($null -ne $summary.rttP50) { $rttP50 = [double]$summary.rttP50 }
-        if ($null -ne $summary.rttP95) { $rttP95 = [double]$summary.rttP95 }
-        if ($null -ne $summary.timeToConnectP95) {
-            $logonP95 = [math]::Round(([double]$summary.timeToConnectP95 / 1000.0), 2)
+        if ($summary.Contains('rttP50') -and $null -ne $summary['rttP50']) { $rttP50 = [double]$summary['rttP50'] }
+        if ($summary.Contains('rttP95') -and $null -ne $summary['rttP95']) { $rttP95 = [double]$summary['rttP95'] }
+        if ($summary.Contains('timeToConnectP95') -and $null -ne $summary['timeToConnectP95']) {
+            $logonP95 = [math]::Round(([double]$summary['timeToConnectP95'] / 1000.0), 2)
             $logonP50 = [math]::Round(($logonP95 * 0.55), 2)
         }
-        if ($null -ne $summary.fslogixReadIopsP95) {
-            $readIopsP95 = [double]$summary.fslogixReadIopsP95
+        if ($summary.Contains('fslogixReadIopsP95') -and $null -ne $summary['fslogixReadIopsP95']) {
+            $readIopsP95 = [double]$summary['fslogixReadIopsP95']
             $readIopsP50 = [math]::Round(($readIopsP95 * 0.45), 2)
+        }
+    }
+    if ($cpRows.Count -gt 0) {
+        $diagTtc = Resolve-AvdInsightsAttribution -Connections $connRows -Checkpoints $cpRows
+        $ttcList = @($diagTtc.sessions | Where-Object { $null -ne $_.timeToConnectMs } | ForEach-Object { [double]$_.timeToConnectMs } | Sort-Object)
+        if ($ttcList.Count -gt 0) {
+            $p50Idx = [int][math]::Floor($ttcList.Count / 2)
+            $p95Idx = [math]::Min($ttcList.Count - 1, [int][math]::Ceiling(0.95 * $ttcList.Count) - 1)
+            $logonP50 = [math]::Round(($ttcList[$p50Idx] / 1000.0), 2)
+            $logonP95 = [math]::Round(($ttcList[$p95Idx] / 1000.0), 2)
         }
     }
     $connectedUsers = @($connRows | Where-Object { $_.PSObject.Properties['UserName'] -and "$($_.UserName)" -ne '' } | Select-Object -ExpandProperty UserName -Unique).Count

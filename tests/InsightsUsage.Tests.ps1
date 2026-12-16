@@ -108,4 +108,26 @@ Describe 'Contract C27 Tier 2 Measured-Usage Exporter (Export-AvdInsightsUsage.p
         $doc = $raw | ConvertFrom-Json
         $doc.groups[0].gpuRequired | Should -BeTrue
     }
+
+    It 'computes logon duration from WVDCheckpoints ShellReady when TimeToConnectMs is absent rather than 14s/26s constants' {
+        $inDir = Join-Path $TestDrive 'pkg-checkpoints'
+        New-Item -ItemType Directory -Path $inDir -Force | Out-Null
+        $conns = @(1..12 | ForEach-Object {
+            @(
+                [pscustomobject]@{ TimeGenerated = ('2026-10-28T14:{0:d2}:00Z' -f $_); CorrelationId = ('{0:d8}-2222-4333-8444-{0:d12}' -f $_); State = 'Started'; SessionHostName = 'sh-01.contoso.com'; UserName = ("u{0}@contoso.com" -f $_) }
+                [pscustomobject]@{ TimeGenerated = ('2026-10-28T14:{0:d2}:05Z' -f $_); CorrelationId = ('{0:d8}-2222-4333-8444-{0:d12}' -f $_); State = 'Connected'; SessionHostName = 'sh-01.contoso.com'; UserName = ("u{0}@contoso.com" -f $_) }
+            )
+        })
+        $cps = @(1..12 | ForEach-Object {
+            [pscustomobject]@{ TimeGenerated = ('2026-10-28T14:{0:d2}:08Z' -f $_); CorrelationId = ('{0:d8}-2222-4333-8444-{0:d12}' -f $_); Name = 'ShellReady' }
+        })
+        $conns | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $inDir 'WVDConnections.json')
+        $cps   | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $inDir 'WVDCheckpoints.json')
+
+        $outFile = Join-Path $TestDrive 'measured-usage-cp.json'
+        & $script:exporter -InputPath $inDir -OutputPath $outFile -EstateId 'est-0a1b2c3d' -SourcePoolId 'hp-2b3c4d5e' | Out-Null
+        $doc = Get-Content -LiteralPath $outFile -Raw | ConvertFrom-Json
+        $doc.groups[0].logonDurationSeconds.p50 | Should -Be 8.0
+        $doc.groups[0].logonDurationSeconds.p95 | Should -Be 8.0
+    }
 }
