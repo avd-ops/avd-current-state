@@ -97,6 +97,23 @@ Describe 'ConvertTo-AvdcsReportHtml' {
     $h | Should -Match '<td>Info</td><td><span class="res r-pass">PASS</span></td>'
   }
 
+  It 'handles multi-line entries from in-memory callers without stalling (bullet, ordered, label)' {
+    $multi = @(
+      '# T'
+      "**A:** first"
+      "**B:** second`ncont"
+      "**C:** third`ncont2"
+      "**D:** fourth"
+      "- warning line 1`n  {`n    `"code`": `"BadRequest`"`n  }"
+      "1. step one`n  detail"
+    )
+    $h = ConvertTo-AvdcsReportHtml -Markdown $multi -Asset $script:asset -Kind 'Test'
+    $h | Should -Match '<dl class="run"><dt>A</dt><dd>first</dd><dt>B</dt><dd>second</dd></dl>'
+    $h | Should -Match '<p><strong>C:</strong> third</p><p>cont2</p><p><strong>D:</strong> fourth</p>'
+    $h | Should -Match '<ul><li>warning line 1</li></ul>'
+    $h | Should -Match '<ol><li>step one</li></ol><p>  detail</p>'
+  }
+
   It 'finds the files from a relative root too' {
     Push-Location $script:root
     try { (Get-AvdcsReportAsset -Root '.').Css | Should -Match 'avd-ops design system' } finally { Pop-Location }
