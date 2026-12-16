@@ -142,6 +142,13 @@ function ConvertTo-AvdcsReportHtml {
         [Parameter(Mandatory = $true)][hashtable]$Asset,
         [Parameter(Mandatory = $true)][string]$Kind
     )
+    # Split multi-line entries (e.g., collector warnings) into single lines so block loops stay consistent with Get-Content and always advance.
+    $flatLines = New-Object System.Collections.Generic.List[string]
+    foreach ($entry in $Markdown) {
+        if ($null -eq $entry) { [void]$flatLines.Add(''); continue }
+        foreach ($part in ($entry -split "`r?`n")) { [void]$flatLines.Add($part) }
+    }
+    $Markdown = $flatLines.ToArray()
     $title = 'Report'
     $out = New-Object System.Text.StringBuilder
     $i = 0
