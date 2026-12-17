@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-current-state",
   "documentNamespace": "https://github.com/avd-ops/avd-current-state/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-17T14:27:44Z",
+    "created": "2026-12-17T14:30:32Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -31,9 +31,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-actions-attest-build-provenance-v2--e8998f949152",
+      "SPDXID": "SPDXRef-Package-actions-attest-build-provenance-v4.2.2--4d101475d8b2",
       "name": "actions/attest-build-provenance",
-      "versionInfo": "v2 (e8998f949152)",
+      "versionInfo": "v4.2.2 (4d101475d8b2)",
       "downloadLocation": "https://github.com/actions/attest-build-provenance",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -43,7 +43,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be"
+          "referenceLocator": "pkg:github/actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
         }
       ]
     },
@@ -242,7 +242,7 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-current-state"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-attest-build-provenance-v2--e8998f949152",
+      "spdxElementId": "SPDXRef-Package-actions-attest-build-provenance-v4.2.2--4d101475d8b2",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-current-state"
     },
