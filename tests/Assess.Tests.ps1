@@ -350,3 +350,66 @@ Describe 'Get-AvdAssessment refuses' {
     { New-TestReport -Intake $intake } | Should -Throw '*another estate*'
   }
 }
+
+Describe 'Compare-AvdAssessment (H1.3 / H1.4 C21 parity)' {
+  BeforeAll {
+    $script:pwsh = (Get-Process -Id $PID).Path
+    $script:compareCli = Join-Path $script:root 'Compare-AvdAssessment.ps1'
+  }
+
+  It 'reports parity when two clean runs share method, pillar scores, plane coverage, and check outcomes across distinct estates' {
+    $ref = ConvertTo-Doc (New-TestReport)
+    $candSnap = ConvertTo-Doc $script:snapshot
+    $candSnap.estate = 'est-99887766'
+    $candSnap.generatedUtc = '2026-10-22T09:00:00Z'
+    $candIntake = ConvertTo-Doc $script:intake
+    $candIntake.estate = 'est-99887766'
+    $cand = ConvertTo-Doc (New-TestReport -Snapshot $candSnap -Intake $candIntake)
+
+    $diff = Compare-AvdAssessment -Reference $ref -Candidate $cand
+    $diff.parity | Should -BeTrue
+    $diff.methodMatch | Should -BeTrue
+    @($diff.pillarDiffs).Count | Should -Be 0
+    @($diff.planeDiffs).Count | Should -Be 0
+    @($diff.checkDiffs).Count | Should -Be 0
+    @($diff.divergentCheckIds).Count | Should -Be 0
+  }
+
+  It 'pinpoints divergent pillar scores, plane coverage, and exact divergent check IDs' {
+    $ref = ConvertTo-Doc (New-TestReport)
+    $candSnap = ConvertTo-Doc $script:snapshot
+    # Flip asm-files-zrs from gap -> pass by upgrading the second FileStorage account to Premium_ZRS
+    $candSnap.subscriptions[0].storageAccounts[1].sku = 'Premium_ZRS'
+    $cand = ConvertTo-Doc (New-TestReport -Snapshot $candSnap)
+
+    $diff = Compare-AvdAssessment -Reference $ref -Candidate $cand
+    $diff.parity | Should -BeFalse
+    @($diff.pillarDiffs).Count | Should -BeGreaterThan 0
+    @($diff.planeDiffs | Where-Object { $_.plane -eq 'azure' }).Count | Should -Be 1
+    @($diff.divergentCheckIds).Count | Should -BeGreaterThan 0
+    $diff.divergentCheckIds | Should -Contain 'asm-files-zone-redundant'
+
+    $refFile = Join-Path $TestDrive 'ref-assess.json'
+    $candFile = Join-Path $TestDrive 'cand-assess.json'
+    $ref | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $refFile -Encoding utf8
+    $cand | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $candFile -Encoding utf8
+
+    $outParity = & $script:pwsh -NoProfile -NonInteractive -Command "& '$($script:compareCli)' -ReferencePath '$refFile' -CandidatePath '$refFile'; exit `$LASTEXITCODE" 2>&1
+    $LASTEXITCODE | Should -Be 0 -Because ($outParity | Out-String)
+    ($outParity | Out-String) | Should -Match 'RESULT PASS parity'
+
+    $outDiff = & $script:pwsh -NoProfile -NonInteractive -Command "& '$($script:compareCli)' -ReferencePath '$refFile' -CandidatePath '$candFile'; exit `$LASTEXITCODE" 2>&1
+    $LASTEXITCODE | Should -Be 1 -Because ($outDiff | Out-String)
+    ($outDiff | Out-String) | Should -Match 'RESULT FAIL divergent_checks=.*asm-files-zone-redundant'
+  }
+
+  It 'flags method metadata mismatches even when check outcomes are identical' {
+    $ref = ConvertTo-Doc (New-TestReport)
+    $cand = ConvertTo-Doc (New-TestReport)
+    $cand.method.version = 999
+    $diff = Compare-AvdAssessment -Reference $ref -Candidate $cand
+    $diff.parity | Should -BeFalse
+    $diff.methodMatch | Should -BeFalse
+    $diff.methodDiffs[0].field | Should -Be 'version'
+  }
+}
