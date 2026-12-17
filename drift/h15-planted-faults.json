@@ -1,0 +1,75 @@
+{
+  "schema": "avd-current-state-planted-faults/v1",
+  "description": "Deterministic, non-destructive 5-fault planted-drift set for H1.5 evaluation across three Azure resource types (hostpools, scalingplans, workspaces). Pairs with avd_current_state_drift.ps1 -ProposeBaseline and -BaselinePath; zero incremental spend and zero impact on avdlz-power-lock or VM connectivity.",
+  "faults": [
+    {
+      "id": "h15-max-session-limit",
+      "parameter": "maxSessionLimit",
+      "resourceType": "microsoft.desktopvirtualization/hostpools",
+      "resourceNamePattern": "vdpool-<prefix>-<env>",
+      "resourceGroupPattern": "rg-<prefix>-<env>-avd",
+      "apiVersion": "2024-04-03",
+      "propertyPath": "properties.maxSessionLimit",
+      "mutation": "alternate-int",
+      "defaultBaseline": 8,
+      "plantedValue": 12,
+      "fallbackValue": 10,
+      "why": "Tests integer property drift on the AVD host pool without disconnecting existing sessions."
+    },
+    {
+      "id": "h15-validation-environment",
+      "parameter": "validationEnvironment",
+      "resourceType": "microsoft.desktopvirtualization/hostpools",
+      "resourceNamePattern": "vdpool-<prefix>-<env>",
+      "resourceGroupPattern": "rg-<prefix>-<env>-avd",
+      "apiVersion": "2024-04-03",
+      "propertyPath": "properties.validationEnvironment",
+      "mutation": "toggle-bool",
+      "defaultBaseline": true,
+      "plantedValue": false,
+      "fallbackValue": true,
+      "why": "Tests boolean property drift on the AVD host pool without altering user access or agent updates during a short cycle."
+    },
+    {
+      "id": "h15-hostpool-tags",
+      "parameter": "tags",
+      "resourceType": "microsoft.desktopvirtualization/hostpools",
+      "resourceNamePattern": "vdpool-<prefix>-<env>",
+      "resourceGroupPattern": "rg-<prefix>-<env>-avd",
+      "apiVersion": "2024-04-03",
+      "propertyPath": "tags",
+      "mutation": "add-tag",
+      "defaultBaseline": {},
+      "tagName": "h15-planted-drift",
+      "tagValue": "fault-3",
+      "why": "Tests non-default object/tag map drift on the AVD host pool cleanly outside avdlz-power-lock."
+    },
+    {
+      "id": "h15-start-vm-on-connect",
+      "parameter": "startVmOnConnect",
+      "resourceType": "microsoft.desktopvirtualization/hostpools",
+      "resourceNamePattern": "vdpool-<prefix>-<env>",
+      "resourceGroupPattern": "rg-<prefix>-<env>-avd",
+      "apiVersion": "2024-04-03",
+      "propertyPath": "properties.startVMOnConnect",
+      "mutation": "toggle-bool",
+      "defaultBaseline": true,
+      "plantedValue": false,
+      "fallbackValue": true,
+      "why": "Tests uncoupled boolean property drift on the host pool (avoids scalingTimeZone coupling to autoShutdownTimeZone when no shutdown schedule is deployed; assumes avdlz-power-lock is not active)."
+    },
+    {
+      "id": "h15-log-retention-days",
+      "parameter": "logRetentionDays",
+      "resourceType": "microsoft.operationalinsights/workspaces",
+      "resourceNamePattern": "log-<prefix>-<env>",
+      "resourceGroupPattern": "rg-<prefix>-<env>-mgmt",
+      "apiVersion": "2023-09-01",
+      "propertyPath": "properties.retentionInDays",
+      "mutation": "increment-int",
+      "defaultBaseline": 30,
+      "delta": 1,
+      "why": "Tests integer property drift on a third resource provider (Log Analytics workspace) outside the AVD RP."
+    }
+  ]
+}

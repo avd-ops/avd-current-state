@@ -518,4 +518,180 @@ function Get-AvdAssessment {
     }
 }
 
-Export-ModuleMember -Function Invoke-AvdAssessCheck, Get-AvdAssessScore, Get-AvdAssessPlaneScore, Get-AvdAssessDecision, Get-AvdAssessment
+function Test-AssessOptionalEqual {
+    # Compares two nullable scalar/numeric values cleanly under StrictMode.
+    param($Left, $Right, [switch]$AsNumber)
+    if ($null -eq $Left -and $null -eq $Right) { return $true }
+    if ($null -eq $Left -or $null -eq $Right) { return $false }
+    if ($AsNumber) { return ([double]$Left -eq [double]$Right) }
+    return ("$Left" -eq "$Right")
+}
+
+function Compare-AvdAssessment {
+    <#
+    .SYNOPSIS
+        Compares two C21 assessment reports (avd-assessment/v1) for H1.3 / H1.4 score parity across
+        method metadata, pillar scores/coverage, plane coverage/scores, and per-check outcomes.
+    .DESCRIPTION
+        Pure function over two parsed C21 reports; no file I/O or network calls. Returns an ordered
+        summary with `parity` ($true only when method, pillars, planes, and every check outcome match)
+        and `divergentCheckIds` listing every check ID whose outcome or scope diverged.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][object]$Reference,
+        [Parameter(Mandatory = $true)][object]$Candidate
+    )
+    foreach ($pair in @(@('Reference', $Reference), @('Candidate', $Candidate))) {
+        if ("$(Get-AssessProp $pair[1] 'schema')" -ne 'avd-assessment/v1') {
+            throw "$($pair[0]) report isn't avd-assessment/v1."
+        }
+    }
+
+    $methodDiffs = New-Object System.Collections.Generic.List[object]
+    $refMethod = Get-AssessProp $Reference 'method'
+    $candMethod = Get-AssessProp $Candidate 'method'
+    foreach ($mf in @('version', 'commit', 'sha256', 'factRegister')) {
+        $rv = Get-AssessProp $refMethod $mf
+        $cv = Get-AssessProp $candMethod $mf
+        if (-not (Test-AssessOptionalEqual $rv $cv)) {
+            $methodDiffs.Add([ordered]@{ field = $mf; reference = $rv; candidate = $cv })
+        }
+    }
+
+    $refPillars = @{}
+    foreach ($p in @(Get-AssessProp $Reference 'pillars')) { $refPillars["$(Get-AssessProp $p 'pillar')"] = $p }
+    $candPillars = @{}
+    foreach ($p in @(Get-AssessProp $Candidate 'pillars')) { $candPillars["$(Get-AssessProp $p 'pillar')"] = $p }
+    $allPillars = @(@($refPillars.Keys) + @($candPillars.Keys) | Where-Object { $_ } | Sort-Object -Unique)
+    $pillarDiffs = New-Object System.Collections.Generic.List[object]
+    foreach ($pk in $allPillars) {
+        $rp = if ($refPillars.ContainsKey($pk)) { $refPillars[$pk] } else { $null }
+        $cp = if ($candPillars.ContainsKey($pk)) { $candPillars[$pk] } else { $null }
+        $rScore = if ($null -ne $rp) { Get-AssessProp $rp 'score' } else { $null }
+        $cScore = if ($null -ne $cp) { Get-AssessProp $cp 'score' } else { $null }
+        $rCov = if ($null -ne $rp) { Get-AssessProp $rp 'coverage' } else { $null }
+        $cCov = if ($null -ne $cp) { Get-AssessProp $cp 'coverage' } else { $null }
+        $rChecks = if ($null -ne $rp) { Get-AssessProp $rp 'checks' } else { $null }
+        $cChecks = if ($null -ne $cp) { Get-AssessProp $cp 'checks' } else { $null }
+        $rAssessed = if ($null -ne $rp) { Get-AssessProp $rp 'assessed' } else { $null }
+        $cAssessed = if ($null -ne $cp) { Get-AssessProp $cp 'assessed' } else { $null }
+        $rNa = if ($null -ne $rp -and $null -ne (Get-AssessProp $rp 'notApplicable')) { [int](Get-AssessProp $rp 'notApplicable') } else { 0 }
+        $cNa = if ($null -ne $cp -and $null -ne (Get-AssessProp $cp 'notApplicable')) { [int](Get-AssessProp $cp 'notApplicable') } else { 0 }
+        $same = ($null -ne $rp) -and ($null -ne $cp) -and
+            (Test-AssessOptionalEqual $rScore $cScore -AsNumber) -and
+            (Test-AssessOptionalEqual $rCov $cCov -AsNumber) -and
+            (Test-AssessOptionalEqual $rChecks $cChecks -AsNumber) -and
+            (Test-AssessOptionalEqual $rAssessed $cAssessed -AsNumber) -and
+            ($rNa -eq $cNa)
+        if (-not $same) {
+            $delta = if ($null -ne $rScore -and $null -ne $cScore) { [Math]::Round([double]$cScore - [double]$rScore, 3) } else { $null }
+            $pillarDiffs.Add([ordered]@{
+                pillar             = $pk
+                referenceScore     = $rScore
+                candidateScore     = $cScore
+                deltaScore         = $delta
+                referenceCoverage  = $rCov
+                candidateCoverage  = $cCov
+                referenceAssessed  = $rAssessed
+                candidateAssessed  = $cAssessed
+                referenceChecks    = $rChecks
+                candidateChecks    = $cChecks
+            })
+        }
+    }
+
+    $refPlanes = Get-AssessProp $Reference 'planes'
+    $candPlanes = Get-AssessProp $Candidate 'planes'
+    $planeKeys = New-Object System.Collections.Generic.List[string]
+    foreach ($pn in @('azure', 'entra', 'intune', 'm365', 'power-platform')) { $planeKeys.Add($pn) }
+    foreach ($obj in @($refPlanes, $candPlanes)) {
+        if ($null -eq $obj) { continue }
+        $names = if ($obj -is [System.Collections.IDictionary]) { @($obj.Keys) } else { @($obj.PSObject.Properties | ForEach-Object { $_.Name }) }
+        foreach ($n in $names) { if ($planeKeys -notcontains "$n") { $planeKeys.Add("$n") } }
+    }
+    $planeDiffs = New-Object System.Collections.Generic.List[object]
+    foreach ($pn in $planeKeys) {
+        $rp = Get-AssessProp $refPlanes $pn
+        $cp = Get-AssessProp $candPlanes $pn
+        if ($null -eq $rp -and $null -eq $cp) { continue }
+        $rScore = if ($null -ne $rp) { Get-AssessProp $rp 'score' } else { $null }
+        $cScore = if ($null -ne $cp) { Get-AssessProp $cp 'score' } else { $null }
+        $rCov = if ($null -ne $rp) { Get-AssessProp $rp 'coverage' } else { $null }
+        $cCov = if ($null -ne $cp) { Get-AssessProp $cp 'coverage' } else { $null }
+        $countMatch = ($null -ne $rp) -and ($null -ne $cp)
+        if ($countMatch) {
+            foreach ($cf in @('pass', 'warn', 'gap', 'unknown', 'notApplicable')) {
+                $rv = if ($null -ne (Get-AssessProp $rp $cf)) { [int](Get-AssessProp $rp $cf) } else { 0 }
+                $cv = if ($null -ne (Get-AssessProp $cp $cf)) { [int](Get-AssessProp $cp $cf) } else { 0 }
+                if ($rv -ne $cv) { $countMatch = $false; break }
+            }
+        }
+        $same = $countMatch -and
+            (Test-AssessOptionalEqual $rScore $cScore -AsNumber) -and
+            (Test-AssessOptionalEqual $rCov $cCov -AsNumber)
+        if (-not $same) {
+            $planeDiffs.Add([ordered]@{
+                plane             = $pn
+                referenceScore    = $rScore
+                candidateScore    = $cScore
+                referenceCoverage = $rCov
+                candidateCoverage = $cCov
+                referenceCounts   = if ($null -ne $rp) { [ordered]@{ pass = (Get-AssessProp $rp 'pass'); warn = (Get-AssessProp $rp 'warn'); gap = (Get-AssessProp $rp 'gap'); unknown = (Get-AssessProp $rp 'unknown') } } else { $null }
+                candidateCounts   = if ($null -ne $cp) { [ordered]@{ pass = (Get-AssessProp $cp 'pass'); warn = (Get-AssessProp $cp 'warn'); gap = (Get-AssessProp $cp 'gap'); unknown = (Get-AssessProp $cp 'unknown') } } else { $null }
+            })
+        }
+    }
+
+    $refResults = @{}
+    foreach ($r in @(Get-AssessProp $Reference 'results')) { $refResults["$(Get-AssessProp $r 'check')"] = $r }
+    $candResults = @{}
+    foreach ($r in @(Get-AssessProp $Candidate 'results')) { $candResults["$(Get-AssessProp $r 'check')"] = $r }
+    $allChecks = @(@($refResults.Keys) + @($candResults.Keys) | Where-Object { $_ } | Sort-Object -Unique)
+    $checkDiffs = New-Object System.Collections.Generic.List[object]
+    $divergentIds = New-Object System.Collections.Generic.List[string]
+    foreach ($cid in $allChecks) {
+        $rr = if ($refResults.ContainsKey($cid)) { $refResults[$cid] } else { $null }
+        $cr = if ($candResults.ContainsKey($cid)) { $candResults[$cid] } else { $null }
+        $ro = if ($null -ne $rr) { "$(Get-AssessProp $rr 'outcome')" } else { '<missing>' }
+        $co = if ($null -ne $cr) { "$(Get-AssessProp $cr 'outcome')" } else { '<missing>' }
+        $rp = if ($null -ne $rr) { "$(Get-AssessProp $rr 'plane')" } else { '' }
+        $cp = if ($null -ne $cr) { "$(Get-AssessProp $cr 'plane')" } else { '' }
+        $rReason = if ($null -ne $rr) { "$(Get-AssessProp $rr 'reason')" } else { '' }
+        $cReason = if ($null -ne $cr) { "$(Get-AssessProp $cr 'reason')" } else { '' }
+        if ($ro -ne $co -or $rp -ne $cp -or $rReason -ne $cReason) {
+            $divergentIds.Add($cid)
+            $checkDiffs.Add([ordered]@{
+                check            = $cid
+                plane            = if ($rp) { $rp } else { $cp }
+                referenceOutcome = $ro
+                candidateOutcome = $co
+                referenceReason  = $rReason
+                candidateReason  = $cReason
+            })
+        }
+    }
+
+    $parity = ($methodDiffs.Count -eq 0 -and $pillarDiffs.Count -eq 0 -and $planeDiffs.Count -eq 0 -and $checkDiffs.Count -eq 0)
+    return [ordered]@{
+        schema            = 'avd-assessment-parity/v1'
+        parity            = $parity
+        methodMatch       = ($methodDiffs.Count -eq 0)
+        methodDiffs       = $methodDiffs.ToArray()
+        pillarDiffs       = $pillarDiffs.ToArray()
+        planeDiffs        = $planeDiffs.ToArray()
+        checkDiffs        = $checkDiffs.ToArray()
+        divergentCheckIds = $divergentIds.ToArray()
+        summary           = [ordered]@{
+            referenceEstate = "$(Get-AssessProp $Reference 'estate')"
+            candidateEstate = "$(Get-AssessProp $Candidate 'estate')"
+            referenceChecks = $refResults.Count
+            candidateChecks = $candResults.Count
+            divergentChecks = $checkDiffs.Count
+            divergentPillars = $pillarDiffs.Count
+            divergentPlanes  = $planeDiffs.Count
+        }
+    }
+}
+
+Export-ModuleMember -Function Invoke-AvdAssessCheck, Get-AvdAssessScore, Get-AvdAssessPlaneScore, Get-AvdAssessDecision, Get-AvdAssessment, Compare-AvdAssessment

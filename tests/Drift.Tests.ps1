@@ -508,4 +508,97 @@ Describe 'the entry point, offline' {
     $r.Text | Should -Match 'no baseline was proposed'
     @(Get-ChildItem -Path $out -Filter 'drift-baseline.proposed.*' -ErrorAction SilentlyContinue).Count | Should -Be 0
   }
+
+  It 'executes the H1.5 5-fault planted-drift protocol across 2 reset cycles with 5/5 recall and 0 parameter false alarms' {
+    $spec = Get-Content (Join-Path $script:root 'drift/h15-planted-faults.json') -Raw | ConvertFrom-Json
+    $spec.schema | Should -Be 'avd-current-state-planted-faults/v1'
+    @($spec.faults).Count | Should -Be 5
+    $lzNames = @($script:params.parameters | ForEach-Object { $_.name })
+    foreach ($f in $spec.faults) { $lzNames | Should -Contain $f.parameter -Because $f.id }
+    (Get-Content (Join-Path $script:root 'drift/h15-planted-faults.json') -Raw) | Should -Not -Match '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+
+    $graph = { param($rows) @{ totalRecords = @($rows).Count; count = @($rows).Count; data = @($rows) } }
+    $buildRoutes = {
+      param([int]$MaxSession = 8, [bool]$ValEnv = $true, [hashtable]$ExtraTags = @{}, [bool]$StartVm = $true, [int]$Retention = 30)
+      $hpTags = @{ workload = 'avd'; environment = 'dev'; managedBy = 'bicep'; landingZone = 'avd-landing-zone' }
+      foreach ($k in $ExtraTags.Keys) { $hpTags[$k] = $ExtraTags[$k] }
+      $hpRow = @{ id = $script:hp; name = 'vdpool-avdlz-dev'; type = 'microsoft.desktopvirtualization/hostpools'; location = 'northcentralus'; tags = $hpTags
+        properties = @{ hostPoolType = 'Pooled'; maxSessionLimit = $MaxSession; validationEnvironment = $ValEnv; startVMOnConnect = $StartVm } }
+      $scaleRow = @{ id = "$($script:sub)/resourceGroups/rg-avdlz-dev-avd/providers/Microsoft.DesktopVirtualization/scalingPlans/vdscaling-avdlz-dev"
+        name = 'vdscaling-avdlz-dev'; type = 'microsoft.desktopvirtualization/scalingplans'; location = 'northcentralus'
+        properties = @{ timeZone = 'UTC'; hostPoolReferences = @(@{ hostPoolArmPath = $script:hp; scalingPlanEnabled = $true }) } }
+      $lawRow = @{ id = "$($script:sub)/resourceGroups/rg-avdlz-dev-mgmt/providers/Microsoft.OperationalInsights/workspaces/log-avdlz-dev"
+        name = 'log-avdlz-dev'; type = 'microsoft.operationalinsights/workspaces'; location = 'northcentralus'
+        properties = @{ retentionInDays = $Retention } }
+      $rgAvd = @{ id = "$($script:sub)/resourceGroups/rg-avdlz-dev-avd"; name = 'rg-avdlz-dev-avd'; type = 'microsoft.resources/subscriptions/resourcegroups'; location = 'northcentralus' }
+      $rgMgmt = @{ id = "$($script:sub)/resourceGroups/rg-avdlz-dev-mgmt"; name = 'rg-avdlz-dev-mgmt'; type = 'microsoft.resources/subscriptions/resourcegroups'; location = 'northcentralus' }
+      return @(
+        @{ match = 'resourcechanges'; status = 200; content = (& $graph @()) },
+        @{ match = "hostpools/sessionhosts'"; status = 200; content = (& $graph @()) },
+        @{ match = "desktopvirtualization/hostpools'"; status = 200; content = (& $graph @($hpRow)) },
+        @{ match = "desktopvirtualization/scalingplans'"; status = 200; content = (& $graph @($scaleRow)) },
+        @{ match = "operationalinsights/workspaces'"; status = 200; content = (& $graph @($lawRow)) },
+        @{ match = "subscriptions/resourcegroups'"; status = 200; content = (& $graph @($rgAvd, $rgMgmt)) },
+        @{ match = 'ResourceGraph|^\{'; status = 200; content = (& $graph @()) },
+        @{ match = 'Microsoft.Resources/deployments\?'; status = 200; content = @{ value = @() } },
+        @{ match = 'eventtypes/management/values'; status = 200; content = @{ value = @() } },
+        @{ match = '.*'; status = 200; content = @{ value = @() } }
+      )
+    }
+
+    # 1. Propose clean baseline from live read (-ProposeBaseline)
+    $propOut = Join-Path $TestDrive 'h15-propose'
+    $rProp = Invoke-Drift -Arguments "-OutputPath '$propOut' -ProposeBaseline" -Routes (& $buildRoutes)
+    $rProp.Code | Should -Be 0 -Because $rProp.Text
+    $basePath = Join-Path $propOut 'drift-baseline.proposed.vdpool-avdlz-dev.json'
+    Test-Path -LiteralPath $basePath | Should -BeTrue
+
+    $baseDoc = Get-Content -LiteralPath $basePath -Raw | ConvertFrom-Json
+    # Ensure resourceGroups includes the mgmt RG too for complete log watch, and test Get-DriftPlantedFaultPlan
+    $planDoc = Get-DriftPlantedFaultPlan -FaultSpec $spec -Baseline $baseDoc -SubscriptionId '11111111-2222-4333-8444-555555555555' -NamePrefix 'avdlz' -Environment 'dev'
+    $planDoc.faultCount | Should -Be 5
+    @($planDoc.steps | ForEach-Object { $_.parameter }) | Should -Be @('maxSessionLimit', 'validationEnvironment', 'tags', 'startVmOnConnect', 'logRetentionDays')
+
+    # 2. Cycle 0 clean check against -BaselinePath (0 parameter drift)
+    $c0Out = Join-Path $TestDrive 'h15-c0-clean'
+    $rC0 = Invoke-Drift -Arguments "-OutputPath '$c0Out' -BaselinePath '$basePath'" -Routes (& $buildRoutes)
+    $rC0.Code | Should -Be 0 -Because $rC0.Text
+
+    # 3. Two independent fault-injection + revert cycles
+    $faultedFiles = @()
+    $cleanFiles = @((Join-Path $c0Out 'drift-results.json'))
+    foreach ($cycle in 1, 2) {
+      $fOut = Join-Path $TestDrive "h15-c$cycle-faulted"
+      $rFault = Invoke-Drift -Arguments "-OutputPath '$fOut' -BaselinePath '$basePath'" -Routes (& $buildRoutes -MaxSession 12 -ValEnv $false -ExtraTags @{ 'h15-planted-drift' = 'fault-3' } -StartVm $false -Retention 31)
+      $rFault.Code | Should -Be 1 -Because $rFault.Text
+      $fRes = Get-Content (Join-Path $fOut 'drift-results.json') -Raw | ConvertFrom-Json
+      $mFault = Get-DriftPlantedFaultMeasure -Findings @($fRes.findings) -Mode 'Faulted'
+      $mFault.passed | Should -BeTrue -Because ($mFault | ConvertTo-Json -Compress)
+      $mFault.recall | Should -Be 1.0
+      $mFault.detectedCount | Should -Be 5
+      @($mFault.falseAlarmParameters).Count | Should -Be 0
+      $faultedFiles += (Join-Path $fOut 'drift-results.json')
+
+      $revOut = Join-Path $TestDrive "h15-c$cycle-reverted"
+      $rRev = Invoke-Drift -Arguments "-OutputPath '$revOut' -BaselinePath '$basePath'" -Routes (& $buildRoutes)
+      $rRev.Code | Should -Be 0 -Because $rRev.Text
+      $revRes = Get-Content (Join-Path $revOut 'drift-results.json') -Raw | ConvertFrom-Json
+      $mRev = Get-DriftPlantedFaultMeasure -Findings @($revRes.findings) -Mode 'Clean'
+      $mRev.passed | Should -BeTrue -Because ($mRev | ConvertTo-Json -Compress)
+      $cleanFiles += (Join-Path $revOut 'drift-results.json')
+    }
+
+    # 4. Verify CLI Test-AvdPlantedDrift.ps1 in both -Plan and -Verify modes
+    $cli = Join-Path $script:root 'Test-AvdPlantedDrift.ps1'
+    $planOut = & $script:pwsh -NoProfile -NonInteractive -Command "& '$cli' -Plan -BaselinePath '$basePath'; exit `$LASTEXITCODE" 2>&1
+    $LASTEXITCODE | Should -Be 0 -Because ($planOut | Out-String)
+    ($planOut | Out-String) | Should -Match 'az rest --method patch'
+
+    $faultedArg = ($faultedFiles | ForEach-Object { "'$_'" }) -join ','
+    $cleanArg = ($cleanFiles | ForEach-Object { "'$_'" }) -join ','
+    $verifyCmd = "& '$cli' -Verify -FaultedResultsPath $faultedArg -CleanResultsPath $cleanArg; exit `$LASTEXITCODE"
+    $verifyOut = & $script:pwsh -NoProfile -NonInteractive -Command $verifyCmd 2>&1
+    $LASTEXITCODE | Should -Be 0 -Because ($verifyOut | Out-String)
+    ($verifyOut | Out-String) | Should -Match 'RESULT PASS h15_cycles=5'
+  }
 }

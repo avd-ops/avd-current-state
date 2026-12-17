@@ -677,8 +677,188 @@ function Get-DriftReport {
     return ($lines -join "`n")
 }
 
+# ---------------------------------------------------------------- H1.5 planted-drift protocol
+
+function ConvertTo-DriftNestedBody {
+    # Builds a nested ordered dictionary from a dotted path (e.g. 'properties.maxSessionLimit') and value.
+    param([string]$PropertyPath, $Value)
+    $segs = @($PropertyPath -split '\.')
+    $leaf = $Value
+    for ($i = $segs.Count - 1; $i -ge 0; $i--) {
+        $wrap = [ordered]@{}
+        $wrap[$segs[$i]] = $leaf
+        $leaf = $wrap
+    }
+    return $leaf
+}
+
+function Get-DriftPlantedFaultPlan {
+    <#
+    .SYNOPSIS
+        Builds a deterministic, non-destructive 5-fault injection and revert plan (H1.5) from
+        drift/h15-planted-faults.json and an existing avd-current-state-drift-baseline/v1 document.
+    .DESCRIPTION
+        Pure function: makes zero Azure or network calls. Reads the exact pre-fault value of each of
+        the 5 target parameters from the proposed baseline so the revert payload restores the estate's
+        true baseline without hardcoding assumptions.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $FaultSpec,
+        [Parameter(Mandatory)] $Baseline,
+        [string]$SubscriptionId = '<subscription-id>',
+        [string]$NamePrefix = 'avdlz',
+        [string]$Environment = 'dev'
+    )
+    if ("$(Get-RebuildValue $FaultSpec 'schema' '')" -ne 'avd-current-state-planted-faults/v1') {
+        throw 'FaultSpec is not avd-current-state-planted-faults/v1.'
+    }
+    if ("$(Get-RebuildValue $Baseline 'schema' '')" -ne 'avd-current-state-drift-baseline/v1') {
+        throw 'Baseline is not avd-current-state-drift-baseline/v1.'
+    }
+
+    $paramsObj = Get-RebuildValue $Baseline 'parameters'
+    $prefixClean = $NamePrefix.Replace('-', '').ToLowerInvariant()
+    $envClean = $Environment.ToLowerInvariant()
+    $subClean = if ($SubscriptionId) { $SubscriptionId } else { '<subscription-id>' }
+    $steps = New-Object System.Collections.Generic.List[object]
+
+    foreach ($f in @($FaultSpec.faults)) {
+        $pName = "$($f.parameter)"
+        $hasParam = $false
+        $baseVal = $null
+        if ($paramsObj -is [System.Collections.IDictionary]) {
+            if ($paramsObj.Contains($pName)) { $hasParam = $true; $baseVal = $paramsObj[$pName] }
+        } elseif ($null -ne $paramsObj -and $null -ne $paramsObj.PSObject.Properties[$pName]) {
+            $hasParam = $true; $baseVal = $paramsObj.$pName
+        }
+        if (-not $hasParam) {
+            throw "Baseline is missing H1.5 target parameter '$pName'."
+        }
+
+        $plantedVal = $null
+        switch ("$($f.mutation)") {
+            'alternate-int' {
+                $plantedVal = if ([int]$baseVal -ne [int]$f.plantedValue) { [int]$f.plantedValue } else { [int]$f.fallbackValue }
+            }
+            'toggle-bool' {
+                $plantedVal = -not [bool]$baseVal
+            }
+            'add-tag' {
+                $tagMap = [ordered]@{}
+                if ($baseVal -is [System.Collections.IDictionary]) {
+                    foreach ($k in $baseVal.Keys) { $tagMap["$k"] = $baseVal[$k] }
+                } elseif ($null -ne $baseVal) {
+                    foreach ($p in @($baseVal.PSObject.Properties)) { $tagMap[$p.Name] = $p.Value }
+                }
+                $tagMap["$($f.tagName)"] = "$($f.tagValue)"
+                $plantedVal = $tagMap
+            }
+            'alternate-string' {
+                $plantedVal = if ("$baseVal" -ne "$($f.plantedValue)") { "$($f.plantedValue)" } else { "$($f.fallbackValue)" }
+            }
+            'increment-int' {
+                $plantedVal = [int]$baseVal + [int]$f.delta
+            }
+            default { throw "Unsupported mutation '$($f.mutation)' for $pName." }
+        }
+
+        $rg = "$($f.resourceGroupPattern)".Replace('<prefix>', $prefixClean).Replace('<env>', $envClean)
+        $resName = "$($f.resourceNamePattern)".Replace('<prefix>', $prefixClean).Replace('<env>', $envClean)
+        $uri = "https://management.azure.com/subscriptions/$subClean/resourceGroups/$rg/providers/$($f.resourceType)/$($resName)?api-version=$($f.apiVersion)"
+        $injectBody = ConvertTo-DriftNestedBody -PropertyPath "$($f.propertyPath)" -Value $plantedVal
+        $revertValue = if ("$($f.mutation)" -eq 'add-tag') {
+            $origTags = [ordered]@{}
+            if ($baseVal -is [System.Collections.IDictionary]) {
+                foreach ($k in $baseVal.Keys) { $origTags["$k"] = $baseVal[$k] }
+            } elseif ($null -ne $baseVal) {
+                foreach ($p in @($baseVal.PSObject.Properties)) { $origTags[$p.Name] = $p.Value }
+            }
+            $origTags
+        } else {
+            $baseVal
+        }
+        $revertBody = ConvertTo-DriftNestedBody -PropertyPath "$($f.propertyPath)" -Value $revertValue
+        $injectJson = ConvertTo-DriftCanonicalJson $injectBody
+        $revertJson = ConvertTo-DriftCanonicalJson $revertBody
+
+        $steps.Add([ordered]@{
+            id            = "$($f.id)"
+            parameter     = $pName
+            resourceType  = "$($f.resourceType)"
+            resourceUri   = $uri
+            baselineValue = $baseVal
+            plantedValue  = $plantedVal
+            injectBody    = $injectBody
+            revertBody    = $revertBody
+            injectCommand = "az rest --method patch --url '$uri' --headers 'Content-Type=application/json' --body '$injectJson'"
+            revertCommand = "az rest --method patch --url '$uri' --headers 'Content-Type=application/json' --body '$revertJson'"
+        })
+    }
+
+    return [ordered]@{
+        schema       = 'avd-current-state-planted-fault-plan/v1'
+        hostPool     = "$(Get-RebuildValue $Baseline 'hostPool' '')"
+        faultCount   = $steps.Count
+        steps        = $steps.ToArray()
+    }
+}
+
+function Get-DriftPlantedFaultMeasure {
+    <#
+    .SYNOPSIS
+        Scores an H1.5 drift run's findings against the expected planted parameter set.
+    .DESCRIPTION
+        Pure function. In 'Faulted' mode, requires 100% detection recall across PlantedParameters
+        (every planted parameter reported as check='drift-param', kind='drift') and zero parameter
+        false alarms (no non-planted drift-param/drift and no cant-tell). In 'Clean' mode (pre-fault
+        or post-revert reset), requires zero parameter drift findings and zero cant-tell.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowEmptyCollection()][object[]]$Findings = @(),
+        [string[]]$PlantedParameters = @('maxSessionLimit', 'validationEnvironment', 'tags', 'startVmOnConnect', 'logRetentionDays'),
+        [ValidateSet('Faulted', 'Clean')][string]$Mode = 'Faulted'
+    )
+    $driftSubjects = @($Findings | Where-Object { $_ -and "$($_.check)" -eq 'drift-param' -and "$($_.kind)" -eq 'drift' } |
+        ForEach-Object { "$($_.subject)" } | Sort-Object -Unique)
+    $cantTellSubjects = @($Findings | Where-Object { $_ -and "$($_.kind)" -eq 'cant-tell' } |
+        ForEach-Object { "$($_.subject)" } | Sort-Object -Unique)
+    $unexplainedCount = @($Findings | Where-Object { $_ -and "$($_.kind)" -eq 'unexplained-change' }).Count
+    $couldNotCheck = @($Findings | Where-Object { $_ -and "$($_.kind)" -eq 'couldnt-check' }).Count
+
+    $plantedSet = @($PlantedParameters | Sort-Object -Unique)
+    $detected = @($driftSubjects | Where-Object { $plantedSet -contains $_ })
+    $missed = @(if ($Mode -eq 'Faulted') { @($plantedSet | Where-Object { $driftSubjects -notcontains $_ }) })
+    $falseAlarms = @(if ($Mode -eq 'Faulted') {
+        @($driftSubjects | Where-Object { $plantedSet -notcontains $_ })
+    } else {
+        @($driftSubjects)
+    })
+    $recall = if ($plantedSet.Count -gt 0 -and $Mode -eq 'Faulted') {
+        [Math]::Round($detected.Count / $plantedSet.Count, 4)
+    } else {
+        $null
+    }
+    $passed = ($couldNotCheck -eq 0) -and ($missed.Count -eq 0) -and ($falseAlarms.Count -eq 0) -and ($cantTellSubjects.Count -eq 0)
+
+    return [ordered]@{
+        mode                 = $Mode
+        passed               = $passed
+        plantedCount         = $plantedSet.Count
+        detectedCount        = $detected.Count
+        recall               = $recall
+        detectedParameters   = $detected
+        missedParameters     = $missed
+        falseAlarmParameters = $falseAlarms
+        cantTellParameters   = $cantTellSubjects
+        unexplainedChanges   = $unexplainedCount
+        couldNotCheck        = $couldNotCheck
+    }
+}
+
 Export-ModuleMember -Function ConvertTo-DriftCanonicalJson, Get-DriftFinding, Get-DriftDigest, ConvertTo-DriftLiteral, Get-DriftLandingZoneName,
     Get-DriftDeclaredState, Get-DriftLandingZoneCorrelationId, Get-DriftBaselineProposal, Get-DriftParameterResult,
     ConvertFrom-DriftResourceChange, ConvertFrom-DriftActivityEvent, Get-DriftAttribution, Get-DriftChangeResult, Get-DriftWindowGap,
     Resolve-DriftRule, Get-DriftSuppressionApproval, Get-DriftSuppressionResult, Get-DriftApprovalLine, Get-DriftSuppressionDigest,
-    Get-DriftExitCode, Get-DriftReport
+    Get-DriftExitCode, Get-DriftReport, Get-DriftPlantedFaultPlan, Get-DriftPlantedFaultMeasure
