@@ -574,8 +574,8 @@ function Invoke-RebuildRestRead {
     <#
     .SYNOPSIS
         GET one REST path and follow nextLink. $Invoker takes a path and returns @{ StatusCode; Content }.
-        Returns @{ Status; Items; Error; Complete }: 'ok', 'none' (404, the parent has no such child) or
-        'failed'; Complete is false when it stopped with pages left.
+        Returns @{ Status; Items; Error; Complete }: 'ok', 'none' (404, or 400 when the parent lacks the
+        requested capability), or 'failed'; Complete is false when it stopped with pages left.
     #>
     param(
         [Parameter(Mandatory)] [string]$Path,
@@ -595,6 +595,9 @@ function Invoke-RebuildRestRead {
         if ($code -eq 404 -and $page -eq 0) { return @{ Status = 'none'; Items = @(); Error = ''; Complete = $true } }
         if ($code -ne 200) {
             $content = if ($response) { $response.Content } else { '' }
+            if ($code -eq 400 -and $page -eq 0 -and "$content" -match 'FeatureNotSupportedForAccount|is not onboarded to Microsoft Sentinel') {
+                return @{ Status = 'none'; Items = @(); Error = ''; Complete = $true }
+            }
             return @{ Status = 'failed'; Items = $items.ToArray(); Error = "HTTP ${code}: $content"; Complete = $false }
         }
         $result = $response.Content | ConvertFrom-Json

@@ -143,6 +143,14 @@ Describe 'Resource Graph and REST helpers' {
     $single = Get-SessionResponse @(@{ StatusCode = 200; Content = '{"name":"default","properties":{"protocolSettings":{}}}' })
     @((Invoke-RebuildRestRead -Path '/y' -Invoker $single.Invoker).Items).Count | Should -Be 1
     (Invoke-RebuildRestRead -Path '/z' -Invoker (Get-SessionResponse @(@{ StatusCode = 404; Content = '' })).Invoker).Status | Should -Be 'none'
+    $fileOnlyBlob = Invoke-RebuildRestRead -Path '/blob' -Invoker (Get-SessionResponse @(@{ StatusCode = 400; Content = '{"error":{"code":"FeatureNotSupportedForAccount","message":"Blob is not supported for the account."}}' })).Invoker
+    $fileOnlyBlob.Status | Should -Be 'none'
+    $fileOnlyBlob.Complete | Should -BeTrue
+    $noSentinel = Invoke-RebuildRestRead -Path '/sentinel' -Invoker (Get-SessionResponse @(@{ StatusCode = 400; Content = '{"error":{"code":"BadRequest","message":"Workspace ''log-contoso'' is not onboarded to Microsoft Sentinel."}}' })).Invoker
+    $noSentinel.Status | Should -Be 'none'
+    $noSentinel.Complete | Should -BeTrue
+    $badRequest = Invoke-RebuildRestRead -Path '/bad' -Invoker (Get-SessionResponse @(@{ StatusCode = 400; Content = '{"error":{"code":"BadRequest","message":"invalid query"}}' })).Invoker
+    $badRequest.Status | Should -Be 'failed'
     $failed = Invoke-RebuildRestRead -Path '/w' -Invoker (Get-SessionResponse @(@{ StatusCode = 500; Content = 'boom' })).Invoker
     $failed.Status | Should -Be 'failed'
     $failed.Error | Should -Be 'HTTP 500: boom'
