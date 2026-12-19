@@ -19,6 +19,28 @@
 .PARAMETER OutputPath
     Optional. Parent directory for the evidence package. Defaults to the current directory.
 
+.PARAMETER Planes
+    Optional. Control planes to collect (all, azure, entra, intune, m365, power-platform).
+    Defaults to @('all').
+
+.PARAMETER Cloud
+    Optional. Target Azure cloud (commercial or usgov). Auto-detected from the active Az
+    context when omitted.
+
+.PARAMETER Mode
+    Optional. Collection depth: Full (complete evidence package and rebuild artifacts) or
+    Summary (lightweight inventory summary). Defaults to Full.
+
+.PARAMETER Light
+    Optional. Shorthand switch equivalent to -Mode Summary.
+
+.PARAMETER Stamp
+    Optional. Package date stamp (yyyy-MM-dd) used for summary output naming and status lines.
+    Defaults to today's date.
+
+.PARAMETER IncludeIds
+    Optional. Include Azure resource IDs in summary inventory exports.
+
 .EXAMPLE
     .\avd_current_state_collector.ps1
 

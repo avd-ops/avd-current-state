@@ -14,12 +14,12 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
 
 **Who:** `anyone`. All items are strictly offline, reversible, and require no Azure spend.
 
-- [ ] **1.1 UTF-8 and mojibake cleanup + guard test**
-  - Fix corrupted em-dash sequences (`â€”` -> `—`) in `README.md` (lines 73–89) and scan all `.md`, `.ps1`, `.psm1`, and `.json` files in the repo for UTF-8 mojibake.
+- [x] **1.1 UTF-8 and mojibake cleanup + guard test**
+  - Fix corrupted em-dash and middle-dot sequences (double-encoded UTF-8 em-dashes and middle dots) in `README.md` (lines 73–89, 127–345) and scan all `.md`, `.ps1`, `.psm1`, `.json`, `.js`, `.mjs`, `.html`, `.css`, `.yml`, and `.yaml` files in the repo for UTF-8 mojibake.
   - Add a Pester guard test (`tests/EncodingGuard.Tests.ps1`) that fails on known mojibake byte/character sequences so regressions cannot land later.
   - **Verify:** `pwsh -c "Invoke-Pester -Path ./tests -CI"`.
 
-- [ ] **1.2 Complete `Get-Help -Full` comment-based help + guard test**
+- [x] **1.2 Complete `Get-Help -Full` comment-based help + guard test**
   - Document all 8 parameters of `avd_current_state_collector.ps1` (currently only `-SubscriptionNames` and `-OutputPath` have `.PARAMETER` entries; add `-Planes`, `-Cloud`, `-Mode`, `-Light`, `-Stamp`, and `-IncludeIds`).
   - Audit and align parameter help across `avd_deployment_validator.ps1`, `avd_current_state_facts.ps1`, `avd_current_state_drift.ps1`, and `avd_current_state.ps1`.
   - Add a Pester guard test asserting that every `param(...)` parameter on top-level entry-point scripts has a matching `.PARAMETER` block in comment-based help.
