@@ -826,8 +826,38 @@ if ($script:SelectedPlanes -notcontains 'azure') {
     $script:PlanesCollected['azure'] = [ordered]@{ status = 'unconsented'; reason = 'insufficient-scope' }
 }
 
+$graphBase = Resolve-AvdScopeUri -UriPattern 'https://{graphHost}' -Cloud $Cloud
+$useMgGraphForPlanes = $false
+if ((Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue) -and (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) {
+    $activeMgCtx = Get-MgContext -ErrorAction SilentlyContinue
+    if ($null -ne $activeMgCtx) {
+        $useMgGraphForPlanes = $true
+    }
+}
+
 $planeRestInvoker = {
     param($uri)
+    if ($useMgGraphForPlanes -and ([string]$uri).StartsWith("$graphBase/", [System.StringComparison]::OrdinalIgnoreCase)) {
+        try {
+            $raw = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType Json -ErrorAction Stop
+            return @{ StatusCode = 200; Content = [string]$raw }
+        } catch {
+            $errMsg = if ($null -ne $_.Exception) { [string]$_.Exception.Message } else { "$_" }
+            $detailsMsg = if ($null -ne $_.ErrorDetails -and $null -ne $_.ErrorDetails.PSObject.Properties['Message']) { [string]$_.ErrorDetails.Message } else { '' }
+            $combined = "$errMsg $detailsMsg".Trim()
+            $code = 500
+            if ($null -ne $_.Exception -and $null -ne $_.Exception.PSObject.Properties['ResponseStatusCode'] -and $null -ne $_.Exception.ResponseStatusCode) {
+                $code = [int]$_.Exception.ResponseStatusCode
+            } elseif ($null -ne $_.Exception -and $null -ne $_.Exception.PSObject.Properties['StatusCode'] -and $null -ne $_.Exception.StatusCode) {
+                $code = [int]$_.Exception.StatusCode
+            } elseif ($combined -match 'HTTP/\S+\s+(\d{3})') {
+                $code = [int]$Matches[1]
+            } elseif ($combined -match '\b(400|401|403|404|429|5\d\d)\b') {
+                $code = [int]$Matches[1]
+            }
+            return @{ StatusCode = $code; Content = $combined }
+        }
+    }
     $r = Invoke-AzRestMethod -Method GET -Uri $uri
     @{ StatusCode = $r.StatusCode; Content = $r.Content }
 }
@@ -1141,7 +1171,12 @@ Write-Log '==================================================='
 
 # The assessment portal's state line (docs/assessment-portal-spec.md, section 3): counts and the package
 # folder's name only, never a name or an ID.
-$stateStatus = if (@($collectedSubs | Where-Object { $_ }).Count -eq 0) { 'failed' } elseif (@($skippedSubs | Where-Object { $_ }).Count) { 'partial' } else { 'done' }
+$stateStatus = if ($script:SelectedPlanes -notcontains 'azure') {
+    $selectedStatuses = @($script:SelectedPlanes | ForEach-Object { if ($script:PlanesCollected.Contains($_)) { "$($script:PlanesCollected[$_].status)" } })
+    if ($selectedStatuses.Count -gt 0 -and @($selectedStatuses | Where-Object { $_ -eq 'collected' }).Count -eq $selectedStatuses.Count) { 'done' }
+    elseif (@($selectedStatuses | Where-Object { $_ -in @('collected', 'partial') }).Count -gt 0) { 'partial' }
+    else { 'failed' }
+} elseif (@($collectedSubs | Where-Object { $_ }).Count -eq 0) { 'failed' } elseif (@($skippedSubs | Where-Object { $_ }).Count) { 'partial' } else { 'done' }
 $stateCoverage = @{}
 foreach ($c in $script:RebuildCoverage) {
     foreach ($k in @($c.Coverage.Keys)) {

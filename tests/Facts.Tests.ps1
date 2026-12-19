@@ -607,4 +607,35 @@ Describe 'avd_current_state_facts.ps1' {
     $lake.selfTargetingDiagnostics | Should -BeTrue
     $lake.hasLockedImmutability | Should -BeTrue
   }
+
+  It 'recognizes a non-Azure collector package with empty SubscriptionDetails and emits valid C11 facts' {
+    $dir = Join-Path $TestDrive 'non-azure-pkg'
+    $pkg = Join-Path $dir 'avd-current-state-20261219T120000'
+    Write-TestJson "$pkg/manifest.json" @{
+      PackageName         = 'avd-current-state-20261219T120000'
+      GeneratedUtc        = '2026-12-19T12:00:00Z'
+      Cloud               = 'commercial'
+      TenantId            = $script:tenant
+      Identity            = 'jane.doe@contoso.com'
+      SubscriptionDetails = @()
+      PlanesCollected     = [ordered]@{
+        azure            = [ordered]@{ status = 'skipped'; reason = 'not-selected' }
+        entra            = [ordered]@{ status = 'collected' }
+        intune           = [ordered]@{ status = 'collected' }
+        m365             = [ordered]@{ status = 'skipped'; reason = 'not-selected' }
+        'power-platform' = [ordered]@{ status = 'skipped'; reason = 'not-selected' }
+      }
+    }
+    Write-TestJson "$pkg/entra/groups.json" @(@{ id = '00000000-0000-0000-0000-000000000010'; displayName = 'Contoso AVD Users' })
+    Write-TestJson "$pkg/intune/assignmentFilters.json" @(@{ id = '00000000-0000-0000-0000-000000000020'; displayName = 'Contoso Cloud PCs'; platform = 'windows10AndLater' })
+
+    $out = Join-Path $TestDrive 'out-non-azure'
+    $r = Invoke-Facts -Packages $dir -Key $script:key -Out $out
+    $errs = $null
+    Test-Json -Json $r.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    $r.Data.subscriptions.Count | Should -Be 0
+    $r.Data.planesCollected.azure.status | Should -Be 'skipped'
+    $r.Data.planesCollected.entra.status | Should -Be 'collected'
+    $r.Data.planesCollected.intune.status | Should -Be 'collected'
+  }
 }

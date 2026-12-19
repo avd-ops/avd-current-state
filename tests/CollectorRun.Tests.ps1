@@ -43,4 +43,80 @@ Describe 'collector: a full offline run' {
     $html.Count | Should -Be 1
     Get-Content -Raw $html[0].FullName | Should -Match '<body class="shell report">'
   }
+
+  It 'routes non-Azure Graph plane reads through Invoke-MgGraphRequest when MgContext is active and reports done' {
+    $out = Join-Path $TestDrive 'run-mggraph-planes'
+    $fakeRoot = Join-Path $TestDrive 'fakes-with-mggraph'
+    $mgDir = Join-Path $fakeRoot 'Microsoft.Graph.Authentication'
+    $uriLog = Join-Path $TestDrive 'mggraph-uris.log'
+    New-Item -ItemType Directory -Path $out, $mgDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $script:root 'tests/fakes/Az.Accounts') -Destination $fakeRoot -Recurse -Force
+    Copy-Item -Path (Join-Path $script:root 'tests/fakes/Az.Resources') -Destination $fakeRoot -Recurse -Force
+
+    @'
+function Get-MgContext {
+  [pscustomobject]@{
+    Environment = 'Global'
+    Scopes      = @('DeviceManagementConfiguration.Read.All')
+  }
+}
+function Invoke-MgGraphRequest {
+  param(
+    [string]$Method,
+    [string]$Uri,
+    [string]$OutputType = 'Json',
+    [string]$ErrorAction = 'Stop'
+  )
+  if ($env:FAKEMGRAPH_LOG) {
+    Add-Content -LiteralPath $env:FAKEMGRAPH_LOG -Value "$Method $Uri"
+  }
+  return '{"value":[]}'
+}
+Export-ModuleMember -Function Get-MgContext, Invoke-MgGraphRequest
+'@ | Set-Content -LiteralPath (Join-Path $mgDir 'Microsoft.Graph.Authentication.psm1') -Encoding UTF8
+
+    @'
+@{
+  RootModule = 'Microsoft.Graph.Authentication.psm1'
+  ModuleVersion = '2.0.0'
+  GUID = '11111111-1111-4111-8111-111111111111'
+  FunctionsToExport = @('Get-MgContext', 'Invoke-MgGraphRequest')
+}
+'@ | Set-Content -LiteralPath (Join-Path $mgDir 'Microsoft.Graph.Authentication.psd1') -Encoding UTF8
+
+    $saved = @{
+      PSModulePath         = $env:PSModulePath
+      FAKEAZ_SUBSCRIPTIONS = $env:FAKEAZ_SUBSCRIPTIONS
+      FAKEMGRAPH_LOG       = $env:FAKEMGRAPH_LOG
+    }
+    try {
+      $env:PSModulePath = $fakeRoot
+      $env:FAKEAZ_SUBSCRIPTIONS = '1'
+      $env:FAKEMGRAPH_LOG = $uriLog
+      $collector = Join-Path $script:root 'avd_current_state_collector.ps1'
+      $command = "`$env:PSModulePath = '$fakeRoot'; Import-Module Microsoft.Graph.Authentication -Force; & '$collector' -Planes @('entra','intune') -OutputPath '$out'; exit `$LASTEXITCODE"
+      $log = & $script:pwsh -NoProfile -NonInteractive -Command $command 2>&1
+      $code = $LASTEXITCODE
+    } finally {
+      $env:PSModulePath = $saved.PSModulePath
+      $env:FAKEAZ_SUBSCRIPTIONS = $saved.FAKEAZ_SUBSCRIPTIONS
+      $env:FAKEMGRAPH_LOG = $saved.FAKEMGRAPH_LOG
+    }
+
+    $text = ($log | Out-String)
+    $code | Should -Be 0 -Because $text
+    $text | Should -Match '"stage":"collect","status":"done"'
+
+    $manifestFile = Get-ChildItem -Path $out -Recurse -Filter 'manifest.json' | Select-Object -First 1
+    $manifestFile | Should -Not -BeNullOrEmpty
+    $manifest = Get-Content -Raw $manifestFile.FullName | ConvertFrom-Json
+    $manifest.PlanesCollected.azure.status | Should -Be 'skipped'
+    $manifest.PlanesCollected.entra.status | Should -Be 'collected'
+    $manifest.PlanesCollected.intune.status | Should -Be 'collected'
+
+    (Test-Path -LiteralPath $uriLog) | Should -BeTrue
+    $loggedUris = Get-Content -Raw $uriLog
+    $loggedUris | Should -Match '/v1\.0/groups'
+    $loggedUris | Should -Match '/beta/deviceManagement/assignmentFilters'
+  }
 }
