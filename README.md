@@ -70,13 +70,13 @@ recorded in every output package.
 |---|---|---|---|
 | Az.Accounts | Required | Required | Authentication, subscription and context management; the collector's Resource Graph and REST reads (`Invoke-AzRestMethod`) |
 | Az.Resources | Required | Required | Policy and role assignments (collector); resource groups, ARM resources, locks, providers (validator) |
-| Az.Compute | â€” | Required | Virtual machines and extensions; VM SKU catalog and gallery images |
-| Az.Network | â€” | Required | VNets, subnets, NSGs, route tables, public IPs, private endpoints |
-| Az.Storage | â€” | Required | Storage accounts; Azure Files shares |
-| Az.DesktopVirtualization | â€” | Required | Host pools, workspaces, application groups, session hosts |
-| Az.OperationalInsights | â€” | Optional | Log Analytics workspaces |
-| Az.RecoveryServices | â€” | Optional | Recovery Services vaults; backup coverage |
-| Az.Monitor | â€” | Optional | Diagnostic settings |
+| Az.Compute | — | Required | Virtual machines and extensions; VM SKU catalog and gallery images |
+| Az.Network | — | Required | VNets, subnets, NSGs, route tables, public IPs, private endpoints |
+| Az.Storage | — | Required | Storage accounts; Azure Files shares |
+| Az.DesktopVirtualization | — | Required | Host pools, workspaces, application groups, session hosts |
+| Az.OperationalInsights | — | Optional | Log Analytics workspaces |
+| Az.RecoveryServices | — | Optional | Recovery Services vaults; backup coverage |
+| Az.Monitor | — | Optional | Diagnostic settings |
 
 If one of the validator's **optional** modules is unavailable, only its own checks report
 `SKIP` and the run continues.
@@ -86,8 +86,8 @@ If one of the validator's **optional** modules is unavailable, only its own chec
 Both scripts detect Cloud Shell automatically:
 
 - **Output defaults to `~/clouddrive/`** so the package survives the session. Override with `-OutputPath`.
-- **Authentication is pre-established** â€” the existing context is detected and the login prompt skipped.
-- **Az modules are pre-installed** â€” already-available modules are not reinstalled.
+- **Authentication is pre-established** — the existing context is detected and the login prompt skipped.
+- **Az modules are pre-installed** — already-available modules are not reinstalled.
 
 ```powershell
 # Upload the script via Cloud Shell's file upload, then:
@@ -124,7 +124,7 @@ recommendation engine.
 
 ### Usage
 
-#### Default â€” all subscriptions
+#### Default — all subscriptions
 
 ```powershell
 .\avd_current_state_collector.ps1
@@ -170,7 +170,7 @@ tenant IDs are omitted by default unless `-IncludeIds` is passed.
 ### Run Sequence
 
 1. Detects Azure Cloud Shell and defaults output to `~/clouddrive/` for persistence
-2. Authenticates to Azure Commercial (`AzureCloud`) â€” prompts for login only if no active context exists
+2. Authenticates to Azure Commercial (`AzureCloud`) — prompts for login only if no active context exists
 3. Discovers all enabled subscriptions visible to the identity
 4. Validates lightweight read access per subscription before full collection
 5. Skips inaccessible subscriptions with a warning, without halting the run
@@ -252,9 +252,9 @@ avd-current-state-20260617T143022/
 
 `avd_deployment_validator.ps1` answers two questions with a structured pass/fail report:
 
-- **Preflight** â€” is this subscription, region, network, storage, image and policy posture
+- **Preflight** — is this subscription, region, network, storage, image and policy posture
   ready to *receive* an AVD deployment? Run it **before** you deploy.
-- **PostDeployment** â€” did the deployment actually land correctly? Run it **after** you deploy.
+- **PostDeployment** — did the deployment actually land correctly? Run it **after** you deploy.
 
 Both modes live in one script so they share the same check framework, report format and
 evidence package. Use `-Mode Both` to run them back to back.
@@ -269,7 +269,7 @@ tells you what it could not evaluate.
 
 ### Usage
 
-#### Preflight â€” before deploying
+#### Preflight — before deploying
 
 ```powershell
 .\avd_deployment_validator.ps1 -Mode Preflight `
@@ -282,7 +282,7 @@ tells you what it could not evaluate.
     -DomainName contoso.com
 ```
 
-#### Post-deployment â€” after deploying
+#### Post-deployment — after deploying
 
 ```powershell
 .\avd_deployment_validator.ps1 -Mode PostDeployment `
@@ -302,7 +302,7 @@ Omit `-HostPoolName` to validate **every** host pool in the subscription.
 ```
 
 Copy [`avd-validation.config.example.json`](avd-validation.config.example.json) as a
-starting point. Any config key can be overridden on the command line â€” explicit parameters
+starting point. Any config key can be overridden on the command line — explicit parameters
 always win. Keys beginning with `_` are treated as comments.
 
 ### Parameters
@@ -339,10 +339,10 @@ always win. Keys beginning with `_` are treated as comments.
 | `WARN` | Works, but carries operational or resilience risk |
 | `PASS` | Validated as expected |
 | `INFO` | Recorded for context; no action implied |
-| `SKIP` | Not evaluated â€” a required input or optional module is missing |
+| `SKIP` | Not evaluated — a required input or optional module is missing |
 
-**Exit codes:** `0` = no failures Â· `1` = one or more `FAIL` (or `WARN` with `-FailOnWarning`)
-Â· `2` = the validator could not run (authentication or subscription resolution failed).
+**Exit codes:** `0` = no failures · `1` = one or more `FAIL` (or `WARN` with `-FailOnWarning`)
+· `2` = the validator could not run (authentication or subscription resolution failed).
 
 ### Preflight Checks
 

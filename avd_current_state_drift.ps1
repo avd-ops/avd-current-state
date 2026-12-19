@@ -42,12 +42,19 @@
     The operator's private folder with drift-exceptions.json, drift-approvals.json and drift-values.json.
     Missing files count as empty: with no approvals, no rule hides anything.
 
+.PARAMETER OutputPath
+    Directory where drift-report.md, drift-results.json, manifest.json, or proposed baseline files
+    are written. Defaults to ./output.
+
 .PARAMETER LastSuccess
     When the last successful run finished (the workflow reads it from its run history). Older than 14 days
     is reported as a window gap and the Activity Log covers the span back to it, up to 90 days.
 
 .PARAMETER Digest
     Adds the weekly digest of suppression rules to the report.
+
+.PARAMETER DigestThreshold
+    Suppression hit-count threshold used when -Digest flags high-volume suppression rules. Defaults to 50.
 
 .PARAMETER ShowSuppressionDigest
     Prints each rule's digest, its approval state and a ready-to-paste approval line, then exits. Offline.
