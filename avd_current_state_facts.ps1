@@ -336,7 +336,7 @@ function Resolve-Package {
             if ($null -eq $manifest) { continue }
             $kind = $null
             if ($null -ne (Get-Prop $manifest 'Verdict')) { $kind = 'validator' }
-            elseif ($null -ne (Get-Prop $manifest 'SubscriptionDetails')) { $kind = 'collector' }
+            elseif ($null -ne $manifest.PSObject.Properties['SubscriptionDetails'] -or $null -ne $manifest.PSObject.Properties['PlanesCollected']) { $kind = 'collector' }
             if (-not $kind) { Write-FactsLog "Unrecognized manifest: $manifestPath" -Level WARN; continue }
             $name = "$(Get-Prop $manifest 'PackageName' (Split-Path -Leaf (Split-Path -Parent $manifestPath)))"
             if ($byName.Contains($name)) { continue }
