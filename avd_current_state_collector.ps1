@@ -831,6 +831,10 @@ foreach ($sub in $targetSubs) {
 
     # -- AVD Host Pools --
     $hostPools = Safe-Collect 'AVDHostPools' { Get-RebuildDataset -Name 'avd-host-pools' -Rows $rows }
+    $canaryHostPoolCount = @($hostPools | Where-Object { Test-IsCanaryResource $_ }).Count
+    if ($canaryHostPoolCount -gt 0) {
+        Write-Log "  Recording $canaryHostPoolCount canary-tagged AVD Host Pool(s) metadata-only (avd-security-canary=true; zero session/data-plane probes)."
+    }
     $subCounts['AVDHostPools'] = (Export-Dataset -SubDir $subDir -Name 'avd-host-pools' -Data $hostPools)
 
     # -- AVD Workspaces --

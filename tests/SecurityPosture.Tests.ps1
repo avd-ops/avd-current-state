@@ -170,9 +170,39 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         ($mixedReport.checks | Where-Object { $_.id -eq 'sec-siem-overquota-paging' }).status | Should -Be 'warn'
     }
 
-    It 'defines Test-IsCanaryResource metadata-only guard in avd_current_state_collector.ps1' {
+    It 'passes sec-canary-deception on canaryHostPoolCount or ghostTrapCount when keyVaults.canaryCount is 0' {
+        $scriptPath = Join-Path $repoRoot 'Export-AvdSecurityPosture.ps1'
+        $hpFacts = @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    keyVaults  = @{ canaryCount = 0 }
+                    monitoring = @{ canaryHostPoolCount = 1 }
+                    hostPools  = @()
+                }
+            )
+        }
+        $hpReport = & $scriptPath -Facts $hpFacts
+        ($hpReport.checks | Where-Object { $_.id -eq 'sec-canary-deception' }).status | Should -Be 'pass'
+
+        $gtFacts = @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    keyVaults  = @{ canaryCount = 0 }
+                    monitoring = @{ ghostTrapCount = 1 }
+                    hostPools  = @()
+                }
+            )
+        }
+        $gtReport = & $scriptPath -Facts $gtFacts
+        ($gtReport.checks | Where-Object { $_.id -eq 'sec-canary-deception' }).status | Should -Be 'pass'
+    }
+
+    It 'defines Test-IsCanaryResource metadata-only guard for Key Vaults and AVD Host Pools in avd_current_state_collector.ps1' {
         $collectorText = Get-Content -Path (Join-Path $repoRoot 'avd_current_state_collector.ps1') -Raw
         $collectorText | Should -Match 'function Test-IsCanaryResource'
         $collectorText | Should -Match 'avd-security-canary'
+        $collectorText | Should -Match '\$canaryHostPoolCount\s*=\s*@\(\$hostPools\s*\|\s*Where-Object\s*\{\s*Test-IsCanaryResource\s*\$_\s*\}\)\.Count'
     }
 }
