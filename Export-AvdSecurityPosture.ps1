@@ -1,5 +1,6 @@
 # Personal project, not for production, as is; not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft.
 #requires -Version 5.1
+
 <#
 .SYNOPSIS
 Exports C34 (avd-security-posture/v1) from an avd-current-state C11 facts bundle.
@@ -8,6 +9,15 @@ Exports C34 (avd-security-posture/v1) from an avd-current-state C11 facts bundle
 Reads an avd-current-state-facts/v1 JSON file (-FactsPath) or hashtable/object (-Facts)
 and emits a redacted C34 avd-security-posture/v1 report mapped to avd-assess claims.
 Compatible with Windows PowerShell 5.1 and PowerShell 7+.
+
+.PARAMETER FactsPath
+Path to an avd-current-state-facts/v1 JSON file to evaluate.
+
+.PARAMETER Facts
+In-memory avd-current-state-facts/v1 hashtable or object to evaluate.
+
+.PARAMETER OutputPath
+Optional output path where the redacted C34 JSON report is written.
 #>
 [CmdletBinding()]
 param(
@@ -404,6 +414,106 @@ if ($hasSiemTelemetry) {
     }
     else {
         $checks += (Format-PostureItem -Id 'sec-siem-billing-headroom' -AssessCheckId '' -Pillar 'cost' -Status 'pass' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Billing-account PAYG Log Analytics headroom is within the 5 GB/mo allowance.')
+    }
+}
+
+# Optional AOF defensible-architecture checks (ADR 0047). Emitted only when at least one
+# additive C11 telemetry field is present so existing 6-check and 10-check outputs stay unchanged.
+$netEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'network' } | Where-Object { $null -ne $_ })
+$kvEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'keyVaults' } | Where-Object { $null -ne $_ })
+
+$hasEgressField = (@($netEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'sessionHostEgressRestricted') }).Count -gt 0)
+$hasEastWestField = (@($netEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'sessionHostEastWestDenied') }).Count -gt 0)
+$hasMiBroadField = (@($hostPools | Where-Object {
+            $sh = Get-FactProp -Obj $_ -Name 'sessionHosts'
+            $null -ne (Get-FactProp -Obj $sh -Name 'managedIdentityBroadRbac')
+        }).Count -gt 0)
+$hasCanaryField = (@($kvEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'canaryCount') }).Count -gt 0)
+$hasContainmentField = (@($monEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'preauthorizedContainmentEnabled') }).Count -gt 0)
+$hasOverQuotaAlertField = (@($monEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'overQuotaAlertConfigured') }).Count -gt 0)
+
+$hasAofTelemetry = ($hasEgressField -or $hasEastWestField -or $hasMiBroadField -or $hasCanaryField -or $hasContainmentField -or $hasOverQuotaAlertField)
+
+if ($hasAofTelemetry) {
+    # 1. Session-host outbound egress restriction
+    if (-not $hasEgressField) {
+        $checks += (Format-PostureItem -Id 'sec-host-egress-default-deny' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'ref:lasr#starting-points' -Message 'No sessionHostEgressRestricted telemetry present in C11 facts.')
+    }
+    elseif (@($netEntries | Where-Object { $false -eq (Get-FactProp -Obj $_ -Name 'sessionHostEgressRestricted') }).Count -gt 0) {
+        $checks += (Format-PostureItem -Id 'sec-host-egress-default-deny' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'ref:lasr#starting-points' -Message 'One or more session-host subnets lack default-deny outbound egress or firewall routing.' -RemediationHint 'Enable restrictSessionHostEgress (Standalone) or route 0.0.0.0/0 through a hub firewall (HubPeered).')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-host-egress-default-deny' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'ref:lasr#starting-points' -Message 'All collected session-host subnets restrict outbound egress explicitly.')
+    }
+
+    # 2. Session-host intra-subnet east-west isolation
+    if (-not $hasEastWestField) {
+        $checks += (Format-PostureItem -Id 'sec-host-east-west-isolation' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No sessionHostEastWestDenied telemetry present in C11 facts.')
+    }
+    elseif (@($netEntries | Where-Object { $false -eq (Get-FactProp -Obj $_ -Name 'sessionHostEastWestDenied') }).Count -gt 0) {
+        $checks += (Format-PostureItem -Id 'sec-host-east-west-isolation' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'gap:aof-defensible-architecture' -Message 'One or more session-host subnets permit intra-subnet east-west traffic.' -RemediationHint 'Set denySessionHostEastWest = true in avd-landing-zone network.bicep.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-host-east-west-isolation' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message 'All collected session-host subnets deny intra-subnet east-west traffic.')
+    }
+
+    # 3. Session-host managed identity least privilege (requires totalHosts > 0 so empty pools never false-pass)
+    if (-not $hasMiBroadField -or $totalHosts -eq 0) {
+        $checks += (Format-PostureItem -Id 'sec-host-mi-least-privilege' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'ref:lasr#starting-points' -Message 'No session-host managedIdentityBroadRbac counts present (or zero session hosts in scope).')
+    }
+    else {
+        $broadMiTotal = 0
+        foreach ($hp in $hostPools) {
+            $sh = Get-FactProp -Obj $hp -Name 'sessionHosts'
+            $bm = Get-FactProp -Obj $sh -Name 'managedIdentityBroadRbac'
+            if ($null -ne $bm) { $broadMiTotal += [int]$bm }
+        }
+        if ($broadMiTotal -gt 0) {
+            $checks += (Format-PostureItem -Id 'sec-host-mi-least-privilege' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'ref:lasr#starting-points' -Message "$broadMiTotal session host(s) carry managed identities with broad Azure RBAC reachable over IMDS." -RemediationHint 'Remove broad/write RBAC from session-host VM managed identities.')
+        }
+        else {
+            $checks += (Format-PostureItem -Id 'sec-host-mi-least-privilege' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'ref:lasr#starting-points' -Message 'Zero collected session hosts carry broad managed-identity RBAC assignments.')
+        }
+    }
+
+    # 4. Canary deception presence (opt-in Honey Key Vault, excluded from data-plane probes)
+    if (-not $hasCanaryField) {
+        $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No Key Vault canaryCount telemetry present in C11 facts.')
+    }
+    else {
+        $canaryTotal = 0
+        foreach ($kv in $kvEntries) {
+            $cc = Get-FactProp -Obj $kv -Name 'canaryCount'
+            if ($null -ne $cc) { $canaryTotal += [int]$cc }
+        }
+        if ($canaryTotal -gt 0) {
+            $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message "$canaryTotal canary-tagged Honey Key Vault(s) present (excluded from data-plane sweeps).")
+        }
+        else {
+            $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'warn' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No canary-tagged Honey Key Vault deployed.' -RemediationHint 'Optionally enable enableCanaryDeception = true in avd-landing-zone/planes/security/ for $0 control-plane decoy alerts.')
+        }
+    }
+
+    # 5. Pre-authorized deterministic L1 single-host containment
+    if (-not $hasContainmentField) {
+        $checks += (Format-PostureItem -Id 'sec-preauthorized-containment' -AssessCheckId '' -Pillar 'operations' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No preauthorizedContainmentEnabled telemetry present in C11 facts.')
+    }
+    elseif (@($monEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'preauthorizedContainmentEnabled') }).Count -gt 0) {
+        $checks += (Format-PostureItem -Id 'sec-preauthorized-containment' -AssessCheckId '' -Pillar 'operations' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message 'Deterministic non-LLM L1 single-host containment is enabled.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-preauthorized-containment' -AssessCheckId '' -Pillar 'operations' -Status 'warn' -ClaimRef 'gap:aof-defensible-architecture' -Message 'Deterministic L1 single-host containment is disabled (manual L2 response only).' -RemediationHint 'Optionally enable enablePreauthorizedContainment = true in avd-landing-zone/planes/security/.')
+    }
+
+    # 6. Real-time OverQuota spike paging
+    if (-not $hasOverQuotaAlertField) {
+        $checks += (Format-PostureItem -Id 'sec-siem-overquota-paging' -AssessCheckId '' -Pillar 'operations' -Status 'unknown' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'No overQuotaAlertConfigured telemetry present in C11 facts.')
+    }
+    elseif (@($monEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'overQuotaAlertConfigured') }).Count -gt 0) {
+        $checks += (Format-PostureItem -Id 'sec-siem-overquota-paging' -AssessCheckId '' -Pillar 'operations' -Status 'pass' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'Real-time alert rule is configured for unexpected _LogOperation OverQuota spikes.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-siem-overquota-paging' -AssessCheckId '' -Pillar 'operations' -Status 'warn' -ClaimRef 'ref:avd-security-guide#audit-logs' -Message 'No real-time _LogOperation OverQuota spike alert configured (relies on daily C11 check).' -RemediationHint 'Optionally configure a Scheduled Query Alert wired to an Azure Monitor Action Group for unexpected OverQuota spikes.')
     }
 }
 

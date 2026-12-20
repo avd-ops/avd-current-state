@@ -188,6 +188,24 @@ function Test-SubscriptionAccess {
     }
 }
 
+function Test-IsCanaryResource {
+    <#
+    .SYNOPSIS Returns true when a resource carries avd-security-canary=true (metadata-only; never probe data plane).
+    #>
+    param([object]$Resource)
+    if ($null -eq $Resource) { return $false }
+    $tagsProp = $Resource.PSObject.Properties['Tags']
+    if ($null -eq $tagsProp -or $null -eq $tagsProp.Value) { return $false }
+    $raw = $tagsProp.Value
+    if ($raw -is [System.Collections.IDictionary]) {
+        foreach ($k in $raw.Keys) {
+            if ("$k" -eq 'avd-security-canary' -and "$($raw[$k])".ToLowerInvariant() -eq 'true') { return $true }
+        }
+        return $false
+    }
+    return ("$raw" -match '"avd-security-canary"\s*:\s*"true"')
+}
+
 function Safe-Collect {
     <#
     .SYNOPSIS Wraps a script block in error handling so one dataset failure doesn't kill the run.
@@ -759,10 +777,18 @@ foreach ($sub in $targetSubs) {
 
     # -- Storage --
     $storageAccounts = Safe-Collect 'StorageAccounts' { Get-RebuildDataset -Name 'storage-accounts' -Rows $rows }
+    $canaryStorageCount = @($storageAccounts | Where-Object { Test-IsCanaryResource $_ }).Count
+    if ($canaryStorageCount -gt 0) {
+        Write-Log "  Skipping data-plane probes for $canaryStorageCount canary-tagged storage account(s) (avd-security-canary=true)."
+    }
     $subCounts['StorageAccounts'] = (Export-Dataset -SubDir $subDir -Name 'storage-accounts' -Data $storageAccounts)
 
     # -- Key Vault --
     $keyVaults = Safe-Collect 'KeyVaults' { Get-RebuildDataset -Name 'key-vaults' -Rows $rows }
+    $canaryKvCount = @($keyVaults | Where-Object { Test-IsCanaryResource $_ }).Count
+    if ($canaryKvCount -gt 0) {
+        Write-Log "  Recording $canaryKvCount canary-tagged Key Vault(s) metadata-only (avd-security-canary=true; zero data-plane reads)."
+    }
     $subCounts['KeyVaults'] = (Export-Dataset -SubDir $subDir -Name 'key-vaults' -Data $keyVaults)
 
     # -- Log Analytics --
