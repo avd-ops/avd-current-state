@@ -428,7 +428,10 @@ $hasMiBroadField = (@($hostPools | Where-Object {
             $sh = Get-FactProp -Obj $_ -Name 'sessionHosts'
             $null -ne (Get-FactProp -Obj $sh -Name 'managedIdentityBroadRbac')
         }).Count -gt 0)
-$hasCanaryField = (@($kvEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'canaryCount') }).Count -gt 0)
+$hasCanaryKvField = (@($kvEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'canaryCount') }).Count -gt 0)
+$hasCanaryHpField = (@($monEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'canaryHostPoolCount') }).Count -gt 0)
+$hasGhostTrapField = (@($monEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'ghostTrapCount') }).Count -gt 0)
+$hasCanaryField = ($hasCanaryKvField -or $hasCanaryHpField -or $hasGhostTrapField)
 $hasContainmentField = (@($monEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'preauthorizedContainmentEnabled') }).Count -gt 0)
 $hasOverQuotaAlertField = (@($monEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'overQuotaAlertConfigured') }).Count -gt 0)
 
@@ -476,9 +479,9 @@ if ($hasAofTelemetry) {
         }
     }
 
-    # 4. Canary deception presence (opt-in Honey Key Vault, excluded from data-plane probes)
+    # 4. Canary deception presence (opt-in Honey Key Vault, Honey Host Pool, or Ghost Trap, excluded from data-plane probes)
     if (-not $hasCanaryField) {
-        $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No Key Vault canaryCount telemetry present in C11 facts.')
+        $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No canary deception telemetry (canaryCount, canaryHostPoolCount, or ghostTrapCount) present in C11 facts.')
     }
     else {
         $canaryTotal = 0
@@ -486,11 +489,17 @@ if ($hasAofTelemetry) {
             $cc = Get-FactProp -Obj $kv -Name 'canaryCount'
             if ($null -ne $cc) { $canaryTotal += [int]$cc }
         }
+        foreach ($mon in $monEntries) {
+            $hpc = Get-FactProp -Obj $mon -Name 'canaryHostPoolCount'
+            if ($null -ne $hpc) { $canaryTotal += [int]$hpc }
+            $gtc = Get-FactProp -Obj $mon -Name 'ghostTrapCount'
+            if ($null -ne $gtc) { $canaryTotal += [int]$gtc }
+        }
         if ($canaryTotal -gt 0) {
-            $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message "$canaryTotal canary-tagged Honey Key Vault(s) present (excluded from data-plane sweeps).")
+            $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message "$canaryTotal canary-tagged deception resource(s) present (excluded from data-plane sweeps).")
         }
         else {
-            $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'warn' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No canary-tagged Honey Key Vault deployed.' -RemediationHint 'Optionally enable enableCanaryDeception = true in avd-landing-zone/planes/security/ for $0 control-plane decoy alerts.')
+            $checks += (Format-PostureItem -Id 'sec-canary-deception' -AssessCheckId '' -Pillar 'security-posture' -Status 'warn' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No canary-tagged deception resource deployed.' -RemediationHint 'Optionally enable enableCanaryDeception = true (and/or enableHoneyHostPool = true) in avd-landing-zone/planes/security/ for $0 control-plane decoy alerts.')
         }
     }
 
