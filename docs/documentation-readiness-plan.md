@@ -14,16 +14,16 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
 
 **Who:** `anyone`. All items are strictly offline, reversible, and require no Azure spend.
 
-- [x] **1.1 UTF-8 and mojibake cleanup + guard test**
-  - Fix corrupted em-dash and middle-dot sequences (double-encoded UTF-8 em-dashes and middle dots) in `README.md` (lines 73–89, 127–345) and scan all `.md`, `.ps1`, `.psm1`, `.json`, `.js`, `.mjs`, `.html`, `.css`, `.yml`, and `.yaml` files in the repo for UTF-8 mojibake.
-  - Add a Pester guard test (`tests/EncodingGuard.Tests.ps1`) that fails on known mojibake byte/character sequences so regressions cannot land later.
-  - **Verify:** `pwsh -c "Invoke-Pester -Path ./tests -CI"`.
+- [x] **1.1 UTF-8 and mojibake cleanup + centralized guard**
+  - Fix corrupted em-dash and middle-dot sequences (double-encoded UTF-8 em-dashes and middle dots) in `README.md` (lines 73–89, 127–345) and scan all `.md`, `.ps1`, `.psm1`, `.psd1`, `.json`, `.js`, `.mjs`, `.html`, `.css`, `.yml`, `.yaml`, `.py`, `.bicep`, and `.bicepparam` files for UTF-8 mojibake.
+  - Enforced centrally via `.github/workflows/hygiene.yml` calling `avd-ops/.github/workflows/reusable-hygiene.yml` (`avd-ops` ADR 0046) instead of a repo-local `tests/EncodingGuard.Tests.ps1`.
+  - **Verify:** `hygiene` CI workflow (or `python3 scripts/ops/check_hygiene.py --root .` from `avd-ops`).
 
-- [x] **1.2 Complete `Get-Help -Full` comment-based help + guard test**
+- [x] **1.2 Complete `Get-Help -Full` comment-based help + centralized guard**
   - Document all 8 parameters of `avd_current_state_collector.ps1` (currently only `-SubscriptionNames` and `-OutputPath` have `.PARAMETER` entries; add `-Planes`, `-Cloud`, `-Mode`, `-Light`, `-Stamp`, and `-IncludeIds`).
   - Audit and align parameter help across `avd_deployment_validator.ps1`, `avd_current_state_facts.ps1`, `avd_current_state_drift.ps1`, and `avd_current_state.ps1`.
-  - Add a Pester guard test asserting that every `param(...)` parameter on top-level entry-point scripts has a matching `.PARAMETER` block in comment-based help.
-  - **Verify:** `pwsh -c "Get-Help .\avd_current_state_collector.ps1 -Full"` shows every parameter, and `pwsh -c "Invoke-Pester -Path ./tests -CI"` passes.
+  - Enforced centrally via `.github/workflows/hygiene.yml` calling `avd-ops/.github/workflows/reusable-hygiene.yml` (`avd-ops` ADR 0046) instead of a repo-local `tests/HelpParityGuard.Tests.ps1`.
+  - **Verify:** `pwsh -c "Get-Help .\avd_current_state_collector.ps1 -Full"` shows every parameter, and the `hygiene` CI workflow passes.
 
 - [ ] **1.3 Report provenance footer, empty-section clarity, and optional transcript (`-Log`)**
   - Upgrade `summary.md`, `summary.html` (`lib/AvdReport.psm1`), and `-StatusReport` (`avd_current_state_facts.ps1`) with a structured provenance footer: script version/commit, start/end UTC timestamps, elapsed duration, PowerShell edition/version, execution host (`CloudShell` vs `Local`), Az module version summary, warning count, and an explicit `Report Complete` trailer.
