@@ -114,4 +114,65 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         $failReport.nearZeroSiem.quotaSaturatedDetected | Should -BeNullOrEmpty
         $failReport.nearZeroSiem.lakeSelfLoggingDetected | Should -BeTrue
     }
+
+    It 'evaluates all 6 AOF defensible-architecture C34 checks, enforces totalHosts > 0, and validates pinned schema' {
+        $scriptPath = Join-Path $repoRoot 'Export-AvdSecurityPosture.ps1'
+        $schemaPath = Join-Path $repoRoot 'contracts/security-posture.schema.json'
+        $c11 = @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    defenderPlans = @{ VirtualMachines = 'Standard' }
+                    policy        = @{ assignments = 6; doNotEnforce = 0 }
+                    network       = @{
+                        sessionHostEgressRestricted = $true
+                        sessionHostEastWestDenied   = $true
+                    }
+                    keyVaults     = @{ canaryCount = 1 }
+                    monitoring    = @{
+                        preauthorizedContainmentEnabled = $true
+                        overQuotaAlertConfigured        = $true
+                    }
+                    hostPools     = @(
+                        @{
+                            redirection  = @{ drives = 'off'; clipboard = 'off'; usb = 'off' }
+                            sessionHosts = @{ total = 2; trustedLaunch = 2; encryptionAtHost = 2; edrMissing = 0; managedIdentityBroadRbac = 0 }
+                        }
+                    )
+                }
+            )
+        }
+
+        $passReport = & $scriptPath -Facts $c11
+        $passJson = $passReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $passJson -SchemaFile $schemaPath | Should -BeTrue
+        $passReport.summary.total | Should -Be 12
+        $passReport.summary.pass | Should -Be 12
+        $passReport.summary.fail | Should -Be 0
+
+        # Failing/warn/unknown paths including zero-host guard on sec-host-mi-least-privilege
+        $c11.subscriptions[0].network.sessionHostEgressRestricted = $false
+        $c11.subscriptions[0].network.sessionHostEastWestDenied = $false
+        $c11.subscriptions[0].keyVaults.canaryCount = 0
+        $c11.subscriptions[0].monitoring.preauthorizedContainmentEnabled = $false
+        $c11.subscriptions[0].monitoring.overQuotaAlertConfigured = $false
+        $c11.subscriptions[0].hostPools[0].sessionHosts.total = 0
+        $c11.subscriptions[0].hostPools[0].sessionHosts.managedIdentityBroadRbac = 0
+
+        $mixedReport = & $scriptPath -Facts $c11
+        $mixedJson = $mixedReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $mixedJson -SchemaFile $schemaPath | Should -BeTrue
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-host-egress-default-deny' }).status | Should -Be 'fail'
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-host-east-west-isolation' }).status | Should -Be 'fail'
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-host-mi-least-privilege' }).status | Should -Be 'unknown'
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-canary-deception' }).status | Should -Be 'warn'
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-preauthorized-containment' }).status | Should -Be 'warn'
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-siem-overquota-paging' }).status | Should -Be 'warn'
+    }
+
+    It 'defines Test-IsCanaryResource metadata-only guard in avd_current_state_collector.ps1' {
+        $collectorText = Get-Content -Path (Join-Path $repoRoot 'avd_current_state_collector.ps1') -Raw
+        $collectorText | Should -Match 'function Test-IsCanaryResource'
+        $collectorText | Should -Match 'avd-security-canary'
+    }
 }
