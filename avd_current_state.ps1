@@ -1,4 +1,5 @@
 # Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+
 <#
 .SYNOPSIS
     Unified front door for avd-current-state (docs/local-collector-spec.md section 4).
@@ -11,6 +12,30 @@
     - local    -> lib/AvdLocal.psm1 Invoke-AvdLocalCollector (-Mode Preflight|Host|Session|Device)
     With no routine passed, inspects only local signals without making network calls, elevating,
     or signing in, and prints what it found and what routine it suggests.
+.PARAMETER Routine
+    Routine to dispatch (collect, validate, facts, assess, local). Omit for read-only local
+    discovery and suggested routine output.
+.PARAMETER Mode
+    Local collector mode (Preflight, Host, Session, Device) when -Routine local is selected.
+    Defaults to Device.
+.PARAMETER OutputPath
+    Optional output directory passed through to Invoke-AvdLocalCollector.
+.PARAMETER Hours
+    Lookback window in hours for local event log collection. Defaults to 24.
+.PARAMETER AllUsers
+    Include all users when running local session or profile checks.
+.PARAMETER RequestedBy
+    Optional operator label recorded in local collector metadata.
+.PARAMETER Bundle
+    Package local collector output as a portable bundle.
+.PARAMETER ListSources
+    List available local collector data sources and exit without collecting.
+.PARAMETER Add
+    Additional optional local collector source names to enable.
+.PARAMETER WhoamiGroups
+    Pre-supplied group list for offline testing or preflight evaluation.
+.PARAMETER ReaderData
+    Pre-supplied hashtable of mock reader data for offline testing.
 #>
 [CmdletBinding()]
 param(

@@ -36,6 +36,19 @@
 .PARAMETER Mode
     Preflight (default), PostDeployment, or Both.
 
+.PARAMETER Cloud
+    Optional. Target Azure cloud (commercial or usgov). Auto-detected from the active Az
+    context when omitted.
+
+.PARAMETER Planes
+    Optional. Control planes to validate (all, azure, entra, intune, m365, power-platform).
+    Defaults to @('all').
+
+.PARAMETER ManifestPath
+    Optional. Path to a stage handoff manifest file or directory (entra-manifest.json,
+    intune-manifest.json, m365-manifest.json, azure-outputs.json, power-platform-manifest.json)
+    used to populate post-deployment expectations.
+
 .PARAMETER SubscriptionName
     Display name of the subscription to validate. Ignored if -SubscriptionId is supplied.
 
