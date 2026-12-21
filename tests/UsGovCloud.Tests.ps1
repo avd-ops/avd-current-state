@@ -231,3 +231,17 @@ Describe 'Assessment Runner (C20/C21) US Gov and Compliance Profile Checks' {
     Test-Json -Json $json -SchemaFile $script:c21Schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
   }
 }
+
+Describe 'Validator AVD Accelerator dual-storage and US Gov DNS wording' {
+  It 'exposes App Attach storage parameters and uses cloud-aware Azure Files Private DNS zone in Test-ProfileStorage' {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:validator, [ref]$null, [ref]$null)
+    $paramNames = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+    foreach ($p in @('AppAttachStorageAccountName', 'AppAttachStorageAccountResourceGroup', 'AppAttachFileShareName')) {
+      $paramNames | Should -Contain $p -Because $p
+    }
+    $fnAst = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-ProfileStorage' }, $true) | Select-Object -First 1
+    $fnAst | Should -Not -BeNullOrEmpty
+    $fnAst.Extent.Text | Should -Match 'privatelink\.file\.core\.usgovcloudapi\.net'
+    $fnAst.Extent.Text | Should -Match 'cloud-only identities are Commercial-only'
+  }
+}

@@ -150,7 +150,8 @@ function Get-LzHostPoolMap {
     $peTargets = { param($pe) @(Get-RebuildValue $pe 'properties.privateLinkServiceConnections' @()) + @(Get-RebuildValue $pe 'properties.manualPrivateLinkServiceConnections' @()) |
             ForEach-Object { Get-LzLower (Get-RebuildValue $_ 'properties.privateLinkServiceId') } }
 
-    # Profile storage: where the landing zone's Run Command points FSLogix, else the one FileStorage account.
+    # Profile storage: where the landing zone's Run Command points FSLogix, else the one FileStorage account,
+    # else AVD Accelerator FSLogixPath RG tag or fsl/fslogix naming/share heuristic.
     $runCommands = Get-LzRestOf $Rest 'run-commands' $vmIds
     $fslogix = @($runCommands.Items | Where-Object { $_.name -eq 'Configure-FSLogix' })
     $runParam = { param($name) @($fslogix | ForEach-Object { @(Get-RebuildValue $_ 'properties.parameters' @()) | Where-Object { $_.name -eq $name } | ForEach-Object { $_.value } }) }
@@ -163,7 +164,47 @@ function Get-LzHostPoolMap {
         $storageEvidence = 'rest/run-commands Configure-FSLogix ProfileShareUncPath'
     } else {
         $fileStorage = @($accounts | Where-Object { (Get-RebuildValue $_ 'kind') -eq 'FileStorage' })
-        if ($fileStorage.Count -eq 1) { $storage = $fileStorage[0]; $storageEvidence = 'the only FileStorage account' }
+        if ($fileStorage.Count -eq 1) {
+            $storage = $fileStorage[0]
+            $storageEvidence = 'the only FileStorage account'
+        } elseif ($fileStorage.Count -gt 1) {
+            $hostRgNames = @(
+                @($HostPool.id) + @($vmIds) + @($fileStorage | ForEach-Object { $_.id }) |
+                    ForEach-Object { $parts = "$_" -split '/'; if ($parts.Count -ge 5) { Get-LzLower $parts[4] } } |
+                    Where-Object { $_ } | Sort-Object -Unique
+            )
+            $tagMatches = @()
+            foreach ($rg in (Get-LzRowsOf $Rows 'microsoft.resources/subscriptions/resourcegroups')) {
+                $rgName = Get-LzLower (Get-RebuildValue $rg 'name' '')
+                if ($hostRgNames -notcontains $rgName) { continue }
+                $tagVal = "$(Get-RebuildValue $rg 'tags.FSLogixPath' '')"
+                if ($tagVal -match '^\\\\([^.\\]+)\.[^\\]+\\([^\\]+)') {
+                    $hitAcct = $Matches[1]; $hitShare = $Matches[2]
+                    $hitObj = ($accounts | Where-Object { $_.name -eq $hitAcct } | Select-Object -First 1)
+                    if ($hitObj) {
+                        $tagMatches += [pscustomobject]@{ Account = $hitObj; Share = $hitShare }
+                    }
+                }
+            }
+            $distinctTagAccts = @($tagMatches | Group-Object { Get-LzLower $_.Account.id })
+            if ($distinctTagAccts.Count -eq 1) {
+                $storage = $distinctTagAccts[0].Group[0].Account
+                $shareName = $distinctTagAccts[0].Group[0].Share
+                $storageEvidence = 'resource group FSLogixPath tag'
+            } else {
+                $fslCandidates = @($fileStorage | Where-Object {
+                    $stId = Get-LzLower $_.id
+                    $byName = ("$($_.name)" -match '(?i)fsl')
+                    $stShares = Get-LzRestOf $Rest 'file-shares' @($stId)
+                    $byShare = (@($stShares.Items | Where-Object { "$($_.name)" -match '(?i)^fslogix' }).Count -gt 0)
+                    $byName -or $byShare
+                })
+                if ($fslCandidates.Count -eq 1) {
+                    $storage = $fslCandidates[0]
+                    $storageEvidence = 'FSLogix FileStorage naming/share heuristic'
+                }
+            }
+        }
     }
     $storageId = if ($storage) { Get-LzLower $storage.id } else { '' }
 
@@ -185,6 +226,9 @@ function Get-LzHostPoolMap {
         $m.environmentName = Get-LzEntry 'derived' $Matches[2] @($HostPool.id) 'From the host pool name.'
         $lzBaseName = if ($Matches[3]) { "$($Matches[1])-$($Matches[2])-$($Matches[3])" } else { "$($Matches[1])-$($Matches[2])" }
         $lzBudgetName = "budget-$lzBaseName"
+    } elseif ("$($HostPool.name)" -match '^vdpool-([a-z0-9]{2,8})-(dev|test|prod)-[a-z0-9]{2,8}-\d{3}$') {
+        $m.namePrefix = Get-LzEntry 'derived' $Matches[1] @($HostPool.id) 'From the AVD Accelerator host pool name vdpool-<prefix>-<environment>-<location>-NNN.'
+        $m.environmentName = Get-LzEntry 'derived' $Matches[2] @($HostPool.id) 'From the AVD Accelerator host pool name.'
     } else {
         $m.namePrefix = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern; a rebuild needs a prefix chosen."
         $m.environmentName = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern."
@@ -302,7 +346,13 @@ function Get-LzHostPoolMap {
     $prefixes = @($vms | ForEach-Object { if ("$($_.name)" -match '^(.+)-\d{3}$') { $Matches[1] } else { "$($_.name)" } })
     $m.sessionHostNamePrefix = Get-LzOne $prefixes @($vmIds) 'host name prefixes'
     if ($m.sessionHostNamePrefix.status -eq 'found' -and @($vms | Where-Object { "$($_.name)" -notmatch '-\d{3}$' }).Count -gt 0) {
-        $m.sessionHostNamePrefix = Get-LzEntry 'ambiguous' $null @($vmIds) 'Host names don''t end in the landing zone''s -NNN index.'
+        $accelPrefixes = @($vms | ForEach-Object { if ("$($_.name)" -match '^([a-zA-Z0-9]{2,11})\d{4}$') { $Matches[1] } else { '' } })
+        $distinctAccel = @($accelPrefixes | Where-Object { $_ } | Sort-Object -Unique)
+        if ($vms.Count -gt 0 -and @($accelPrefixes | Where-Object { -not $_ }).Count -eq 0 -and $distinctAccel.Count -eq 1) {
+            $m.sessionHostNamePrefix = Get-LzEntry 'derived' $distinctAccel[0] @($vmIds) 'From the AVD Accelerator 4-digit session host name <prefix>NNNN.'
+        } else {
+            $m.sessionHostNamePrefix = Get-LzEntry 'ambiguous' $null @($vmIds) 'Host names don''t end in the landing zone''s -NNN index.'
+        }
     }
     if ($vms.Count -eq 0) { $m.availabilityZones = Get-LzEntry 'unknown' $null @() 'No session host VMs found.' }
     else { $m.availabilityZones = Get-LzEntry 'found' (@($vms | ForEach-Object { @(Get-RebuildValue $_ 'zones' @()) } | ForEach-Object { [int]"$_" } | Sort-Object -Unique)) @($vmIds) }

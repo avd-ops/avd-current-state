@@ -102,6 +102,15 @@
 .PARAMETER FileShareName
     Azure Files share used for FSLogix profiles.
 
+.PARAMETER AppAttachStorageAccountName
+    Optional second storage account backing MSIX app attach (for example in AVD Accelerator dual-storage layouts).
+
+.PARAMETER AppAttachStorageAccountResourceGroup
+    Resource group of the App Attach storage account. Defaults to -StorageAccountResourceGroup or -ResourceGroupName.
+
+.PARAMETER AppAttachFileShareName
+    Azure Files share used for MSIX app attach packages.
+
 .PARAMETER LogAnalyticsWorkspaceName
     Log Analytics workspace expected to receive AVD diagnostics.
 
@@ -202,6 +211,10 @@ param(
     [Parameter(Mandatory = $false)][string]$StorageAccountName,
     [Parameter(Mandatory = $false)][string]$StorageAccountResourceGroup,
     [Parameter(Mandatory = $false)][string]$FileShareName,
+
+    [Parameter(Mandatory = $false)][string]$AppAttachStorageAccountName,
+    [Parameter(Mandatory = $false)][string]$AppAttachStorageAccountResourceGroup,
+    [Parameter(Mandatory = $false)][string]$AppAttachFileShareName,
 
     [Parameter(Mandatory = $false)][string]$LogAnalyticsWorkspaceName,
     [Parameter(Mandatory = $false)][string]$LogAnalyticsResourceGroup,
@@ -1853,6 +1866,15 @@ function Invoke-PreflightValidation {
             -ExpectedHostCount $SessionHostCount
     }
 
+    if (-not [string]::IsNullOrWhiteSpace($AppAttachStorageAccountName)) {
+        $appAttachRg = if ([string]::IsNullOrWhiteSpace($AppAttachStorageAccountResourceGroup)) { $StorageAccountResourceGroup } else { $AppAttachStorageAccountResourceGroup }
+        Test-ProfileStorage -StorageAccountName $AppAttachStorageAccountName `
+            -StorageResourceGroup $appAttachRg `
+            -ShareName $AppAttachFileShareName `
+            -ExpectedHostCount 0 `
+            -Purpose 'App Attach'
+    }
+
     # -----------------------------------------
     # Session host image
     # -----------------------------------------
@@ -2071,10 +2093,16 @@ function Test-ProfileStorage {
         [string]$StorageResourceGroup,
         [string]$ShareName,
         [int]$ExpectedHostCount = 0,
+        [string]$Purpose = 'Profile',
         [switch]$PostDeployment
     )
 
-    Invoke-Check -Category 'Storage' -Check 'Profile storage account' -Scope $StorageAccountName -Body {
+    $labelPrefix = if ($Purpose -eq 'Profile') { '' } else { "$Purpose " }
+    $accountCheck = if ($Purpose -eq 'Profile') { 'Profile storage account' } else { "$Purpose storage account" }
+    $shareCheck = if ($Purpose -eq 'Profile') { 'Profile file share' } else { "$Purpose file share" }
+    $dnsZoneSuffix = if ($Cloud -eq 'usgov') { 'privatelink.file.core.usgovcloudapi.net' } else { 'privatelink.file.core.windows.net' }
+
+    Invoke-Check -Category 'Storage' -Check $accountCheck -Scope $StorageAccountName -Body {
         $storageAccount = $null
         if (-not [string]::IsNullOrWhiteSpace($StorageResourceGroup)) {
             $storageAccount = Get-AzStorageAccount -ResourceGroupName $StorageResourceGroup -Name $StorageAccountName -ErrorAction SilentlyContinue
@@ -2085,7 +2113,7 @@ function Test-ProfileStorage {
                 Where-Object { (Get-Prop $_ 'StorageAccountName' '') -eq $StorageAccountName } | Select-Object -First 1
         }
         if ($null -eq $storageAccount) {
-            Add-Check -Category 'Storage' -Check 'Profile storage account' -Status 'FAIL' `
+            Add-Check -Category 'Storage' -Check $accountCheck -Status 'FAIL' `
                 -Detail "Storage account '$StorageAccountName' not found or not readable." `
                 -Recommendation 'Create the account before deploying, or correct -StorageAccountName / -StorageAccountResourceGroup.' `
                 -Scope $StorageAccountName
@@ -2095,17 +2123,17 @@ function Test-ProfileStorage {
         $resolvedResourceGroup = Get-Prop $storageAccount 'ResourceGroupName' $StorageResourceGroup
         $kind    = Get-Prop $storageAccount 'Kind' 'unknown'
         $skuName = Get-Prop (Get-Prop $storageAccount 'Sku') 'Name' 'unknown'
-        Add-Check -Category 'Storage' -Check 'Profile storage account' -Status 'PASS' `
+        Add-Check -Category 'Storage' -Check $accountCheck -Status 'PASS' `
             -Detail "Found '$StorageAccountName' ($kind / $skuName) in $(Get-Prop $storageAccount 'Location' 'unknown')." `
             -Scope $StorageAccountName
 
         # FSLogix profile containers are latency sensitive; premium file shares are the
         # documented recommendation for anything beyond a small pilot.
         if ($kind -eq 'FileStorage') {
-            Add-Check -Category 'Storage' -Check 'Storage tier' -Status 'PASS' `
+            Add-Check -Category 'Storage' -Check "${labelPrefix}Storage tier" -Status 'PASS' `
                 -Detail "Premium file shares (FileStorage / $skuName)." -Scope $StorageAccountName
         } else {
-            Add-Check -Category 'Storage' -Check 'Storage tier' -Status 'WARN' `
+            Add-Check -Category 'Storage' -Check "${labelPrefix}Storage tier" -Status 'WARN' `
                 -Detail "Account kind is '$kind' ($skuName), not premium FileStorage." `
                 -Recommendation 'Standard file shares can throttle FSLogix profile IO at login storms. Premium FileStorage is recommended for production.' `
                 -Scope $StorageAccountName
@@ -2116,21 +2144,21 @@ function Test-ProfileStorage {
         $identityAuth = Get-Prop $storageAccount 'AzureFilesIdentityBasedAuth'
         $directoryOption = Get-Prop $identityAuth 'DirectoryServiceOptions' 'None'
         if ("$directoryOption" -in @('AD', 'AADDS', 'AADKERB')) {
-            Add-Check -Category 'Storage' -Check 'Identity-based auth' -Status 'PASS' `
+            Add-Check -Category 'Storage' -Check "${labelPrefix}Identity-based auth" -Status 'PASS' `
                 -Detail "Azure Files identity-based authentication is enabled ($directoryOption)." -Scope $StorageAccountName
         } else {
-            Add-Check -Category 'Storage' -Check 'Identity-based auth' -Status 'FAIL' `
+            Add-Check -Category 'Storage' -Check "${labelPrefix}Identity-based auth" -Status 'FAIL' `
                 -Detail "Azure Files identity-based authentication is '$directoryOption'." `
-                -Recommendation 'Enable AD DS, Entra Domain Services or Entra Kerberos authentication. FSLogix profile containers require it for per-user NTFS permissions.' `
+                -Recommendation 'Enable AD DS, Entra Domain Services, or Entra Kerberos authentication. Entra Kerberos supports hybrid identities in Azure Commercial and Azure US Government; cloud-only identities are Commercial-only. Pure EntraID AVD Accelerator deployments that use storage account keys fail this check by design.' `
                 -Scope $StorageAccountName
         }
 
         $minimumTls = Get-Prop $storageAccount 'MinimumTlsVersion' ''
         if ("$minimumTls" -eq 'TLS1_2' -or "$minimumTls" -eq 'TLS1_3') {
-            Add-Check -Category 'Storage' -Check 'Minimum TLS version' -Status 'PASS' `
+            Add-Check -Category 'Storage' -Check "${labelPrefix}Minimum TLS version" -Status 'PASS' `
                 -Detail "Minimum TLS version is $minimumTls." -Scope $StorageAccountName
         } else {
-            Add-Check -Category 'Storage' -Check 'Minimum TLS version' -Status 'WARN' `
+            Add-Check -Category 'Storage' -Check "${labelPrefix}Minimum TLS version" -Status 'WARN' `
                 -Detail "Minimum TLS version is '$minimumTls'." `
                 -Recommendation 'Set the minimum TLS version to 1.2 or higher.' -Scope $StorageAccountName
         }
@@ -2138,12 +2166,12 @@ function Test-ProfileStorage {
         if ($kind -ne 'FileStorage') {
             $largeFileShares = Get-Prop $storageAccount 'LargeFileSharesState' 'Disabled'
             if ("$largeFileShares" -ne 'Enabled') {
-                Add-Check -Category 'Storage' -Check 'Large file shares' -Status 'WARN' `
+                Add-Check -Category 'Storage' -Check "${labelPrefix}Large file shares" -Status 'WARN' `
                     -Detail 'Large file shares are not enabled on this standard account.' `
                     -Recommendation 'Without large file shares a standard share is capped at 5 TiB, which profile growth can exhaust.' `
                     -Scope $StorageAccountName
             } else {
-                Add-Check -Category 'Storage' -Check 'Large file shares' -Status 'PASS' `
+                Add-Check -Category 'Storage' -Check "${labelPrefix}Large file shares" -Status 'PASS' `
                     -Detail 'Large file shares are enabled.' -Scope $StorageAccountName
             }
         }
@@ -2155,7 +2183,7 @@ function Test-ProfileStorage {
         $privateLinks   = @(Get-Prop $storageAccount 'PrivateEndpointConnections' @())
 
         if ("$defaultAction" -eq 'Allow') {
-            Add-Check -Category 'Storage' -Check 'Storage firewall' -Status 'WARN' `
+            Add-Check -Category 'Storage' -Check "${labelPrefix}Storage firewall" -Status 'WARN' `
                 -Detail 'Storage firewall default action is Allow (open to all networks).' `
                 -Recommendation 'Restrict to the session host subnet via a service endpoint or private endpoint.' `
                 -Scope $StorageAccountName
@@ -2167,15 +2195,15 @@ function Test-ProfileStorage {
                 }).Count -gt 0
             }
             if ($subnetAllowed) {
-                Add-Check -Category 'Storage' -Check 'Storage firewall' -Status 'PASS' `
+                Add-Check -Category 'Storage' -Check "${labelPrefix}Storage firewall" -Status 'PASS' `
                     -Detail "Firewall denies by default and explicitly allows subnet '$SubnetName'." -Scope $StorageAccountName
             } elseif ($privateLinks.Count -gt 0) {
-                Add-Check -Category 'Storage' -Check 'Storage firewall' -Status 'PASS' `
+                Add-Check -Category 'Storage' -Check "${labelPrefix}Storage firewall" -Status 'PASS' `
                     -Detail "Firewall denies by default; $($privateLinks.Count) private endpoint connection(s) provide access." `
-                    -Recommendation 'Confirm the privatelink.file.core.windows.net private DNS zone is linked to the session host VNet.' `
+                    -Recommendation "Confirm the $dnsZoneSuffix private DNS zone is linked to the session host VNet." `
                     -Scope $StorageAccountName
             } else {
-                Add-Check -Category 'Storage' -Check 'Storage firewall' -Status 'FAIL' `
+                Add-Check -Category 'Storage' -Check "${labelPrefix}Storage firewall" -Status 'FAIL' `
                     -Detail 'Firewall denies by default, with no matching VNet rule and no private endpoint.' `
                     -Recommendation 'Session hosts will not be able to mount the profile share. Add a service endpoint rule for the session host subnet or a private endpoint.' `
                     -Scope $StorageAccountName
@@ -2184,7 +2212,7 @@ function Test-ProfileStorage {
 
         # File share existence and capacity.
         if ([string]::IsNullOrWhiteSpace($ShareName)) {
-            Add-Check -Category 'Storage' -Check 'Profile file share' -Status 'SKIP' `
+            Add-Check -Category 'Storage' -Check $shareCheck -Status 'SKIP' `
                 -Detail 'No -FileShareName supplied.' -Scope $StorageAccountName
         } else {
             $share = $null
@@ -2197,25 +2225,25 @@ function Test-ProfileStorage {
             }
 
             if ($null -eq $share) {
-                Add-Check -Category 'Storage' -Check 'Profile file share' -Status 'FAIL' `
+                Add-Check -Category 'Storage' -Check $shareCheck -Status 'FAIL' `
                     -Detail "File share '$ShareName' not found on '$StorageAccountName'." `
                     -Recommendation 'Create the share before deploying, or correct -FileShareName.' `
                     -Scope "$StorageAccountName/$ShareName"
             } else {
                 $quotaGiB = [int](Get-Prop $share 'QuotaGiB' 0)
-                Add-Check -Category 'Storage' -Check 'Profile file share' -Status 'PASS' `
+                Add-Check -Category 'Storage' -Check $shareCheck -Status 'PASS' `
                     -Detail "Share '$ShareName' exists with a $quotaGiB GiB quota." -Scope "$StorageAccountName/$ShareName"
 
                 if ($ExpectedHostCount -gt 0 -and $quotaGiB -gt 0) {
                     # A 30 GiB per-user planning figure is a common FSLogix starting point.
                     $estimatedNeed = $ExpectedHostCount * 30
                     if ($quotaGiB -lt $estimatedNeed) {
-                        Add-Check -Category 'Storage' -Check 'Share capacity' -Status 'WARN' `
+                        Add-Check -Category 'Storage' -Check "${labelPrefix}Share capacity" -Status 'WARN' `
                             -Detail "Share quota is $quotaGiB GiB; a 30 GiB per-profile estimate for $ExpectedHostCount concurrent profile(s) needs about $estimatedNeed GiB." `
                             -Recommendation 'Size the share against your measured profile size and concurrency, not host count alone.' `
                             -Scope "$StorageAccountName/$ShareName"
                     } else {
-                        Add-Check -Category 'Storage' -Check 'Share capacity' -Status 'PASS' `
+                        Add-Check -Category 'Storage' -Check "${labelPrefix}Share capacity" -Status 'PASS' `
                             -Detail "Share quota $quotaGiB GiB covers the $estimatedNeed GiB planning estimate." `
                             -Scope "$StorageAccountName/$ShareName"
                     }
@@ -2232,11 +2260,11 @@ function Test-ProfileStorage {
                 Where-Object { $smbRoles -contains (Get-Prop $_ 'RoleDefinitionName' '') })
             if ($assignments.Count -gt 0) {
                 $roleSummary = @($assignments | ForEach-Object { Get-Prop $_ 'RoleDefinitionName' '' } | Sort-Object -Unique)
-                Add-Check -Category 'Storage' -Check 'SMB share RBAC' -Status 'PASS' `
+                Add-Check -Category 'Storage' -Check "${labelPrefix}SMB share RBAC" -Status 'PASS' `
                     -Detail "$($assignments.Count) SMB data-plane role assignment(s): $($roleSummary -join ', ')." `
                     -Scope $StorageAccountName
             } else {
-                Add-Check -Category 'Storage' -Check 'SMB share RBAC' -Status 'FAIL' `
+                Add-Check -Category 'Storage' -Check "${labelPrefix}SMB share RBAC" -Status 'FAIL' `
                     -Detail 'No Storage File Data SMB Share role assignments found at the storage account scope.' `
                     -Recommendation 'Assign Storage File Data SMB Share Contributor to the AVD user group and Elevated Contributor to admins, or verify the assignment exists at share scope.' `
                     -Scope $StorageAccountName
@@ -2524,6 +2552,16 @@ function Invoke-PostDeploymentValidation {
             -StorageResourceGroup $StorageAccountResourceGroup `
             -ShareName $FileShareName `
             -ExpectedHostCount $SessionHostCount `
+            -PostDeployment
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($AppAttachStorageAccountName)) {
+        $appAttachRg = if ([string]::IsNullOrWhiteSpace($AppAttachStorageAccountResourceGroup)) { $StorageAccountResourceGroup } else { $AppAttachStorageAccountResourceGroup }
+        Test-ProfileStorage -StorageAccountName $AppAttachStorageAccountName `
+            -StorageResourceGroup $appAttachRg `
+            -ShareName $AppAttachFileShareName `
+            -ExpectedHostCount 0 `
+            -Purpose 'App Attach' `
             -PostDeployment
     }
 

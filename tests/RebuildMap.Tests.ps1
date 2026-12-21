@@ -333,3 +333,90 @@ Describe 'avd-networking hub scope and central DNS mapping' {
     $central.avdGlobal | Should -Be $hubZoneIds[3]
   }
 }
+
+Describe 'AVD Accelerator estate' {
+  BeforeAll {
+    $scope = Get-Content -Raw (Join-Path $script:root 'rebuild/scope.json') | ConvertFrom-Json
+    $script:scopeTypes = @($scope.resourceGraph | ForEach-Object { $_.type })
+
+    $rgSvc = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-service-objects"
+    $rgCompute = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-pool-compute"
+    $rgNet = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-network"
+    $rgStorage = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-storage"
+    $rgMon = "$($script:sub)/resourceGroups/rg-avd-dev-use2-monitoring"
+    $hp = "$rgSvc/providers/Microsoft.DesktopVirtualization/hostPools/vdpool-app1-dev-use2-001"
+    $ag = "$rgSvc/providers/Microsoft.DesktopVirtualization/applicationGroups/vdag-desktop-app1-dev-use2-001"
+    $vnet = "$rgNet/providers/Microsoft.Network/virtualNetworks/vnet-app1-dev-use2-001"
+    $vm = "$rgCompute/providers/Microsoft.Compute/virtualMachines/vmapp1duse20001"
+    $nic = "$rgCompute/providers/Microsoft.Network/networkInterfaces/nic-01-vmapp1duse20001"
+    $stFsl = "$rgStorage/providers/Microsoft.Storage/storageAccounts/stfslapp1dabc"
+    $stAppa = "$rgStorage/providers/Microsoft.Storage/storageAccounts/stappaapp1dabc"
+    $law = "$rgMon/providers/Microsoft.OperationalInsights/workspaces/log-avd-dev-use2"
+    $dcr = "$rgMon/providers/Microsoft.Insights/dataCollectionRules/microsoft-avdi-eastus2"
+    $rows = @{
+      'microsoft.resources/subscriptions/resourcegroups' = @(
+        ConvertTo-Row @{ id = $rgSvc; name = 'rg-avd-app1-dev-use2-service-objects'; location = 'eastus2'; tags = @{ ServiceWorkload = 'AVD'; FSLogixPath = '\\stfslapp1dabc.file.core.windows.net\fslogix-pc-app1-dev-use2-001' } }
+        ConvertTo-Row @{ id = $rgCompute; name = 'rg-avd-app1-dev-use2-pool-compute'; location = 'eastus2'; tags = @{ ServiceWorkload = 'AVD' } }
+        ConvertTo-Row @{ id = $rgNet; name = 'rg-avd-app1-dev-use2-network'; location = 'eastus2'; tags = @{ ServiceWorkload = 'AVD' } }
+        ConvertTo-Row @{ id = $rgStorage; name = 'rg-avd-app1-dev-use2-storage'; location = 'eastus2'; tags = @{ ServiceWorkload = 'AVD' } }
+        ConvertTo-Row @{ id = $rgMon; name = 'rg-avd-dev-use2-monitoring'; location = 'eastus2'; tags = @{ ServiceWorkload = 'AVD' } }
+      )
+      'microsoft.desktopvirtualization/hostpools' = @(ConvertTo-Row @{ id = $hp; name = 'vdpool-app1-dev-use2-001'; location = 'eastus2'; properties = @{ hostPoolType = 'Pooled'; maxSessionLimit = 8; startVMOnConnect = $true } })
+      'microsoft.desktopvirtualization/applicationgroups' = @(ConvertTo-Row @{ id = $ag; name = 'vdag-desktop-app1-dev-use2-001'; properties = @{ applicationGroupType = 'Desktop'; hostPoolArmPath = $hp } })
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = @(ConvertTo-Row @{ id = "$hp/sessionHosts/vmapp1duse20001.contoso.com"; properties = @{ resourceId = $vm } })
+      'microsoft.compute/virtualmachines' = @(ConvertTo-Row @{ id = $vm; name = 'vmapp1duse20001'; location = 'eastus2'
+          properties = @{ hardwareProfile = @{ vmSize = 'Standard_D4ads_v5' }; osProfile = @{ adminUsername = 'avdadmin' }
+            storageProfile = @{ imageReference = @{ publisher = 'MicrosoftWindowsDesktop'; offer = 'Office-365'; sku = 'win11-24h2-avd-m365'; version = 'latest' } }
+            networkProfile = @{ networkInterfaces = @(@{ id = $nic }) } } })
+      'microsoft.compute/virtualmachines/extensions' = @(
+        ConvertTo-Row @{ id = "$vm/extensions/joindomain"; name = 'joindomain'; properties = @{ type = 'JsonADDomainExtension' } }
+        ConvertTo-Row @{ id = "$vm/extensions/SessionHostConfig"; name = 'SessionHostConfig'; properties = @{ type = 'CustomScriptExtension' } }
+      )
+      'microsoft.network/networkinterfaces' = @(ConvertTo-Row @{ id = $nic; name = 'nic-01-vmapp1duse20001'; properties = @{ ipConfigurations = @(@{ properties = @{ subnet = @{ id = "$vnet/subnets/snet-avd-app1-dev-use2-001" } } }) } })
+      'microsoft.network/virtualnetworks' = @(ConvertTo-Row @{ id = $vnet; name = 'vnet-app1-dev-use2-001'; location = 'eastus2'
+          properties = @{ addressSpace = @{ addressPrefixes = @('10.10.0.0/16') }
+            subnets = @(@{ id = "$vnet/subnets/snet-avd-app1-dev-use2-001"; name = 'snet-avd-app1-dev-use2-001'; properties = @{ addressPrefix = '10.10.1.0/24' } }) } })
+      'microsoft.storage/storageaccounts' = @(
+        ConvertTo-Row @{ id = $stFsl; name = 'stfslapp1dabc'; kind = 'FileStorage'; sku = @{ name = 'Premium_LRS' } }
+        ConvertTo-Row @{ id = $stAppa; name = 'stappaapp1dabc'; kind = 'FileStorage'; sku = @{ name = 'Premium_ZRS' } }
+      )
+      'microsoft.operationalinsights/workspaces' = @(ConvertTo-Row @{ id = $law; name = 'log-avd-dev-use2'; properties = @{ retentionInDays = 90 } })
+      'microsoft.insights/datacollectionrules' = @(ConvertTo-Row @{ id = $dcr; name = 'microsoft-avdi-eastus2'; properties = @{ destinations = @{ logAnalytics = @(@{ name = 'law'; workspaceResourceId = $law }) } } })
+      'microsoft.insights/datacollectionruleassociations' = @(ConvertTo-Row @{ id = "$vm/providers/Microsoft.Insights/dataCollectionRuleAssociations/avdi"; properties = @{ dataCollectionRuleId = $dcr } })
+    }
+    $rest = @{
+      'file-shares' = @(
+        @{ parentId = $stFsl; status = 'ok'; items = @(ConvertTo-Row @{ id = "$stFsl/fileServices/default/shares/fslogix-pc-app1-dev-use2-001"; name = 'fslogix-pc-app1-dev-use2-001'; properties = @{ shareQuota = 100 } }) }
+        @{ parentId = $stAppa; status = 'ok'; items = @(ConvertTo-Row @{ id = "$stAppa/fileServices/default/shares/appa-app1-dev-use2-001"; name = 'appa-app1-dev-use2-001'; properties = @{ shareQuota = 100 } }) }
+      )
+    }
+    $script:accelMap = (Get-LzRebuildMap -Rows $rows -Rest $rest -RoleAssignments @() -ParameterList $script:params)[0]
+    $script:accelParams = $script:accelMap.parameters
+  }
+
+  It 'includes Accelerator resource types in rebuild/scope.json' {
+    foreach ($t in @(
+        'microsoft.network/applicationsecuritygroups',
+        'microsoft.compute/diskencryptionsets',
+        'microsoft.managedidentity/userassignedidentities',
+        'microsoft.network/ddosprotectionplans'
+      )) {
+      $script:scopeTypes | Should -Contain $t -Because $t
+    }
+  }
+
+  It 'parses Accelerator naming and disambiguates dual FileStorage via FSLogixPath tag' {
+    $script:accelParams.namePrefix.status | Should -Be 'derived'
+    $script:accelParams.namePrefix.value | Should -Be 'app1'
+    $script:accelParams.environmentName.status | Should -Be 'derived'
+    $script:accelParams.environmentName.value | Should -Be 'dev'
+    $script:accelParams.sessionHostNamePrefix.status | Should -Be 'derived'
+    $script:accelParams.sessionHostNamePrefix.value | Should -Be 'vmapp1duse2'
+    $script:accelParams.profileStorageSku.status | Should -Be 'found'
+    $script:accelParams.profileStorageSku.value | Should -Be 'Premium_LRS'
+    $script:accelParams.profileShareQuotaGiB.status | Should -Be 'found'
+    $script:accelParams.profileShareQuotaGiB.value | Should -Be 100
+    $script:accelParams.fslogixProfileSizeMiB.status | Should -Be 'unknown'
+    $script:accelParams.enrollInIntune.status | Should -Be 'unexpressible'
+  }
+}
