@@ -305,3 +305,46 @@ Describe 'Format-AvdcsProvenanceMarkdown' {
   }
 }
 
+Describe 'Committed synthetic sample reports (Phase 1.4)' {
+  It 'matches the deterministic generator output byte-for-byte' {
+    $gen = Join-Path $script:root 'scripts/Build-AvdSampleReports.ps1'
+    $gen | Should -Exist
+    { & $gen -Root $script:root -Check } | Should -Not -Throw
+  }
+
+  It 'ships offline strict-CSP HTML with provenance footer and zero leaks in <File>' -ForEach @(
+    @{ File = 'examples/sample-summary.html'; IsRedacted = $false },
+    @{ File = 'examples/sample-status-report.html'; IsRedacted = $true }
+  ) {
+    $path = Join-Path $script:root $File
+    $path | Should -Exist
+    $html = [System.IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding($false)))
+
+    $html | Should -Not -Match '<script'
+    $html | Should -Match ([regex]::Escape("content=""default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"""))
+    $html | Should -Not -Match '(src|url\()\s*=?\s*"?https?:'
+    $html | Should -Not -Match '<link rel="stylesheet"'
+    @([regex]::Matches($html, 'href="(https?://[^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) |
+      Should -Be @('https://avd-ops.dev/', 'https://prignano.ai/')
+
+    $html | Should -Match '<h2>Report Provenance</h2>'
+    $html | Should -Match '<td>Version</td><td><code>synthetic-sample</code></td>'
+    $html | Should -Match '<strong>Report Complete</strong>'
+    $html | Should -Match '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z'
+    $html | Should -Not -Match '\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b'
+    $html | Should -Not -Match '(?i)C:\\Users\\|/home/'
+
+    $guids = @([regex]::Matches($html, '\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b') | ForEach-Object { $_.Value })
+    $emails = @([regex]::Matches($html, '\b[\w.+-]+@[\w-]+\.[\w.-]+\b') | ForEach-Object { $_.Value })
+
+    if ($IsRedacted) {
+      $guids | Should -BeNullOrEmpty
+      $emails | Should -BeNullOrEmpty
+      $html | Should -Match '<td>Redacted</td><td>Yes</td>'
+    } else {
+      @($guids | Where-Object { $_ -notmatch '^00000000-0000-0000-0000-00000000000[0-2]$' }) | Should -BeNullOrEmpty
+      @($emails | Where-Object { $_ -notmatch '@contoso\.com$' }) | Should -BeNullOrEmpty
+    }
+  }
+}
+
