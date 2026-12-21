@@ -36,7 +36,7 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
   - Link both samples from `README.md`.
   - **Verify:** `tests/ReadOnlyGuard.Tests.ps1` and leak checks pass (zero real IDs, domains, or names), and rendered pages look clean on desktop, mobile, and print-to-PDF.
 
-- [ ] **1.5 Unified front-door (`avd_current_state.ps1`) clarity**
+- [x] **1.5 Unified front-door (`avd_current_state.ps1`) clarity**
   - Either wire `avd_current_state.ps1` to invoke the selected routine with passthrough parameters (keeping zero-arg discovery strictly local and read-only) or explicitly document its return-object contract in `README.md` so first-time reviewers are not surprised by a returned hashtable.
   - **Verify:** Pester test covering routine dispatch and `README.md` alignment.
 

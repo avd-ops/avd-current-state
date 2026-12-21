@@ -36,6 +36,12 @@
     Pre-supplied group list for offline testing or preflight evaluation.
 .PARAMETER ReaderData
     Pre-supplied hashtable of mock reader data for offline testing.
+.PARAMETER Invoke
+    When set with -Routine collect, validate, facts, or assess, executes the resolved script directly
+    instead of returning its path hashtable. Ignored for zero-arg discovery and -Routine local.
+.PARAMETER RoutineArgs
+    Optional hashtable of named parameters splatted to the resolved routine script when -Invoke is
+    set. For -Routine assess, -Assess is added automatically unless already supplied.
 #>
 [CmdletBinding()]
 param(
@@ -54,7 +60,9 @@ param(
     [switch]$ListSources,
     [string[]]$Add = @(),
     [string[]]$WhoamiGroups = @(),
-    [hashtable]$ReaderData = @{}
+    [hashtable]$ReaderData = @{},
+    [switch]$Invoke,
+    [hashtable]$RoutineArgs = @{}
 )
 
 Set-StrictMode -Version Latest
@@ -66,7 +74,14 @@ if ("$Routine" -eq '') {
     return @{
         SuggestedRoutines = @('collect', 'validate', 'facts', 'assess', 'local')
         DefaultLocalMode  = $Mode
-        Note              = 'Pass a routine explicitly (collect, validate, facts, assess, or local -Mode Preflight|Host|Session|Device).'
+        Commands          = [ordered]@{
+            collect  = './avd_current_state.ps1 -Routine collect -Invoke -RoutineArgs @{ OutputPath = "." }'
+            validate = './avd_current_state.ps1 -Routine validate -Invoke -RoutineArgs @{ OutputPath = "." }'
+            facts    = './avd_current_state.ps1 -Routine facts -Invoke -RoutineArgs @{ PackagePath = "." }'
+            assess   = './avd_current_state.ps1 -Routine assess -Invoke -RoutineArgs @{ PackagePath = "." }'
+            local    = './avd_current_state.ps1 -Routine local -Mode Device -ListSources'
+        }
+        Note              = 'Pass a routine explicitly (collect, validate, facts, assess, or local -Mode Preflight|Host|Session|Device). Add -Invoke (with optional -RoutineArgs) to execute directly.'
     }
 }
 
@@ -86,7 +101,18 @@ $targetScript = Join-Path $PSScriptRoot $scriptMap[$Routine]
 if (-not (Test-Path -LiteralPath $targetScript -PathType Leaf)) {
     throw "Routine script not found: $targetScript"
 }
+if ($Invoke) {
+    $passArgs = @{}
+    foreach ($key in $RoutineArgs.Keys) {
+        $passArgs[$key] = $RoutineArgs[$key]
+    }
+    if ($Routine -eq 'assess' -and (-not $passArgs.ContainsKey('Assess'))) {
+        $passArgs['Assess'] = $true
+    }
+    return & $targetScript @passArgs
+}
 return @{
     Routine = $Routine
     Script  = $targetScript
+    Hint    = "Pass -Invoke (with optional -RoutineArgs @{ ... }) to run $Routine directly."
 }
