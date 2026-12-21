@@ -274,4 +274,24 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-bastion-inventory' }).status | Should -Be 'unknown'
         ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-recovery-vault-immutability' }).status | Should -Be 'warn'
     }
+
+    It 'handles SIEM telemetry with zero storage accounts without StrictMode Count errors' {
+        $scriptPath = Join-Path $repoRoot 'Export-AvdSecurityPosture.ps1'
+        $schemaPath = Join-Path $repoRoot 'contracts/security-posture.schema.json'
+        $report = & $scriptPath -Facts @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    hostPools       = @()
+                    storageAccounts = @()
+                    logAnalytics    = @{ dailyQuotaGb = 0.25; quotaQueryStatus = 'ok' }
+                    monitoring      = @{ activityLogAlerts = 3; ghostTrapCount = 1 }
+                }
+            )
+        }
+        $json = $report | ConvertTo-Json -Depth 6
+        Test-Json -Json $json -SchemaFile $schemaPath | Should -BeTrue
+        ($report.checks | Where-Object { $_.id -eq 'sec-siem-cold-lake-isolation' }).status | Should -Be 'unknown'
+        ($report.checks | Where-Object { $_.id -eq 'sec-canary-deception' }).status | Should -Be 'pass'
+    }
 }

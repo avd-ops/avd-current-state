@@ -314,12 +314,11 @@ if ($hasSiemTelemetry) {
     }
 
     $markedColdLake = @($stEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'isColdLake') })
-    $coldLakeAccounts = if ($markedColdLake.Count -gt 0) {
-        @($stEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'isColdLake' -Default $false) })
-    }
-    else {
-        @()
-    }
+    $coldLakeAccounts = @(
+        if ($markedColdLake.Count -gt 0) {
+            $stEntries | Where-Object { $true -eq (Get-FactProp -Obj $_ -Name 'isColdLake' -Default $false) }
+        }
+    )
 
     $selfLoop = $null
     $sharedKeyOn = $null
