@@ -347,14 +347,19 @@ $reportPath = Join-Path $OutputPath 'drift-report.md'
 $resultsPath = Join-Path $OutputPath 'drift-results.json'
 $catalogPath = Join-Path $PSScriptRoot 'checks/catalog.json'
 (Get-DriftReport -Environment $envName -Findings $findings -ExitCode $code -Summary $summary -Digest $digestRows) | Set-Content -LiteralPath $reportPath -Encoding utf8
-[ordered]@{
+$refResources = if ($declared) { Get-DriftReferencedResource -Parameters $declared.parameters -Map $map } else { $null }
+$resultsDoc = [ordered]@{
     schema    = 'avd-current-state-drift-results/v1'
     generated = $now.ToString('yyyy-MM-ddTHH:mm:ssZ')
     exitCode  = $code
     catalog   = [ordered]@{ path = 'checks/catalog.json'; sha256 = (Get-FileHash -LiteralPath $catalogPath -Algorithm SHA256).Hash.ToLowerInvariant() }
     declared  = $(if ($declared) { [ordered]@{ source = $declared.source; deployment = $declared.deployment; timestamp = $declared.timestamp; landingZoneCommit = $lzParameters.landingZoneCommit } } else { $null })
     findings  = @($findings)
-} | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultsPath -Encoding utf8
+}
+if ($refResources -and (@($refResources.resourceIds).Count -gt 0 -or $refResources.profileShareUncPath)) {
+    $resultsDoc.referencedResources = $refResources
+}
+$resultsDoc | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultsPath -Encoding utf8
 $files = [ordered]@{}
 foreach ($f in $reportPath, $resultsPath) { $files[(Split-Path $f -Leaf)] = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant() }
 [ordered]@{ schema = 'avd-current-state-drift-manifest/v1'; generated = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); exitCode = $code; files = $files } |

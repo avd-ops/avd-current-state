@@ -108,21 +108,30 @@ function Get-LzRebuildMap {
         [Parameter(Mandatory)] [hashtable]$Rows,
         [hashtable]$Rest = @{},
         [object[]]$RoleAssignments = @(),
-        [Parameter(Mandatory)] $ParameterList
+        [Parameter(Mandatory)] $ParameterList,
+        [switch]$ReuseExisting
     )
     $params = @($ParameterList.parameters)
     $maps = @()
     foreach ($hp in (Get-LzRowsOf $Rows 'microsoft.desktopvirtualization/hostpools')) {
-        $map = Get-LzHostPoolMap -HostPool $hp -Rows $Rows -Rest $Rest -RoleAssignments $RoleAssignments -Parameters $params
+        $map = Get-LzHostPoolMap -HostPool $hp -Rows $Rows -Rest $Rest -RoleAssignments $RoleAssignments -Parameters $params -ReuseExisting:$ReuseExisting
         $map.landingZoneCommit = "$(Get-RebuildValue $ParameterList 'landingZoneCommit' '')"
         $maps += , $map
     }
     return , $maps
 }
 
+function Get-LzResourceGroupName {
+    param([string]$ResourceId)
+    if (-not $ResourceId) { return '' }
+    $parts = $ResourceId -split '/'
+    if ($parts.Count -ge 5 -and $parts[3] -ieq 'resourceGroups' -and $parts[4]) { return (Get-LzLower $parts[4]) }
+    return ''
+}
+
 function Get-LzHostPoolMap {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RoleAssignments', Justification = 'Read by the groupFor script block.')]
-    param($HostPool, [hashtable]$Rows, [hashtable]$Rest, [object[]]$RoleAssignments, [object[]]$Parameters)
+    param($HostPool, [hashtable]$Rows, [hashtable]$Rest, [object[]]$RoleAssignments, [object[]]$Parameters, [switch]$ReuseExisting)
     $m = [ordered]@{}
     $hpId = Get-LzLower $HostPool.id
 
@@ -157,7 +166,7 @@ function Get-LzHostPoolMap {
     $runParam = { param($name) @($fslogix | ForEach-Object { @(Get-RebuildValue $_ 'properties.parameters' @()) | Where-Object { $_.name -eq $name } | ForEach-Object { $_.value } }) }
     $unc = @(& $runParam 'ProfileShareUncPath' | Sort-Object -Unique)
     $accounts = @(Get-LzRowsOf $Rows 'microsoft.storage/storageaccounts')
-    $storage = $null; $shareName = ''; $storageEvidence = ''
+    $storage = $null; $shareName = ''; $storageEvidence = ''; $tagUnc = ''
     if ($unc.Count -eq 1 -and "$($unc[0])" -match '^\\\\([^.\\]+)\.[^\\]+\\([^\\]+)') {
         $acct = $Matches[1]; $shareName = $Matches[2]
         $storage = ($accounts | Where-Object { $_.name -eq $acct } | Select-Object -First 1)
@@ -182,7 +191,7 @@ function Get-LzHostPoolMap {
                     $hitAcct = $Matches[1]; $hitShare = $Matches[2]
                     $hitObj = ($accounts | Where-Object { $_.name -eq $hitAcct } | Select-Object -First 1)
                     if ($hitObj) {
-                        $tagMatches += [pscustomobject]@{ Account = $hitObj; Share = $hitShare }
+                        $tagMatches += [pscustomobject]@{ Account = $hitObj; Share = $hitShare; Unc = $tagVal }
                     }
                 }
             }
@@ -190,6 +199,7 @@ function Get-LzHostPoolMap {
             if ($distinctTagAccts.Count -eq 1) {
                 $storage = $distinctTagAccts[0].Group[0].Account
                 $shareName = $distinctTagAccts[0].Group[0].Share
+                $tagUnc = $distinctTagAccts[0].Group[0].Unc
                 $storageEvidence = 'resource group FSLogixPath tag'
             } else {
                 $fslCandidates = @($fileStorage | Where-Object {
@@ -221,10 +231,13 @@ function Get-LzHostPoolMap {
 
     # ---- Core ----
     $lzBudgetName = ''
+    $lzBaseName = ''
+    $batchIdVal = ''
     if ("$($HostPool.name)" -match '^vdpool-([a-z0-9]{2,8})-(dev|test|prod)(?:-(b\d{8}-(?:\d{4}|[a-z0-9]{2,8})))?$') {
         $m.namePrefix = Get-LzEntry 'derived' $Matches[1] @($HostPool.id) 'From the landing zone host pool name vdpool-<prefix>-<environment>.'
         $m.environmentName = Get-LzEntry 'derived' $Matches[2] @($HostPool.id) 'From the host pool name.'
-        $lzBaseName = if ($Matches[3]) { "$($Matches[1])-$($Matches[2])-$($Matches[3])" } else { "$($Matches[1])-$($Matches[2])" }
+        $batchIdVal = if ($Matches[3]) { $Matches[3] } else { '' }
+        $lzBaseName = if ($batchIdVal) { "$($Matches[1])-$($Matches[2])-$batchIdVal" } else { "$($Matches[1])-$($Matches[2])" }
         $lzBudgetName = "budget-$lzBaseName"
     } elseif ("$($HostPool.name)" -match '^vdpool-([a-z0-9]{2,8})-(dev|test|prod)-[a-z0-9]{2,8}-\d{3}$') {
         $m.namePrefix = Get-LzEntry 'derived' $Matches[1] @($HostPool.id) 'From the AVD Accelerator host pool name vdpool-<prefix>-<environment>-<location>-NNN.'
@@ -233,8 +246,13 @@ function Get-LzHostPoolMap {
         $m.namePrefix = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern; a rebuild needs a prefix chosen."
         $m.environmentName = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern."
     }
+    $isLzNamed = ($lzBaseName -ne '')
+    $m.batchId = Get-LzEntry 'derived' $batchIdVal @($HostPool.id) $(if ($batchIdVal) { 'From the batch-suffixed host pool name.' } else { 'No batch suffix on host pool name.' })
     $hpLocation = Get-RebuildValue $HostPool 'location'
     $m.location = if ($hpLocation) { Get-LzEntry 'found' $hpLocation @($HostPool.id) } else { Get-LzEntry 'unknown' $null @() 'The host pool row has no location.' }
+    $cloudVal = if ("$hpLocation" -match '^usgov') { 'usgov' } else { 'commercial' }
+    $m.cloud = Get-LzEntry 'derived' $cloudVal @($HostPool.id) 'Derived from host pool region.'
+    $m.complianceProfile = Get-LzEntry 'derived' $(if ($cloudVal -eq 'usgov') { 'itar-cui' } else { 'standard' }) @($HostPool.id) 'Derived from cloud environment.'
     $extraTags = [ordered]@{}
     $hpTags = Get-RebuildValue $HostPool 'tags'
     if ($hpTags) { foreach ($p in $hpTags.PSObject.Properties) { if ($script:DefaultTags -notcontains $p.Name) { $extraTags[$p.Name] = $p.Value } } }
@@ -263,58 +281,94 @@ function Get-LzHostPoolMap {
         else { $m.enrollInIntune = Get-LzOne @($aad | ForEach-Object { $null -ne (Get-RebuildValue $_ 'properties.settings.mdmId') }) @('AADLoginForWindows settings.mdmId') 'Intune enrollment settings' }
     }
 
-    # ---- Connectivity ----
+    # ---- Connectivity and brownfield network hooks ----
+    $vnetRgName = if ($vnet) { Get-LzResourceGroupName $vnet.id } else { '' }
+    $externalNet = ($null -ne $vnet -and (($isLzNamed -and -not $vnetRgName.StartsWith("rg-$lzBaseName-")) -or $ReuseExisting))
+    $peSubnets = @()
+    $peSubnetIds = @()
+    if ($vnet) {
+        $peSubnetIds = @($pes | ForEach-Object { Get-LzLower (Get-RebuildValue $_ 'properties.subnet.id') } | Where-Object { $_.StartsWith("$vnetId/") } | Sort-Object -Unique)
+        $peSubnets = @($subnets | Where-Object { $peSubnetIds -contains (Get-LzLower $_.id) })
+    }
+    if ($externalNet -and $peSubnets.Count -eq 0) {
+        $linkedPeSubIds = @($pes | Where-Object { $t = @(& $peTargets $_); $t -contains $hpId -or ($storageId -and $t -contains $storageId) } |
+                ForEach-Object { Get-LzLower (Get-RebuildValue $_ 'properties.subnet.id') } | Where-Object { $_ } | Sort-Object -Unique)
+        if ($linkedPeSubIds.Count -gt 0) {
+            $peSubnetIds = $linkedPeSubIds
+            $peSubnets = @(foreach ($v in $vnets) { @(Get-RebuildValue $v 'properties.subnets' @() | Where-Object { $linkedPeSubIds -contains (Get-LzLower $_.id) }) })
+        }
+    }
+    $usingExistingNet = $false
+    if ($externalNet) {
+        $m.existingSessionHostSubnetId = Get-LzOne @($hostSubnets | ForEach-Object { $_.id }) @($hostSubnetIds) 'existing session host subnets'
+        $m.existingPrivateEndpointSubnetId = if ($peSubnets.Count -gt 0) {
+            Get-LzOne @($peSubnets | ForEach-Object { $_.id }) @($peSubnetIds) 'existing private endpoint subnets'
+        } else {
+            Get-LzEntry 'unknown' $null @($vnet.id) 'Existing network detected, but no private endpoint subnet was identified.'
+        }
+        if ($m.existingSessionHostSubnetId.status -eq 'found' -and $m.existingPrivateEndpointSubnetId.status -eq 'found') {
+            $usingExistingNet = $true
+        }
+    } else {
+        $m.existingSessionHostSubnetId = Get-LzUnused $Parameters 'existingSessionHostSubnetId' 'Landing zone owns the spoke VNet and subnets.'
+        $m.existingPrivateEndpointSubnetId = Get-LzUnused $Parameters 'existingPrivateEndpointSubnetId' 'Landing zone owns the spoke VNet and subnets.'
+    }
+
     $natSubnets = @($hostSubnets | Where-Object { Get-RebuildValue $_ 'properties.natGateway.id' })
     $routeTableIds = @($hostSubnets | ForEach-Object { Get-LzLower (Get-RebuildValue $_ 'properties.routeTable.id') } | Where-Object { $_ })
     $defaultRoutes = @(Get-LzRowsOf $Rows 'microsoft.network/routetables' | Where-Object { $routeTableIds -contains (Get-LzLower $_.id) } | ForEach-Object {
             @(Get-RebuildValue $_ 'properties.routes' @()) | Where-Object { (Get-RebuildValue $_ 'properties.addressPrefix') -eq '0.0.0.0/0' -and (Get-RebuildValue $_ 'properties.nextHopType') -eq 'VirtualAppliance' } })
     $peerings = @(if ($vnet) { @(Get-RebuildValue $vnet 'properties.virtualNetworkPeerings' @()) })
     $mode = ''
-    if (-not $vnet) { $m.connectivityMode = Get-LzEntry 'unknown' $null @() "The session hosts' subnet wasn't found." }
-    elseif ($natSubnets.Count -gt 0 -and $natSubnets.Count -eq $hostSubnets.Count) { $mode = 'Standalone'; $m.connectivityMode = Get-LzEntry 'derived' 'Standalone' @($vnet.id) 'NAT Gateway on the session host subnet.' }
-    elseif ($defaultRoutes.Count -gt 0 -and $peerings.Count -gt 0) { $mode = 'HubPeered'; $m.connectivityMode = Get-LzEntry 'derived' 'HubPeered' @($vnet.id) 'Default route to a virtual appliance and a VNet peering.' }
-    else { $m.connectivityMode = Get-LzEntry 'unexpressible' $null @($vnet.id) 'Egress is neither a NAT Gateway nor a peered hub firewall.' }
+    if ($usingExistingNet) {
+        foreach ($n in 'connectivityMode', 'spokeAddressPrefix', 'sessionHostSubnetPrefix', 'privateEndpointSubnetPrefix', 'deployImageBuildSubnets', 'imageBuildSubnetPrefix', 'imageBuildAciSubnetPrefix', 'hubVnetResourceId', 'createHubToSpokePeering', 'hubFirewallPrivateIp', 'dnsServers') {
+            $m[$n] = Get-LzUnused $Parameters $n 'Reusing existing subnets (network module skipped).'
+        }
+    } else {
+        if (-not $vnet) { $m.connectivityMode = Get-LzEntry 'unknown' $null @() "The session hosts' subnet wasn't found." }
+        elseif ($natSubnets.Count -gt 0 -and $natSubnets.Count -eq $hostSubnets.Count) { $mode = 'Standalone'; $m.connectivityMode = Get-LzEntry 'derived' 'Standalone' @($vnet.id) 'NAT Gateway on the session host subnet.' }
+        elseif ($defaultRoutes.Count -gt 0 -and $peerings.Count -gt 0) { $mode = 'HubPeered'; $m.connectivityMode = Get-LzEntry 'derived' 'HubPeered' @($vnet.id) 'Default route to a virtual appliance and a VNet peering.' }
+        else { $m.connectivityMode = Get-LzEntry 'unexpressible' $null @($vnet.id) 'Egress is neither a NAT Gateway nor a peered hub firewall.' }
 
-    if ($vnet) {
-        $space = @(Get-RebuildValue $vnet 'properties.addressSpace.addressPrefixes' @())
-        $m.spokeAddressPrefix = if ($space.Count -eq 1) { Get-LzEntry 'found' $space[0] @($vnet.id) } else { Get-LzEntry 'unexpressible' $null @($vnet.id) "The VNet has $($space.Count) address prefixes; the landing zone takes one." }
-        $m.sessionHostSubnetPrefix = Get-LzOne @($hostSubnets | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($hostSubnetIds) 'session host subnets'
-        $peSubnetIds = @($pes | ForEach-Object { Get-LzLower (Get-RebuildValue $_ 'properties.subnet.id') } | Where-Object { $_.StartsWith("$vnetId/") } | Sort-Object -Unique)
-        $peSubnets = @($subnets | Where-Object { $peSubnetIds -contains (Get-LzLower $_.id) })
-        $m.privateEndpointSubnetPrefix = if ($peSubnets.Count -eq 0) { Get-LzEntry 'unexpressible' $null @($vnet.id) 'No private endpoints in the spoke; the landing zone always has them.' }
-        else { Get-LzOne @($peSubnets | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($peSubnetIds) 'private endpoint subnets' }
-        $aci = @($subnets | Where-Object { @(Get-RebuildValue $_ 'properties.delegations' @() | Where-Object { (Get-RebuildValue $_ 'properties.serviceName') -eq 'Microsoft.ContainerInstance/containerGroups' }).Count -gt 0 })
-        if ($aci.Count -gt 0) {
-            $m.deployImageBuildSubnets = Get-LzEntry 'derived' $true @($aci[0].id) 'A subnet delegated to Container Instances.'
-            $build = @($subnets | Where-Object { $_.name -eq 'snet-image-build' })
-            $m.imageBuildSubnetPrefix = if ($build.Count -eq 1) { Get-LzEntry 'found' (Get-RebuildValue $build[0] 'properties.addressPrefix') @($build[0].id) } else { Get-LzEntry 'ambiguous' $null @() 'The image build VM subnet has no landing zone name.' }
-            $m.imageBuildAciSubnetPrefix = Get-LzOne @($aci | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($aci | ForEach-Object { $_.id }) 'delegated subnets'
+        if ($vnet) {
+            $space = @(Get-RebuildValue $vnet 'properties.addressSpace.addressPrefixes' @())
+            $m.spokeAddressPrefix = if ($space.Count -eq 1) { Get-LzEntry 'found' $space[0] @($vnet.id) } else { Get-LzEntry 'unexpressible' $null @($vnet.id) "The VNet has $($space.Count) address prefixes; the landing zone takes one." }
+            $m.sessionHostSubnetPrefix = Get-LzOne @($hostSubnets | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($hostSubnetIds) 'session host subnets'
+            $m.privateEndpointSubnetPrefix = if ($peSubnets.Count -eq 0) { Get-LzEntry 'unexpressible' $null @($vnet.id) 'No private endpoints in the spoke; the landing zone always has them.' }
+            else { Get-LzOne @($peSubnets | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($peSubnetIds) 'private endpoint subnets' }
+            $aci = @($subnets | Where-Object { @(Get-RebuildValue $_ 'properties.delegations' @() | Where-Object { (Get-RebuildValue $_ 'properties.serviceName') -eq 'Microsoft.ContainerInstance/containerGroups' }).Count -gt 0 })
+            if ($aci.Count -gt 0) {
+                $m.deployImageBuildSubnets = Get-LzEntry 'derived' $true @($aci[0].id) 'A subnet delegated to Container Instances.'
+                $build = @($subnets | Where-Object { $_.name -eq 'snet-image-build' })
+                $m.imageBuildSubnetPrefix = if ($build.Count -eq 1) { Get-LzEntry 'found' (Get-RebuildValue $build[0] 'properties.addressPrefix') @($build[0].id) } else { Get-LzEntry 'ambiguous' $null @() 'The image build VM subnet has no landing zone name.' }
+                $m.imageBuildAciSubnetPrefix = Get-LzOne @($aci | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($aci | ForEach-Object { $_.id }) 'delegated subnets'
+            } else {
+                $m.deployImageBuildSubnets = Get-LzEntry 'derived' $false @($vnet.id) 'No subnet delegated to Container Instances.'
+                $m.imageBuildSubnetPrefix = Get-LzUnused $Parameters 'imageBuildSubnetPrefix' 'No image build subnets.'
+                $m.imageBuildAciSubnetPrefix = Get-LzUnused $Parameters 'imageBuildAciSubnetPrefix' 'No image build subnets.'
+            }
+            $m.dnsServers = Get-LzEntry 'found' @(Get-RebuildValue $vnet 'properties.dhcpOptions.dnsServers' @()) @($vnet.id)
         } else {
-            $m.deployImageBuildSubnets = Get-LzEntry 'derived' $false @($vnet.id) 'No subnet delegated to Container Instances.'
-            $m.imageBuildSubnetPrefix = Get-LzUnused $Parameters 'imageBuildSubnetPrefix' 'No image build subnets.'
-            $m.imageBuildAciSubnetPrefix = Get-LzUnused $Parameters 'imageBuildAciSubnetPrefix' 'No image build subnets.'
+            foreach ($n in 'spokeAddressPrefix', 'sessionHostSubnetPrefix', 'privateEndpointSubnetPrefix', 'deployImageBuildSubnets', 'imageBuildSubnetPrefix', 'imageBuildAciSubnetPrefix', 'dnsServers') {
+                $m[$n] = Get-LzEntry 'unknown' $null @() "The session hosts' VNet wasn't found."
+            }
         }
-        $m.dnsServers = Get-LzEntry 'found' @(Get-RebuildValue $vnet 'properties.dhcpOptions.dnsServers' @()) @($vnet.id)
-    } else {
-        foreach ($n in 'spokeAddressPrefix', 'sessionHostSubnetPrefix', 'privateEndpointSubnetPrefix', 'deployImageBuildSubnets', 'imageBuildSubnetPrefix', 'imageBuildAciSubnetPrefix', 'dnsServers') {
-            $m[$n] = Get-LzEntry 'unknown' $null @() "The session hosts' VNet wasn't found."
-        }
-    }
 
-    if ($mode -eq 'HubPeered') {
-        $remote = @($peerings | ForEach-Object { Get-RebuildValue $_ 'properties.remoteVirtualNetwork.id' } | Sort-Object -Unique)
-        $m.hubVnetResourceId = Get-LzOne $remote @($vnet.id) 'peered VNets'
-        $hub = $null
-        if ($remote.Count -eq 1) { $hub = ($vnets | Where-Object { (Get-LzLower $_.id) -eq (Get-LzLower $remote[0]) } | Select-Object -First 1) }
-        if ($hub) {
-            $back = @(Get-RebuildValue $hub 'properties.virtualNetworkPeerings' @() | Where-Object { (Get-LzLower (Get-RebuildValue $_ 'properties.remoteVirtualNetwork.id')) -eq $vnetId })
-            $m.createHubToSpokePeering = Get-LzEntry 'found' ($back.Count -gt 0) @($hub.id)
-        } else { $m.createHubToSpokePeering = Get-LzEntry 'unknown' $null @() 'The hub VNet is outside what this identity reads.' }
-        $m.hubFirewallPrivateIp = Get-LzOne @($defaultRoutes | ForEach-Object { Get-RebuildValue $_ 'properties.nextHopIpAddress' }) @($routeTableIds) 'default route next hops'
-    } else {
-        $m.hubVnetResourceId = Get-LzUnused $Parameters 'hubVnetResourceId' 'Not hub-peered.'
-        $m.createHubToSpokePeering = Get-LzUnused $Parameters 'createHubToSpokePeering' 'Not hub-peered.'
-        $m.hubFirewallPrivateIp = Get-LzUnused $Parameters 'hubFirewallPrivateIp' 'Not hub-peered.'
+        if ($mode -eq 'HubPeered') {
+            $remote = @($peerings | ForEach-Object { Get-RebuildValue $_ 'properties.remoteVirtualNetwork.id' } | Sort-Object -Unique)
+            $m.hubVnetResourceId = Get-LzOne $remote @($vnet.id) 'peered VNets'
+            $hub = $null
+            if ($remote.Count -eq 1) { $hub = ($vnets | Where-Object { (Get-LzLower $_.id) -eq (Get-LzLower $remote[0]) } | Select-Object -First 1) }
+            if ($hub) {
+                $back = @(Get-RebuildValue $hub 'properties.virtualNetworkPeerings' @() | Where-Object { (Get-LzLower (Get-RebuildValue $_ 'properties.remoteVirtualNetwork.id')) -eq $vnetId })
+                $m.createHubToSpokePeering = Get-LzEntry 'found' ($back.Count -gt 0) @($hub.id)
+            } else { $m.createHubToSpokePeering = Get-LzEntry 'unknown' $null @() 'The hub VNet is outside what this identity reads.' }
+            $m.hubFirewallPrivateIp = Get-LzOne @($defaultRoutes | ForEach-Object { Get-RebuildValue $_ 'properties.nextHopIpAddress' }) @($routeTableIds) 'default route next hops'
+        } else {
+            $m.hubVnetResourceId = Get-LzUnused $Parameters 'hubVnetResourceId' 'Not hub-peered.'
+            $m.createHubToSpokePeering = Get-LzUnused $Parameters 'createHubToSpokePeering' 'Not hub-peered.'
+            $m.hubFirewallPrivateIp = Get-LzUnused $Parameters 'hubFirewallPrivateIp' 'Not hub-peered.'
+        }
     }
 
     $ourPes = @($pes | Where-Object { $t = @(& $peTargets $_); ($storageId -and $t -contains $storageId) -or $t -contains $hpId -or @($t | Where-Object { $_ -like '*/microsoft.keyvault/vaults/*' }).Count -gt 0 })
@@ -363,6 +417,9 @@ function Get-LzHostPoolMap {
             elseif ($ref) { [ordered]@{ publisher = Get-RebuildValue $ref 'publisher'; offer = Get-RebuildValue $ref 'offer'; sku = Get-RebuildValue $ref 'sku'; version = Get-RebuildValue $ref 'version' } }
         })
     $m.sessionHostImage = Get-LzOne $images @($vmIds) 'images'
+    $m.sessionHostImageId = Get-LzUnused $Parameters 'sessionHostImageId' 'Marketplace image or sessionHostImage object used.'
+    $m.sessionHostGeneration = Get-LzUnused $Parameters 'sessionHostGeneration' 'No host rotation generation suffix.'
+    $m.hostPoolStateTags = Get-LzUnused $Parameters 'hostPoolStateTags' 'No rotation state tags.'
     $m.maxSessionLimit = Get-LzEntry 'found' (Get-RebuildValue $HostPool 'properties.maxSessionLimit') @($HostPool.id)
     $m.encryptionAtHost = Get-LzOne @($vms | ForEach-Object { [bool](Get-RebuildValue $_ 'properties.securityProfile.encryptionAtHost' $false) }) @($vmIds) 'encryption at host settings'
     $m.localAdminUsername = Get-LzOne @($vms | ForEach-Object { Get-RebuildValue $_ 'properties.osProfile.adminUsername' }) @($vmIds) 'admin user names'
@@ -370,22 +427,40 @@ function Get-LzHostPoolMap {
     $m.rdpProperties = Get-LzEntry 'found' (Get-RebuildValue $HostPool 'properties.customRdpProperty' '') @($HostPool.id)
     $m.validationEnvironment = Get-LzEntry 'found' ([bool](Get-RebuildValue $HostPool 'properties.validationEnvironment' $false)) @($HostPool.id)
 
-    # ---- Profiles ----
-    if ($storage) {
-        $m.profileStorageSku = Get-LzEntry 'found' (Get-RebuildValue $storage 'sku.name') @($storage.id, $storageEvidence)
-        $shares = Get-LzRestOf $Rest 'file-shares' @($storage.id)
-        $share = @($shares.Items | Where-Object { -not $shareName -or $_.name -eq $shareName })
-        if ($shares.Failed) { $m.profileShareQuotaGiB = Get-LzEntry 'unknown' $null @() 'The file share read failed.' }
-        else { $m.profileShareQuotaGiB = Get-LzOne @($share | ForEach-Object { Get-RebuildValue $_ 'properties.shareQuota' }) @("$($storage.id)/fileServices/default/shares") 'profile share quotas' }
-        $protected = @(Get-LzRowsOf $Rows 'microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems' | Where-Object { (Get-LzLower (Get-RebuildValue $_ 'properties.sourceResourceId')) -eq $storageId })
-        $m.enableProfileBackup = Get-LzEntry 'derived' ($protected.Count -gt 0) @($storage.id) 'A backup protected item on the profile storage account.'
-        if ($protected.Count -gt 0) {
-            $policyIds = @($protected | ForEach-Object { Get-LzLower (Get-RebuildValue $_ 'properties.policyId') })
-            $policies = Get-LzRestOf $Rest 'backup-policies' @()
-            $m.profileBackupRetentionDays = Get-LzOne @($policies.Items | Where-Object { $policyIds -contains (Get-LzLower $_.id) } | ForEach-Object { Get-RebuildValue $_ 'properties.retentionPolicy.dailySchedule.retentionDuration.count' }) @($policyIds) 'backup retention periods'
-        } else { $m.profileBackupRetentionDays = Get-LzUnused $Parameters 'profileBackupRetentionDays' 'No backup.' }
+    # ---- Profiles and brownfield profile share hook ----
+    $storageRgName = if ($storage) { Get-LzResourceGroupName $storage.id } else { '' }
+    $fileSuffix = if ($cloudVal -eq 'usgov') { 'file.core.usgovcloudapi.net' } else { 'file.core.windows.net' }
+    $resolvedUnc = if ($unc.Count -eq 1 -and $unc[0]) { "$($unc[0])" }
+        elseif ($tagUnc) { $tagUnc }
+        elseif ($ReuseExisting -and $storage -and $shareName) { "\\$($storage.name).$fileSuffix\$shareName" }
+        else { '' }
+    $externalProfile = ($resolvedUnc -ne '' -and (($isLzNamed -and (-not $storage -or -not $storageRgName.StartsWith("rg-$lzBaseName-"))) -or $ReuseExisting))
+    if ($externalProfile) {
+        $evList = if ($storageEvidence) { @($storageEvidence) } else { @('rest/run-commands Configure-FSLogix ProfileShareUncPath') }
+        $m.existingProfileShareUncPath = Get-LzEntry 'found' $resolvedUnc $evList 'Referenced external profile share (not owned by the landing zone).'
+        foreach ($n in 'profileStorageSku', 'profileShareQuotaGiB', 'enableProfileBackup', 'profileBackupRetentionDays', 'profileBackupTier') {
+            $m[$n] = Get-LzUnused $Parameters $n 'Reusing existing profile share (storage and backup modules skipped).'
+        }
     } else {
-        foreach ($n in 'profileStorageSku', 'profileShareQuotaGiB', 'enableProfileBackup', 'profileBackupRetentionDays') { $m[$n] = Get-LzEntry 'unknown' $null @() 'The profile storage account wasn''t identified.' }
+        $m.existingProfileShareUncPath = Get-LzUnused $Parameters 'existingProfileShareUncPath' 'Landing zone owns the profile storage account.'
+        if ($storage) {
+            $m.profileStorageSku = Get-LzEntry 'found' (Get-RebuildValue $storage 'sku.name') @($storage.id, $storageEvidence)
+            $shares = Get-LzRestOf $Rest 'file-shares' @($storage.id)
+            $share = @($shares.Items | Where-Object { -not $shareName -or $_.name -eq $shareName })
+            if ($shares.Failed) { $m.profileShareQuotaGiB = Get-LzEntry 'unknown' $null @() 'The file share read failed.' }
+            else { $m.profileShareQuotaGiB = Get-LzOne @($share | ForEach-Object { Get-RebuildValue $_ 'properties.shareQuota' }) @("$($storage.id)/fileServices/default/shares") 'profile share quotas' }
+            $protected = @(Get-LzRowsOf $Rows 'microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems' | Where-Object { (Get-LzLower (Get-RebuildValue $_ 'properties.sourceResourceId')) -eq $storageId })
+            $m.enableProfileBackup = Get-LzEntry 'derived' ($protected.Count -gt 0) @($storage.id) 'A backup protected item on the profile storage account.'
+            if ($protected.Count -gt 0) {
+                $policyIds = @($protected | ForEach-Object { Get-LzLower (Get-RebuildValue $_ 'properties.policyId') })
+                $policies = Get-LzRestOf $Rest 'backup-policies' @()
+                $m.profileBackupRetentionDays = Get-LzOne @($policies.Items | Where-Object { $policyIds -contains (Get-LzLower $_.id) } | ForEach-Object { Get-RebuildValue $_ 'properties.retentionPolicy.dailySchedule.retentionDuration.count' }) @($policyIds) 'backup retention periods'
+            } else { $m.profileBackupRetentionDays = Get-LzUnused $Parameters 'profileBackupRetentionDays' 'No backup.' }
+            $m.profileBackupTier = Get-LzUnused $Parameters 'profileBackupTier' 'Default snapshot backup tier.'
+        } else {
+            foreach ($n in 'profileStorageSku', 'profileShareQuotaGiB', 'enableProfileBackup', 'profileBackupRetentionDays') { $m[$n] = Get-LzEntry 'unknown' $null @() 'The profile storage account wasn''t identified.' }
+            $m.profileBackupTier = Get-LzUnused $Parameters 'profileBackupTier' 'Default snapshot backup tier.'
+        }
     }
     $size = @(& $runParam 'ProfileSizeMiB' | ForEach-Object { [int]"$_" })
     $m.fslogixProfileSizeMiB = if ($size.Count) { Get-LzOne $size @('rest/run-commands Configure-FSLogix') 'FSLogix profile sizes' }
@@ -396,8 +471,23 @@ function Get-LzHostPoolMap {
     $m.scalingTimeZone = if ($plans.Count -eq 0) { Get-LzEntry 'unexpressible' $null @() 'No scaling plan; the landing zone always deploys one.' }
     else { Get-LzOne @($plans | ForEach-Object { Get-RebuildValue $_ 'properties.timeZone' }) @($plans | ForEach-Object { $_.id }) 'scaling plan time zones' }
 
-    # ---- Operations ----
-    $m.logRetentionDays = if ($law) { Get-LzEntry 'found' (Get-RebuildValue $law 'properties.retentionInDays') @($law.id) } else { Get-LzEntry 'ambiguous' $null @() 'More than one Log Analytics workspace and no data collection rule to pick one.' }
+    # ---- Operations and brownfield Log Analytics hook ----
+    $lawRgName = if ($law) { Get-LzResourceGroupName $law.id } else { '' }
+    $externalLaw = ($null -ne $law -and (($isLzNamed -and -not $lawRgName.StartsWith("rg-$lzBaseName-")) -or $ReuseExisting))
+    if ($externalLaw) {
+        $m.existingLogAnalyticsWorkspaceId = Get-LzEntry 'found' $law.id @($law.id) 'Referenced external Log Analytics workspace (not owned by the landing zone).'
+        $m.logRetentionDays = Get-LzUnused $Parameters 'logRetentionDays' 'Reusing existing Log Analytics workspace (monitoring workspace creation skipped).'
+        $m.logDailyQuotaGb = Get-LzUnused $Parameters 'logDailyQuotaGb' 'Reusing existing Log Analytics workspace (monitoring workspace creation skipped).'
+    } else {
+        $m.existingLogAnalyticsWorkspaceId = Get-LzUnused $Parameters 'existingLogAnalyticsWorkspaceId' 'Landing zone owns the Log Analytics workspace.'
+        $m.logRetentionDays = if ($law) { Get-LzEntry 'found' (Get-RebuildValue $law 'properties.retentionInDays') @($law.id) } else { Get-LzEntry 'ambiguous' $null @() 'More than one Log Analytics workspace and no data collection rule to pick one.' }
+        $quotaGb = if ($law) { Get-RebuildValue $law 'properties.workspaceCapping.dailyQuotaGb' } else { $null }
+        $quotaStr = if ($null -ne $quotaGb -and [double]$quotaGb -gt 0) { [string]$quotaGb } else { '-1' }
+        $m.logDailyQuotaGb = Get-LzEntry 'derived' $quotaStr @(if ($law) { $law.id }) 'Daily ingestion quota from workspace capping (-1 = unlimited).'
+    }
+    $m.collectProcessInputDelay = Get-LzUnused $Parameters 'collectProcessInputDelay' 'Default AVD Insights performance counters.'
+    $m.denySessionHostEastWest = Get-LzUnused $Parameters 'denySessionHostEastWest' 'Default session host NSG east-west isolation.'
+    $m.restrictSessionHostEgress = Get-LzUnused $Parameters 'restrictSessionHostEgress' 'Default session host egress posture.'
     $groups = @(Get-LzRowsOf $Rows 'microsoft.insights/actiongroups' | Where-Object { @(Get-RebuildValue $_ 'properties.emailReceivers' @()).Count -gt 0 })
     $emails = @($groups | ForEach-Object { @(Get-RebuildValue $_ 'properties.emailReceivers' @()) | ForEach-Object { Get-RebuildValue $_ 'emailAddress' } } | Where-Object { $_ } | Sort-Object -Unique)
     $m.alertEmailAddresses = Get-LzEntry $(if ($emails.Count) { 'found' } else { 'derived' }) ($emails) @($groups | ForEach-Object { $_.id })
@@ -480,6 +570,39 @@ function Get-LzHostPoolMap {
     $m.allowedLocations = if ($allowed.Count) { Get-LzOne @($allowed | ForEach-Object { , @(Get-RebuildValue $_ 'properties.parameters.listOfAllowedLocations.value' @()) }) @($allowed | ForEach-Object { $_.id }) 'allowed location lists' }
     else { Get-LzEntry 'derived' (@($hpLocation | Where-Object { $_ })) @() 'No guardrail; the landing zone default is the deployment region.' }
 
+    # ---- Jumpbox, recovery, topology, and tripwires ----
+    $hasJumpboxSubnet = (@($subnets | Where-Object { $_.name -eq 'snet-jumpbox' }).Count -gt 0)
+    $m.deployJumpbox = Get-LzEntry 'derived' $hasJumpboxSubnet @(if ($vnet) { $vnet.id }) $(if ($hasJumpboxSubnet) { 'A jumpbox subnet exists in the spoke VNet.' } else { 'No jumpbox subnet.' })
+    foreach ($n in 'jumpboxSubnetPrefix', 'jumpboxOs', 'jumpboxVmSize', 'jumpboxAutoShutdownTime', 'jumpboxKeepRunningUntil', 'jumpboxExists') {
+        $m[$n] = Get-LzUnused $Parameters $n 'No jumpbox deployed.'
+    }
+    $m.jumpboxAdminPassword = Get-LzEntry 'secret' $null @() 'Never collected; jumpbox break-glass password.'
+    $m.recoveryLocation = Get-LzUnused $Parameters 'recoveryLocation' 'No secondary recovery region configured.'
+    $m.topology = Get-LzUnused $Parameters 'topology' 'Single host pool topology.'
+    $m.deployTripwires = Get-LzUnused $Parameters 'deployTripwires' 'Tripwires disabled.'
+    $m.tripwireSecretName = Get-LzEntry 'secret' $null @() 'Never collected; decoy Key Vault secret name.'
+    $m.tripwireAlertMinutes = Get-LzUnused $Parameters 'tripwireAlertMinutes' 'Tripwires disabled.'
+
+    # ---- Referenced external resources (not owned by the landing zone) ----
+    $referencedRgs = @()
+    foreach ($refId in @(
+            $(if ($m.existingSessionHostSubnetId.status -eq 'found') { $m.existingSessionHostSubnetId.value } else { '' }),
+            $(if ($m.existingPrivateEndpointSubnetId.status -eq 'found') { $m.existingPrivateEndpointSubnetId.value } else { '' }),
+            $(if ($m.existingLogAnalyticsWorkspaceId.status -eq 'found') { $m.existingLogAnalyticsWorkspaceId.value } else { '' }),
+            $(if ($externalProfile -and $storage) { $storage.id } else { '' })
+        )) {
+        $rgN = Get-LzResourceGroupName "$refId"
+        if ($rgN) { $referencedRgs += $rgN }
+    }
+    $referencedResources = [ordered]@{
+        ownership               = 'referenced-not-owned'
+        sessionHostSubnetId     = $(if ($m.existingSessionHostSubnetId.status -eq 'found') { $m.existingSessionHostSubnetId.value } else { '' })
+        privateEndpointSubnetId = $(if ($m.existingPrivateEndpointSubnetId.status -eq 'found') { $m.existingPrivateEndpointSubnetId.value } else { '' })
+        logAnalyticsWorkspaceId = $(if ($m.existingLogAnalyticsWorkspaceId.status -eq 'found') { $m.existingLogAnalyticsWorkspaceId.value } else { '' })
+        profileShareUncPath     = $(if ($m.existingProfileShareUncPath.status -eq 'found') { $m.existingProfileShareUncPath.value } else { '' })
+        resourceGroups          = @($referencedRgs | Sort-Object -Unique)
+    }
+
     # ---- In parameter-file order, with nothing missing ----
     $ordered = [ordered]@{}
     $coverage = [ordered]@{}
@@ -489,7 +612,7 @@ function Get-LzHostPoolMap {
         $ordered[$p.name] = $entry
         $coverage[$entry.status]++
     }
-    return [ordered]@{ hostPool = $HostPool.id; landingZoneCommit = ''; parameters = $ordered; coverage = $coverage }
+    return [ordered]@{ hostPool = $HostPool.id; landingZoneCommit = ''; parameters = $ordered; coverage = $coverage; referencedResources = $referencedResources }
 }
 
 function Get-LzRoundTripResult {

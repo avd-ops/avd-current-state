@@ -652,3 +652,63 @@ Describe 'Get-DriftHostPoolResourceGroup' {
     )
   }
 }
+
+Describe 'Get-DriftReferencedResource and brownfield baseline isolation' {
+  It 'marks external brownfield hook resources as referenced-not-owned and excludes their RGs from owned baseline resourceGroups' {
+    $hostSub = "$($script:sub)/resourceGroups/rg-shared-net/providers/Microsoft.Network/virtualNetworks/vnet-hub/subnets/snet-hosts"
+    $peSub = "$($script:sub)/resourceGroups/rg-shared-net/providers/Microsoft.Network/virtualNetworks/vnet-hub/subnets/snet-pe"
+    $lawId = "$($script:sub)/resourceGroups/rg-shared-mon/providers/Microsoft.OperationalInsights/workspaces/law-shared"
+    $unc = '\\stshared.file.core.windows.net\profiles'
+    $map = [ordered]@{
+      hostPool            = "$($script:sub)/resourceGroups/rg-avdlz-dev-avd/providers/Microsoft.DesktopVirtualization/hostPools/vdpool-avdlz-dev"
+      parameters          = [ordered]@{
+        existingSessionHostSubnetId     = [ordered]@{ status = 'found'; value = $hostSub }
+        existingPrivateEndpointSubnetId = [ordered]@{ status = 'found'; value = $peSub }
+        existingLogAnalyticsWorkspaceId = [ordered]@{ status = 'found'; value = $lawId }
+        existingProfileShareUncPath     = [ordered]@{ status = 'found'; value = $unc }
+      }
+      referencedResources = [ordered]@{
+        ownership               = 'referenced-not-owned'
+        sessionHostSubnetId     = $hostSub
+        privateEndpointSubnetId = $peSub
+        logAnalyticsWorkspaceId = $lawId
+        profileShareUncPath     = $unc
+        resourceGroups          = @('rg-shared-mon', 'rg-shared-net')
+      }
+    }
+
+    $ref = Get-DriftReferencedResource -Parameters @{
+      existingSessionHostSubnetId     = $hostSub
+      existingPrivateEndpointSubnetId = $peSub
+      existingLogAnalyticsWorkspaceId = $lawId
+      existingProfileShareUncPath     = $unc
+    } -Map $map
+    $ref.ownership | Should -Be 'referenced-not-owned'
+    $ref.resourceGroups | Should -Be @('rg-shared-mon', 'rg-shared-net')
+    $ref.profileShareUncPath | Should -Be $unc
+
+    $proposal = Get-DriftBaselineProposal -Map $map -ResourceGroups @('rg-avdlz-dev-avd', 'rg-avdlz-dev-hosts', 'rg-shared-net', 'rg-shared-mon')
+    $proposal.resourceGroups | Should -Be @('rg-avdlz-dev-avd', 'rg-avdlz-dev-hosts')
+    $proposal.referencedResources.ownership | Should -Be 'referenced-not-owned'
+    $proposal.referencedResources.resourceGroups | Should -Be @('rg-shared-mon', 'rg-shared-net')
+
+    $cleanDeclared = [ordered]@{
+      existingSessionHostSubnetId     = $hostSub
+      existingPrivateEndpointSubnetId = $peSub
+      existingLogAnalyticsWorkspaceId = $lawId
+      existingProfileShareUncPath     = $unc
+    }
+    (Get-DriftParameterResult -Map $map -Declared $cleanDeclared -ParameterList $script:params).Count | Should -Be 0
+
+    $driftedDeclared = [ordered]@{
+      existingSessionHostSubnetId     = $hostSub
+      existingPrivateEndpointSubnetId = $peSub
+      existingLogAnalyticsWorkspaceId = $lawId
+      existingProfileShareUncPath     = '\\stother.file.core.windows.net\profiles'
+    }
+    $drift = Get-DriftParameterResult -Map $map -Declared $driftedDeclared -ParameterList $script:params
+    $drift.Count | Should -Be 1
+    $drift[0].kind | Should -Be 'drift'
+    $drift[0].subject | Should -Be 'existingProfileShareUncPath'
+  }
+}
