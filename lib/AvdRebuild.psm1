@@ -536,18 +536,73 @@ function Get-RebuildSecretFinding {
     return $found
 }
 
+function Get-RebuildRetryDelaySeconds {
+    <#
+    .SYNOPSIS
+        Computes a clamped retry delay (seconds) for HTTP 429/503 responses, honoring Retry-After
+        (integer seconds or HTTP date) when present and falling back to capped exponential backoff.
+    #>
+    param(
+        $Response,
+        [int]$Attempt = 0,
+        [int]$MaxDelaySeconds = 30
+    )
+    $cap = [math]::Max(1, $MaxDelaySeconds)
+    $retryAfterRaw = $null
+    $headers = Get-RebuildValue $Response 'Headers'
+    if ($null -ne $headers) {
+        if ($headers -is [System.Collections.IDictionary]) {
+            foreach ($key in $headers.Keys) {
+                if ("$key" -ieq 'Retry-After') { $retryAfterRaw = $headers[$key]; break }
+            }
+        } elseif ($headers -is [System.Net.Http.Headers.HttpHeaders]) {
+            $vals = $null
+            if ($headers.TryGetValues('Retry-After', [ref]$vals)) {
+                $retryAfterRaw = @($vals) | Select-Object -First 1
+            }
+        } elseif ($null -ne $headers.PSObject) {
+            foreach ($prop in $headers.PSObject.Properties) {
+                if ($prop.Name -ieq 'Retry-After') { $retryAfterRaw = $prop.Value; break }
+            }
+        }
+    }
+    if ($retryAfterRaw -is [System.Collections.IEnumerable] -and -not ($retryAfterRaw -is [string])) {
+        $retryAfterRaw = @($retryAfterRaw) | Select-Object -First 1
+    }
+    $rawText = if ($null -ne $retryAfterRaw) { "$retryAfterRaw".Trim() } else { '' }
+    if ($rawText) {
+        $parsedSeconds = 0
+        if ([int]::TryParse($rawText, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedSeconds) -and $parsedSeconds -gt 0) {
+            return [math]::Min($cap, $parsedSeconds)
+        }
+        $parsedDate = [datetimeoffset]::MinValue
+        if ([datetimeoffset]::TryParse($rawText, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDate)) {
+            $delta = [int][math]::Ceiling(($parsedDate - [datetimeoffset]::UtcNow).TotalSeconds)
+            if ($delta -gt 0) {
+                return [math]::Min($cap, $delta)
+            }
+        }
+    }
+    $exp = [int][math]::Pow(2, [math]::Max(0, $Attempt))
+    return [math]::Min($cap, $exp)
+}
+
 function Invoke-RebuildGraphQuery {
     <#
     .SYNOPSIS
-        Pages a Resource Graph query for one subscription. $Invoker takes a request body (hashtable) and
-        returns @{ StatusCode; Content }. Stops on an error or an empty page (avd-landing-zone lesson 0008)
-        and reports the full error (lesson 0012).
+        Pages a Resource Graph query for one subscription with bounded HTTP 429/503 retry and
+        Retry-After / exponential backoff. $Invoker takes a request body (hashtable) and returns
+        @{ StatusCode; Content; Headers? }. Stops on an error or an empty page (avd-landing-zone
+        lesson 0008) and reports the full error (lesson 0012).
     #>
     param(
         [Parameter(Mandatory)] [string]$Query,
         [Parameter(Mandatory)] [string]$SubscriptionId,
         [Parameter(Mandatory)] [scriptblock]$Invoker,
-        [int]$MaxPages = 500
+        [int]$MaxPages = 500,
+        [int]$MaxRetries = 3,
+        [int]$MaxRetryDelaySeconds = 30,
+        [scriptblock]$SleepAction = $null
     )
     $rows = [System.Collections.Generic.List[object]]::new()
     $skipToken = $null
@@ -555,7 +610,17 @@ function Invoke-RebuildGraphQuery {
         $options = @{ '$top' = 1000; resultFormat = 'objectArray' }
         if ($skipToken) { $options['$skipToken'] = $skipToken }
         $body = @{ subscriptions = @($SubscriptionId); query = $Query; options = $options }
-        $response = & $Invoker $body
+        $response = $null
+        for ($attempt = 0; $attempt -le $MaxRetries; $attempt++) {
+            $response = & $Invoker $body
+            $code = if ($response) { [int]$response.StatusCode } else { 0 }
+            if ($code -in @(429, 503) -and $attempt -lt $MaxRetries) {
+                $delay = Get-RebuildRetryDelaySeconds -Response $response -Attempt $attempt -MaxDelaySeconds $MaxRetryDelaySeconds
+                if ($null -ne $SleepAction) { & $SleepAction $delay } else { Start-Sleep -Seconds $delay }
+                continue
+            }
+            break
+        }
         if ($null -eq $response -or [int]$response.StatusCode -ne 200) {
             $status = if ($response) { $response.StatusCode } else { 'none' }
             $content = if ($response) { $response.Content } else { '' }
@@ -573,25 +638,39 @@ function Invoke-RebuildGraphQuery {
 function Invoke-RebuildRestRead {
     <#
     .SYNOPSIS
-        GET one REST path and follow nextLink. $Invoker takes a path and returns @{ StatusCode; Content }.
+        GET one REST path and follow nextLink with bounded HTTP 429/503 retry and Retry-After /
+        exponential backoff. $Invoker takes a path and returns @{ StatusCode; Content; Headers? }.
         Returns @{ Status; Items; Error; Complete }: 'ok', 'none' (404, or 400 when the parent lacks the
         requested capability), or 'failed'; Complete is false when it stopped with pages left.
     #>
     param(
         [Parameter(Mandatory)] [string]$Path,
         [Parameter(Mandatory)] [scriptblock]$Invoker,
-        [int]$MaxPages = 100
+        [int]$MaxPages = 100,
+        [int]$MaxRetries = 3,
+        [int]$MaxRetryDelaySeconds = 30,
+        [scriptblock]$SleepAction = $null
     )
     $items = [System.Collections.Generic.List[object]]::new()
     $next = $Path
     $stoppedEarly = $false
     for ($page = 0; $page -lt $MaxPages -and $next; $page++) {
-        try {
-            $response = & $Invoker $next
-        } catch {
-            return @{ Status = 'failed'; Items = $items.ToArray(); Error = $_.Exception.Message; Complete = $false }
+        $response = $null
+        $code = 0
+        for ($attempt = 0; $attempt -le $MaxRetries; $attempt++) {
+            try {
+                $response = & $Invoker $next
+            } catch {
+                return @{ Status = 'failed'; Items = $items.ToArray(); Error = $_.Exception.Message; Complete = $false }
+            }
+            $code = if ($response) { [int]$response.StatusCode } else { 0 }
+            if ($code -in @(429, 503) -and $attempt -lt $MaxRetries) {
+                $delay = Get-RebuildRetryDelaySeconds -Response $response -Attempt $attempt -MaxDelaySeconds $MaxRetryDelaySeconds
+                if ($null -ne $SleepAction) { & $SleepAction $delay } else { Start-Sleep -Seconds $delay }
+                continue
+            }
+            break
         }
-        $code = if ($response) { [int]$response.StatusCode } else { 0 }
         if ($code -eq 404 -and $page -eq 0) { return @{ Status = 'none'; Items = @(); Error = ''; Complete = $true } }
         if ($code -ne 200) {
             $content = if ($response) { $response.Content } else { '' }
@@ -1242,6 +1321,6 @@ function Get-AvdSiemRuntimeTelemetry {
 }
 
 Export-ModuleMember -Function Get-RebuildValue, Get-RebuildScope, Get-RebuildFileName, Get-RebuildQuery, Get-RebuildRestPath,
-    ConvertTo-RebuildSafeObject, Get-RebuildSecretFinding, Invoke-RebuildGraphQuery, Invoke-RebuildRestRead, Get-RebuildEvidence, Get-RebuildDataset,
+    ConvertTo-RebuildSafeObject, Get-RebuildSecretFinding, Get-RebuildRetryDelaySeconds, Invoke-RebuildGraphQuery, Invoke-RebuildRestRead, Get-RebuildEvidence, Get-RebuildDataset,
     Resolve-AvdPlanes, Test-AvdReadOnlyToken, Resolve-AvdCloudEnvironment, Resolve-AvdScopeUri, Get-AvdStateEntra, Get-AvdStateIntune, Get-AvdStateM365, Get-AvdStatePowerPlatform,
     New-AvdRebuildBlueprint, Get-AvdSiemRuntimeTelemetry

@@ -78,7 +78,7 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
 
 **Who:** `anyone` for offline mocks (3.1–3.2); `owner` for live Azure proof runs (3.3).
 
-- [ ] **3.1 Large-subscription and throttle resilience**
+- [x] **3.1 Large-subscription and throttle resilience**
   - Add offline mock tests simulating >1,000 VMs / multi-page ARG `skipToken` pagination and ARM HTTP `429` retry/backoff behavior.
   - Verify `-Mode Summary` / `-Light` keeps runtime and ZIP package size bounded on large estates.
   - **Verify:** Offline scale and throttle Pester test suite passes.
