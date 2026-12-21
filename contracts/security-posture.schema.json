@@ -54,6 +54,19 @@
         "keepRunningUntil": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
       }
     },
+    "defensibleArchitecture": {
+      "type": "object",
+      "description": "Optional redacted summary of AOF-defensible architecture posture checks (ADR 0047).",
+      "additionalProperties": false,
+      "properties": {
+        "egressRestricted": { "type": ["boolean", "null"] },
+        "eastWestIsolated": { "type": ["boolean", "null"] },
+        "hostMiLeastPrivilege": { "type": ["boolean", "null"] },
+        "canaryDeployed": { "type": ["boolean", "null"] },
+        "preauthorizedContainmentReady": { "type": ["boolean", "null"] },
+        "overQuotaPagingReady": { "type": ["boolean", "null"] }
+      }
+    },
     "checks": {
       "type": "array",
       "items": {

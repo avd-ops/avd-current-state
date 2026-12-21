@@ -1187,6 +1187,30 @@
       ]
     },
     {
+      "id": "avd-connection-latency",
+      "title": "Analyze connection quality in Azure Virtual Desktop",
+      "url": "https://learn.microsoft.com/azure/virtual-desktop/connection-latency",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-16",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "benchmarks",
+        "collection"
+      ],
+      "claims": [
+        {
+          "id": "graphics-bands",
+          "says": "ConnectionGraphicsDataPreview classifies an interval as Okay or Bad when end-to-end delay reaches 150 ms (Bad over 300 ms), or dropped frames reach 10% below 15 fps (Bad over 15%) or 20% above 15 fps (Bad over 50%).",
+          "kind": "published"
+        },
+        {
+          "id": "graphics-baseline-caveat",
+          "says": "ConnectionGraphicsDataPreview emits at most once every two minutes only when quality is Okay or Bad, never for Good intervals, so it is not a reliable environment baseline.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "avd-connection-quality",
       "title": "Troubleshoot connection quality in Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/troubleshoot/azure/virtual-desktop/troubleshoot-connection-quality",
@@ -6259,6 +6283,37 @@
       ]
     },
     {
+      "id": "lasr",
+      "title": "LASR - Layered Attack Surface Reduction (Nextron Labs)",
+      "url": "https://github.com/Nextron-Labs/LASR",
+      "pin": "https://github.com/Nextron-Labs/LASR/tree/2156baeee904d7e88a5de18728d652a2eceefd58",
+      "read": "2026-12-17",
+      "license": "MIT",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "security-posture"
+      ],
+      "claims": [
+        {
+          "id": "layered-model",
+          "says": "Maps attack surface reduction across nine architectural layers and six defensive-minimalism strategies (eliminate, restrict, isolate, choke points, substitute, limit time) rather than assigning a compliance score.",
+          "kind": "guidance"
+        },
+        {
+          "id": "starting-points",
+          "says": "Walks layers from a chosen attacker starting point, such as an anonymous internet user, a compromised user account, or a build runner, to identify high-leverage removals or choke points before hardening remaining surfaces.",
+          "kind": "guidance"
+        },
+        {
+          "id": "working-draft",
+          "says": "Published as a working draft (December 2026) whose layer boundaries and AI-assisted measures are still evolving, making it a complementary review lens rather than a fixed scoring schema.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "log-retention",
       "title": "Manage data retention in a Log Analytics workspace",
       "url": "https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure",
@@ -10302,6 +10357,10 @@
   ],
   "gaps": [
     {
+      "id": "aof-defensible-architecture",
+      "title": "defensible AVD architecture against agentic offensive frameworks (AOFs)"
+    },
+    {
       "id": "app-delivery-scope",
       "title": "what an app delivery and profile assessment can judge, and from where"
     },
@@ -10328,6 +10387,10 @@
     {
       "id": "decision-readiness",
       "title": "decision readiness"
+    },
+    {
+      "id": "defensive-minimalism-starting-points",
+      "title": "defensive-minimalism starting points and high-leverage AVD attack surface reductions"
     },
     {
       "id": "deployment-dimensions",
