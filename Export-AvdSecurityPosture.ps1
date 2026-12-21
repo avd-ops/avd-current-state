@@ -526,6 +526,98 @@ if ($hasAofTelemetry) {
     }
 }
 
+# 9. Optional DART 4582026 control-plane & Tier 0 hygiene posture checks (emitted only when additive C11 fields are collected)
+$dartKvEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'keyVaults' } | Where-Object { $null -ne $_ })
+$dartMonEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'monitoring' } | Where-Object { $null -ne $_ })
+$dartNetEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'network' } | Where-Object { $null -ne $_ })
+$dartRvEntries = @($subs | ForEach-Object { Get-FactProp -Obj $_ -Name 'recoveryVaults' } | Where-Object { $null -ne $_ })
+
+$hasTenantRootKvSpField = (@($dartKvEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'tenantRootServicePrincipalRoles') }).Count -gt 0)
+$hasAutomationAccountsField = (@($dartMonEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'automationAccounts') }).Count -gt 0)
+$hasAutomationLocalAuthField = (@($dartMonEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'automationLocalAuthEnabled') }).Count -gt 0)
+$hasBastionHostsField = (@($dartNetEntries | Where-Object { $null -ne (Get-FactProp -Obj $_ -Name 'bastionHosts') }).Count -gt 0)
+$hasRecoveryVaultsField = ($dartRvEntries.Count -gt 0)
+
+if ($hasTenantRootKvSpField -or $hasAutomationAccountsField -or $hasAutomationLocalAuthField -or $hasBastionHostsField -or $hasRecoveryVaultsField) {
+    # 1. Tenant Root Key Vault service principal role assignments
+    if (-not $hasTenantRootKvSpField) {
+        $checks += (Format-PostureItem -Id 'sec-dart-tenant-root-kv-sp' -AssessCheckId '' -Pillar 'identity' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No tenantRootServicePrincipalRoles telemetry present in C11 facts.')
+    }
+    else {
+        $kvSpSum = 0
+        foreach ($kv in $dartKvEntries) {
+            $v = Get-FactProp -Obj $kv -Name 'tenantRootServicePrincipalRoles'
+            if ($null -ne $v) { $kvSpSum += [int]$v }
+        }
+        if ($kvSpSum -eq 0) {
+            $checks += (Format-PostureItem -Id 'sec-dart-tenant-root-kv-sp' -AssessCheckId '' -Pillar 'identity' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message 'Zero service principal assignments hold Key Vault Administrator or Key Vault Secrets User at Tenant Root scope.')
+        }
+        else {
+            $checks += (Format-PostureItem -Id 'sec-dart-tenant-root-kv-sp' -AssessCheckId '' -Pillar 'identity' -Status 'fail' -ClaimRef 'gap:aof-defensible-architecture' -Message "$kvSpSum service principal assignment(s) hold privileged Key Vault roles at Tenant Root scope." -RemediationHint 'Remove service principal assignments from Key Vault Administrator and Key Vault Secrets User at Tenant Root per DART 4582026.')
+        }
+    }
+
+    # 2. Azure Automation local authentication disabled
+    if (-not $hasAutomationLocalAuthField) {
+        $checks += (Format-PostureItem -Id 'sec-dart-automation-local-auth' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No automationLocalAuthEnabled telemetry present in C11 facts.')
+    }
+    else {
+        $localAuthSum = 0
+        foreach ($mon in $dartMonEntries) {
+            $v = Get-FactProp -Obj $mon -Name 'automationLocalAuthEnabled'
+            if ($null -ne $v) { $localAuthSum += [int]$v }
+        }
+        if ($localAuthSum -eq 0) {
+            $checks += (Format-PostureItem -Id 'sec-dart-automation-local-auth' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message 'Zero Azure Automation accounts have local authentication enabled.')
+        }
+        else {
+            $checks += (Format-PostureItem -Id 'sec-dart-automation-local-auth' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'gap:aof-defensible-architecture' -Message "$localAuthSum Azure Automation account(s) allow local authentication." -RemediationHint 'Set disableLocalAuth: true on Azure Automation accounts and audit runbooks, webhooks, and RBAC per DART 4582026.')
+        }
+    }
+
+    # 3. Azure Bastion host inventory for C2 review
+    if (-not $hasBastionHostsField) {
+        $checks += (Format-PostureItem -Id 'sec-dart-bastion-inventory' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No bastionHosts telemetry present in C11 facts.')
+    }
+    else {
+        $bastionSum = 0
+        foreach ($net in $dartNetEntries) {
+            $v = Get-FactProp -Obj $net -Name 'bastionHosts'
+            if ($null -ne $v) { $bastionSum += [int]$v }
+        }
+        if ($bastionSum -eq 0) {
+            $checks += (Format-PostureItem -Id 'sec-dart-bastion-inventory' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No Azure Bastion hosts deployed in collected subscriptions.')
+        }
+        else {
+            $checks += (Format-PostureItem -Id 'sec-dart-bastion-inventory' -AssessCheckId '' -Pillar 'security-posture' -Status 'warn' -ClaimRef 'gap:aof-defensible-architecture' -Message "$bastionSum Azure Bastion host(s) deployed." -RemediationHint 'Verify every Azure Bastion host and its RBAC ACLs are authorized per DART 4582026 C2 audit guidance.')
+        }
+    }
+
+    # 4. Recovery Services vault immutability for Tier 0 cloud assets
+    if (-not $hasRecoveryVaultsField) {
+        $checks += (Format-PostureItem -Id 'sec-dart-recovery-vault-immutability' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No recoveryVaults telemetry present in C11 facts.')
+    }
+    else {
+        $rvTotal = 0
+        $rvImmutable = 0
+        foreach ($rv in $dartRvEntries) {
+            $t = Get-FactProp -Obj $rv -Name 'total'
+            $imm = Get-FactProp -Obj $rv -Name 'immutableVaults'
+            if ($null -ne $t) { $rvTotal += [int]$t }
+            if ($null -ne $imm) { $rvImmutable += [int]$imm }
+        }
+        if ($rvTotal -eq 0) {
+            $checks += (Format-PostureItem -Id 'sec-dart-recovery-vault-immutability' -AssessCheckId '' -Pillar 'security-posture' -Status 'warn' -ClaimRef 'gap:aof-defensible-architecture' -Message 'No Recovery Services vaults collected.' -RemediationHint 'Verify Tier 0 cloud assets have immutable Recovery Services vault backups per DART 4582026.')
+        }
+        elseif ($rvImmutable -ge $rvTotal) {
+            $checks += (Format-PostureItem -Id 'sec-dart-recovery-vault-immutability' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'gap:aof-defensible-architecture' -Message 'All collected Recovery Services vaults have immutability enabled.')
+        }
+        else {
+            $checks += (Format-PostureItem -Id 'sec-dart-recovery-vault-immutability' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'gap:aof-defensible-architecture' -Message 'One or more Recovery Services vaults lack immutability.' -RemediationHint 'Enable immutability on Recovery Services vaults protecting Tier 0 cloud assets per DART 4582026.')
+        }
+    }
+}
+
 $passCount = @($checks | Where-Object { $_.status -eq 'pass' }).Count
 $warnCount = @($checks | Where-Object { $_.status -eq 'warn' }).Count
 $failCount = @($checks | Where-Object { $_.status -eq 'fail' }).Count

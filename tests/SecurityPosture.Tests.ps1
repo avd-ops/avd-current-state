@@ -205,4 +205,73 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         $collectorText | Should -Match 'avd-security-canary'
         $collectorText | Should -Match '\$canaryHostPoolCount\s*=\s*@\(\$hostPools\s*\|\s*Where-Object\s*\{\s*Test-IsCanaryResource\s*\$_\s*\}\)\.Count'
     }
+
+    It 'evaluates DART 4582026 C34 checks (pass, fail, warn, unknown) and validates against pinned schema' {
+        $scriptPath = Join-Path $repoRoot 'Export-AvdSecurityPosture.ps1'
+        $schemaPath = Join-Path $repoRoot 'contracts/security-posture.schema.json'
+
+        # Existing facts without DART fields emit zero sec-dart-* checks.
+        $baseReport = & $scriptPath -Facts @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(@{ hostPools = @() })
+        }
+        @($baseReport.checks | Where-Object { $_.id -like 'sec-dart-*' }).Count | Should -Be 0
+
+        # Passing path
+        $passReport = & $scriptPath -Facts @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    hostPools      = @()
+                    keyVaults      = @{ tenantRootServicePrincipalRoles = 0 }
+                    monitoring     = @{ automationAccounts = 2; automationLocalAuthEnabled = 0 }
+                    network        = @{ bastionHosts = 0 }
+                    recoveryVaults = @{ total = 1; immutableVaults = 1 }
+                }
+            )
+        }
+        $passJson = $passReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $passJson -SchemaFile $schemaPath | Should -BeTrue
+        ($passReport.checks | Where-Object { $_.id -eq 'sec-dart-tenant-root-kv-sp' }).status | Should -Be 'pass'
+        ($passReport.checks | Where-Object { $_.id -eq 'sec-dart-automation-local-auth' }).status | Should -Be 'pass'
+        ($passReport.checks | Where-Object { $_.id -eq 'sec-dart-bastion-inventory' }).status | Should -Be 'pass'
+        ($passReport.checks | Where-Object { $_.id -eq 'sec-dart-recovery-vault-immutability' }).status | Should -Be 'pass'
+
+        # Fail and warn paths
+        $failReport = & $scriptPath -Facts @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    hostPools      = @()
+                    keyVaults      = @{ tenantRootServicePrincipalRoles = 2 }
+                    monitoring     = @{ automationAccounts = 1; automationLocalAuthEnabled = 1 }
+                    network        = @{ bastionHosts = 1 }
+                    recoveryVaults = @{ total = 2; immutableVaults = 1 }
+                }
+            )
+        }
+        $failJson = $failReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $failJson -SchemaFile $schemaPath | Should -BeTrue
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-dart-tenant-root-kv-sp' }).status | Should -Be 'fail'
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-dart-automation-local-auth' }).status | Should -Be 'fail'
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-dart-bastion-inventory' }).status | Should -Be 'warn'
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-dart-recovery-vault-immutability' }).status | Should -Be 'fail'
+
+        # Warn on zero recovery vaults and unknown on omitted sibling fields
+        $mixedReport = & $scriptPath -Facts @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    hostPools      = @()
+                    recoveryVaults = @{ total = 0; immutableVaults = 0 }
+                }
+            )
+        }
+        $mixedJson = $mixedReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $mixedJson -SchemaFile $schemaPath | Should -BeTrue
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-tenant-root-kv-sp' }).status | Should -Be 'unknown'
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-automation-local-auth' }).status | Should -Be 'unknown'
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-bastion-inventory' }).status | Should -Be 'unknown'
+        ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-recovery-vault-immutability' }).status | Should -Be 'warn'
+    }
 }
