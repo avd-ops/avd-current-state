@@ -14,6 +14,7 @@
 Set-StrictMode -Version Latest
 
 Import-Module (Join-Path $PSScriptRoot 'AvdRebuild.psm1')
+Import-Module (Join-Path $PSScriptRoot 'AvdAnyEstate.psm1')
 
 $script:Statuses = @('found', 'derived', 'secret', 'deployTime', 'ambiguous', 'unexpressible', 'unknown')
 $script:DefaultTags = @('workload', 'environment', 'managedBy', 'landingZone')
@@ -109,12 +110,13 @@ function Get-LzRebuildMap {
         [hashtable]$Rest = @{},
         [object[]]$RoleAssignments = @(),
         [Parameter(Mandatory)] $ParameterList,
-        [switch]$ReuseExisting
+        [switch]$ReuseExisting,
+        [ValidateSet('greenfield', 'brownfield')] [string]$Mode = 'greenfield'
     )
     $params = @($ParameterList.parameters)
     $maps = @()
     foreach ($hp in (Get-LzRowsOf $Rows 'microsoft.desktopvirtualization/hostpools')) {
-        $map = Get-LzHostPoolMap -HostPool $hp -Rows $Rows -Rest $Rest -RoleAssignments $RoleAssignments -Parameters $params -ReuseExisting:$ReuseExisting
+        $map = Get-LzHostPoolMap -HostPool $hp -Rows $Rows -Rest $Rest -RoleAssignments $RoleAssignments -Parameters $params -ReuseExisting:$ReuseExisting -RebuildMode $Mode
         $map.landingZoneCommit = "$(Get-RebuildValue $ParameterList 'landingZoneCommit' '')"
         $maps += , $map
     }
@@ -131,7 +133,7 @@ function Get-LzResourceGroupName {
 
 function Get-LzHostPoolMap {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RoleAssignments', Justification = 'Read by the groupFor script block.')]
-    param($HostPool, [hashtable]$Rows, [hashtable]$Rest, [object[]]$RoleAssignments, [object[]]$Parameters, [switch]$ReuseExisting)
+    param($HostPool, [hashtable]$Rows, [hashtable]$Rest, [object[]]$RoleAssignments, [object[]]$Parameters, [switch]$ReuseExisting, [ValidateSet('greenfield', 'brownfield')] [string]$RebuildMode = 'greenfield')
     $m = [ordered]@{}
     $hpId = Get-LzLower $HostPool.id
 
@@ -243,8 +245,13 @@ function Get-LzHostPoolMap {
         $m.namePrefix = Get-LzEntry 'derived' $Matches[1] @($HostPool.id) 'From the AVD Accelerator host pool name vdpool-<prefix>-<environment>-<location>-NNN.'
         $m.environmentName = Get-LzEntry 'derived' $Matches[2] @($HostPool.id) 'From the AVD Accelerator host pool name.'
     } else {
-        $m.namePrefix = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern; a rebuild needs a prefix chosen."
-        $m.environmentName = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern."
+        if ($RebuildMode -eq 'brownfield') {
+            $m.namePrefix = Get-LzEntry 'derived' 'custom' @($HostPool.id) 'Custom host pool naming in brownfield mode.'
+            $m.environmentName = Get-LzEntry 'derived' 'custom' @($HostPool.id) 'Custom host pool naming in brownfield mode.'
+        } else {
+            $m.namePrefix = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern; a rebuild needs a prefix chosen."
+            $m.environmentName = Get-LzEntry 'ambiguous' $null @($HostPool.id) "Host pool name doesn't follow the landing zone pattern."
+        }
     }
     $isLzNamed = ($lzBaseName -ne '')
     $m.batchId = Get-LzEntry 'derived' $batchIdVal @($HostPool.id) $(if ($batchIdVal) { 'From the batch-suffixed host pool name.' } else { 'No batch suffix on host pool name.' })
@@ -272,9 +279,14 @@ function Get-LzHostPoolMap {
     $hostRgs = @($vms | ForEach-Object { ($_.id -split '/')[0..4] -join '/' } | ForEach-Object { Get-LzLower $_ } | Sort-Object -Unique)
     $m.avdAdminsGroupObjectId = & $groupFor 'Virtual Machine Administrator Login' (@($hostRgs) + @($vmIds))
     $m.avdServicePrincipalObjectId = Get-LzEntry 'deployTime' $null @() 'The tenant''s Azure Virtual Desktop service principal; deploy.sh looks it up.'
+    $joinInfo = Get-AvdJoinModel -Extensions $extensions -DomainServices (Get-LzRowsOf $Rows 'microsoft.aad/domainservices') -VmIds $vmIds
     $join = @($extensions | ForEach-Object { Get-RebuildValue $_ 'properties.type' })
     if ($join -contains 'JsonADDomainExtension') {
-        $m.enrollInIntune = Get-LzEntry 'unexpressible' $null @('microsoft.compute/virtualmachines/extensions') 'Session hosts join AD DS; the landing zone joins Entra ID only.'
+        if ($RebuildMode -eq 'brownfield') {
+            $m.enrollInIntune = Get-LzEntry 'derived' $false @('microsoft.compute/virtualmachines/extensions') "not-applicable ($($joinInfo.joinModel) join in brownfield mode)."
+        } else {
+            $m.enrollInIntune = Get-LzEntry 'unexpressible' $null @('microsoft.compute/virtualmachines/extensions') 'Session hosts join AD DS; the landing zone joins Entra ID only.'
+        }
     } else {
         $aad = @($extensions | Where-Object { (Get-RebuildValue $_ 'properties.type') -eq 'AADLoginForWindows' })
         if ($aad.Count -eq 0) { $m.enrollInIntune = Get-LzEntry 'unknown' $null @() 'No Entra join extension on the session hosts.' }
@@ -319,6 +331,11 @@ function Get-LzHostPoolMap {
     $defaultRoutes = @(Get-LzRowsOf $Rows 'microsoft.network/routetables' | Where-Object { $routeTableIds -contains (Get-LzLower $_.id) } | ForEach-Object {
             @(Get-RebuildValue $_ 'properties.routes' @()) | Where-Object { (Get-RebuildValue $_ 'properties.addressPrefix') -eq '0.0.0.0/0' -and (Get-RebuildValue $_ 'properties.nextHopType') -eq 'VirtualAppliance' } })
     $peerings = @(if ($vnet) { @(Get-RebuildValue $vnet 'properties.virtualNetworkPeerings' @()) })
+    $allRouteTables = @(Get-LzRowsOf $Rows 'microsoft.network/routetables')
+    $connInfo = Get-AvdConnectivityTopology -Vnet $vnet -HostSubnets $hostSubnets -RouteTables $allRouteTables `
+        -VirtualHubs (Get-LzRowsOf $Rows 'microsoft.network/virtualhubs') `
+        -ExpressRouteCircuits (Get-LzRowsOf $Rows 'microsoft.network/expressroutecircuits') `
+        -AzureFirewalls (Get-LzRowsOf $Rows 'microsoft.network/azurefirewalls')
     $mode = ''
     if ($usingExistingNet) {
         foreach ($n in 'connectivityMode', 'spokeAddressPrefix', 'sessionHostSubnetPrefix', 'privateEndpointSubnetPrefix', 'deployImageBuildSubnets', 'imageBuildSubnetPrefix', 'imageBuildAciSubnetPrefix', 'hubVnetResourceId', 'createHubToSpokePeering', 'hubFirewallPrivateIp', 'dnsServers') {
@@ -328,14 +345,18 @@ function Get-LzHostPoolMap {
         if (-not $vnet) { $m.connectivityMode = Get-LzEntry 'unknown' $null @() "The session hosts' subnet wasn't found." }
         elseif ($natSubnets.Count -gt 0 -and $natSubnets.Count -eq $hostSubnets.Count) { $mode = 'Standalone'; $m.connectivityMode = Get-LzEntry 'derived' 'Standalone' @($vnet.id) 'NAT Gateway on the session host subnet.' }
         elseif ($defaultRoutes.Count -gt 0 -and $peerings.Count -gt 0) { $mode = 'HubPeered'; $m.connectivityMode = Get-LzEntry 'derived' 'HubPeered' @($vnet.id) 'Default route to a virtual appliance and a VNet peering.' }
+        elseif ($RebuildMode -eq 'brownfield') { $mode = $connInfo.connectivityMode; $m.connectivityMode = Get-LzEntry 'derived' $connInfo.connectivityMode @($vnet.id) "Brownfield connectivity topology ($($connInfo.connectivityMode))." }
         else { $m.connectivityMode = Get-LzEntry 'unexpressible' $null @($vnet.id) 'Egress is neither a NAT Gateway nor a peered hub firewall.' }
 
         if ($vnet) {
             $space = @(Get-RebuildValue $vnet 'properties.addressSpace.addressPrefixes' @())
-            $m.spokeAddressPrefix = if ($space.Count -eq 1) { Get-LzEntry 'found' $space[0] @($vnet.id) } else { Get-LzEntry 'unexpressible' $null @($vnet.id) "The VNet has $($space.Count) address prefixes; the landing zone takes one." }
+            $m.spokeAddressPrefix = if ($space.Count -eq 1) { Get-LzEntry 'found' $space[0] @($vnet.id) }
+                elseif ($RebuildMode -eq 'brownfield' -and $space.Count -gt 1) { Get-LzEntry 'derived' $space[0] @($vnet.id) "Multi-prefix VNet ($($space.Count) prefixes); primary prefix recorded in brownfield mode." }
+                else { Get-LzEntry 'unexpressible' $null @($vnet.id) "The VNet has $($space.Count) address prefixes; the landing zone takes one." }
             $m.sessionHostSubnetPrefix = Get-LzOne @($hostSubnets | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($hostSubnetIds) 'session host subnets'
-            $m.privateEndpointSubnetPrefix = if ($peSubnets.Count -eq 0) { Get-LzEntry 'unexpressible' $null @($vnet.id) 'No private endpoints in the spoke; the landing zone always has them.' }
-            else { Get-LzOne @($peSubnets | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($peSubnetIds) 'private endpoint subnets' }
+            $m.privateEndpointSubnetPrefix = if ($peSubnets.Count -eq 0 -and $RebuildMode -eq 'brownfield') { Get-LzEntry 'derived' '' @($vnet.id) 'No private endpoints in brownfield spoke (enableAvdPrivateLink = false).' }
+                elseif ($peSubnets.Count -eq 0) { Get-LzEntry 'unexpressible' $null @($vnet.id) 'No private endpoints in the spoke; the landing zone always has them.' }
+                else { Get-LzOne @($peSubnets | ForEach-Object { Get-RebuildValue $_ 'properties.addressPrefix' }) @($peSubnetIds) 'private endpoint subnets' }
             $aci = @($subnets | Where-Object { @(Get-RebuildValue $_ 'properties.delegations' @() | Where-Object { (Get-RebuildValue $_ 'properties.serviceName') -eq 'Microsoft.ContainerInstance/containerGroups' }).Count -gt 0 })
             if ($aci.Count -gt 0) {
                 $m.deployImageBuildSubnets = Get-LzEntry 'derived' $true @($aci[0].id) 'A subnet delegated to Container Instances.'
@@ -612,7 +633,7 @@ function Get-LzHostPoolMap {
         $ordered[$p.name] = $entry
         $coverage[$entry.status]++
     }
-    return [ordered]@{ hostPool = $HostPool.id; landingZoneCommit = ''; parameters = $ordered; coverage = $coverage; referencedResources = $referencedResources }
+    return [ordered]@{ hostPool = $HostPool.id; landingZoneCommit = ''; parameters = $ordered; coverage = $coverage; referencedResources = $referencedResources; joinModel = $joinInfo.joinModel; connectivityTopology = $connInfo }
 }
 
 function Get-LzRoundTripResult {

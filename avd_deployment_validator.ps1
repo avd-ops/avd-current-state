@@ -3241,7 +3241,7 @@ function Test-AvdHostPool {
                     -Scope $poolName
             }
 
-            # Domain join posture.
+            # Domain join posture and read-only custom DNS verification for AD DS / Hybrid hosts.
             $joinExtensions = @($poolExtensions | Where-Object {
                 $type = "$(Get-Prop (Get-Prop $_ 'Properties') 'type' '')"
                 $type -in @('JsonADDomainExtension', 'AADLoginForWindows')
@@ -3251,6 +3251,24 @@ function Test-AvdHostPool {
                 Add-Check -Category 'SessionHostVM' -Check 'Domain join method' -Status 'INFO' `
                     -Detail "Join extension(s) present: $($joinTypes -join ', ') across $($joinExtensions.Count) host(s)." `
                     -Scope $poolName
+                if ($joinTypes -contains 'JsonADDomainExtension') {
+                    $nicDnsConfigured = $false
+                    if ($null -eq $script:AllVnetsForDns) { $script:AllVnetsForDns = @(Get-AzVirtualNetwork -ErrorAction SilentlyContinue) }
+                    foreach ($vn in @($script:AllVnetsForDns)) {
+                        $dnsList = @(Get-Prop (Get-Prop $vn 'DhcpOptions') 'DnsServers' @())
+                        if ($dnsList.Count -gt 0) { $nicDnsConfigured = $true; break }
+                    }
+                    if ($nicDnsConfigured) {
+                        Add-Check -Category 'SessionHostVM' -Check 'Domain join custom DNS' -Status 'PASS' `
+                            -Detail 'AD DS / Hybrid joined hosts detected and custom DNS servers are configured on a virtual network (Reader-only check; in-VNet DNS resolution is not probed).' `
+                            -Scope $poolName
+                    } else {
+                        Add-Check -Category 'SessionHostVM' -Check 'Domain join custom DNS' -Status 'WARN' `
+                            -Detail 'AD DS / Hybrid joined hosts detected, but no custom DNS servers were found on virtual networks in scope.' `
+                            -Recommendation 'AD DS and Hybrid Entra joined hosts require DNS resolution to domain controllers. Verify custom DNS on the spoke VNet, hub peering, or Private DNS resolver.' `
+                            -Scope $poolName
+                    }
+                }
             }
 
             # Entra ID joined hosts require a VM login role for interactive sign-in.
@@ -3309,10 +3327,30 @@ function Test-AvdHostPool {
         })
 
         if ($attached.Count -eq 0) {
-            Add-Check -Category 'Scaling' -Check 'Scaling plan' -Status 'WARN' `
-                -Detail "No scaling plan is attached to host pool '$poolName'." `
-                -Recommendation 'Without autoscale, session hosts run (and bill) continuously. Attach a scaling plan sized to your usage pattern.' `
-                -Scope $poolName
+            $thirdPartyExt = $false
+            if ($null -ne $script:AllExtensions) {
+                $thirdPartyExt = (@($script:AllExtensions | Where-Object {
+                    "$(Get-Prop (Get-Prop $_ 'Properties') 'type' '')" -match '(?i)^(CitrixVDA|CitrixMachineCreation|HorizonAgent|OmnissaHorizon|ParallelsRAS)'
+                }).Count -gt 0)
+            }
+            $hpTags = Get-Prop $HostPool 'Tag'
+            $thirdPartyTag = $false
+            if ($hpTags -is [System.Collections.IDictionary]) {
+                $thirdPartyTag = (@($hpTags.Keys | Where-Object { "$_" -match '(?i)^(NMW_|Citrix)' }).Count -gt 0)
+            } elseif ($null -ne $hpTags) {
+                $thirdPartyTag = (@($hpTags.PSObject.Properties | Where-Object { $_.Name -match '(?i)^(NMW_|Citrix)' }).Count -gt 0)
+            }
+            if ($thirdPartyExt -or $thirdPartyTag) {
+                Add-Check -Category 'Scaling' -Check 'Scaling plan' -Status 'INFO' `
+                    -Detail "No native AVD scaling plan is attached to host pool '$poolName', and a third-party VDI management/autoscaling plane signature was detected." `
+                    -Recommendation 'Confirm autoscaling schedules and power-management policies inside the detected third-party management plane.' `
+                    -Scope $poolName
+            } else {
+                Add-Check -Category 'Scaling' -Check 'Scaling plan' -Status 'WARN' `
+                    -Detail "No scaling plan is attached to host pool '$poolName'." `
+                    -Recommendation 'Without autoscale, session hosts run (and bill) continuously. Attach a scaling plan sized to your usage pattern.' `
+                    -Scope $poolName
+            }
             return
         }
 

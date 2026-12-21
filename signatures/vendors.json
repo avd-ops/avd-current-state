@@ -1,0 +1,223 @@
+{
+  "schema": "avd-current-state-vendor-signatures/v1",
+  "description": "Declarative, zero-PII signatures classifying Azure AVD and VDI management planes and overlays strictly from public ARM resource types, Marketplace plan/image publishers, VM extension publisher+type, and documented vendor-global tag KEY prefixes. Never reads custom tag values, VM names, or extension settings.",
+  "allowedVendors": [
+    "native-avd",
+    "avd-landing-zone",
+    "microsoft-lza",
+    "federalavd",
+    "nerdio",
+    "citrix-daas",
+    "omnissa-horizon",
+    "parallels-ras",
+    "login-enterprise",
+    "avd-benchmark",
+    "liquidware-profileunity",
+    "liquidware-stratusphere",
+    "liquidware-commandctrl",
+    "third-party-overlay"
+  ],
+  "allowedRoles": [
+    "broker",
+    "deployer",
+    "autoscaler",
+    "benchmark",
+    "profile-uem",
+    "monitoring",
+    "overlay"
+  ],
+  "allowedConfidences": [
+    "confirmed-resource",
+    "confirmed-extension",
+    "heuristic-tag"
+  ],
+  "rules": [
+    {
+      "id": "res-native-avd-hostpool",
+      "vendor": "native-avd",
+      "role": "broker",
+      "confidence": "confirmed-resource",
+      "matchKind": "resource-type",
+      "match": {
+        "resourceType": "microsoft.desktopvirtualization/hostpools"
+      }
+    },
+    {
+      "id": "plan-nerdio-manager",
+      "vendor": "nerdio",
+      "role": "autoscaler",
+      "confidence": "confirmed-resource",
+      "matchKind": "marketplace-plan",
+      "match": {
+        "publisherPattern": "^nerdio",
+        "productPattern": "(nmw|nerdio-manager)"
+      }
+    },
+    {
+      "id": "plan-citrix-daas",
+      "vendor": "citrix-daas",
+      "role": "broker",
+      "confidence": "confirmed-resource",
+      "matchKind": "marketplace-plan",
+      "match": {
+        "publisherPattern": "^citrix",
+        "productPattern": ".*"
+      }
+    },
+    {
+      "id": "plan-omnissa-horizon",
+      "vendor": "omnissa-horizon",
+      "role": "broker",
+      "confidence": "confirmed-resource",
+      "matchKind": "marketplace-plan",
+      "match": {
+        "publisherPattern": "^(omnissa|vmware)",
+        "productPattern": "horizon"
+      }
+    },
+    {
+      "id": "plan-parallels-ras",
+      "vendor": "parallels-ras",
+      "role": "broker",
+      "confidence": "confirmed-resource",
+      "matchKind": "marketplace-plan",
+      "match": {
+        "publisherPattern": "^parallels",
+        "productPattern": "ras"
+      }
+    },
+    {
+      "id": "ext-citrix-vda",
+      "vendor": "citrix-daas",
+      "role": "broker",
+      "confidence": "confirmed-extension",
+      "matchKind": "extension",
+      "match": {
+        "typePattern": "^(CitrixVDA|CitrixMachineCreation)"
+      }
+    },
+    {
+      "id": "ext-omnissa-horizon",
+      "vendor": "omnissa-horizon",
+      "role": "broker",
+      "confidence": "confirmed-extension",
+      "matchKind": "extension",
+      "match": {
+        "typePattern": "^(HorizonAgent|OmnissaHorizon)"
+      }
+    },
+    {
+      "id": "ext-parallels-ras",
+      "vendor": "parallels-ras",
+      "role": "broker",
+      "confidence": "confirmed-extension",
+      "matchKind": "extension",
+      "match": {
+        "typePattern": "^ParallelsRAS"
+      }
+    },
+    {
+      "id": "ext-login-enterprise",
+      "vendor": "login-enterprise",
+      "role": "benchmark",
+      "confidence": "confirmed-extension",
+      "matchKind": "extension",
+      "match": {
+        "typePattern": "^(LoginEnterprise|LoginVSI)"
+      }
+    },
+    {
+      "id": "ext-avd-benchmark",
+      "vendor": "avd-benchmark",
+      "role": "benchmark",
+      "confidence": "confirmed-extension",
+      "matchKind": "extension",
+      "match": {
+        "typePattern": "^AvdBenchmark"
+      }
+    },
+    {
+      "id": "ext-liquidware-profileunity",
+      "vendor": "liquidware-profileunity",
+      "role": "profile-uem",
+      "confidence": "confirmed-extension",
+      "matchKind": "extension",
+      "match": {
+        "typePattern": "ProfileUnity"
+      }
+    },
+    {
+      "id": "ext-liquidware-stratusphere",
+      "vendor": "liquidware-stratusphere",
+      "role": "monitoring",
+      "confidence": "confirmed-extension",
+      "matchKind": "extension",
+      "match": {
+        "typePattern": "(Stratusphere|CIDKey)"
+      }
+    },
+    {
+      "id": "ext-liquidware-commandctrl",
+      "vendor": "liquidware-commandctrl",
+      "role": "overlay",
+      "confidence": "confirmed-extension",
+      "matchKind": "extension",
+      "match": {
+        "typePattern": "CommandCTRL"
+      }
+    },
+    {
+      "id": "tag-nerdio-nmw",
+      "vendor": "nerdio",
+      "role": "autoscaler",
+      "confidence": "heuristic-tag",
+      "matchKind": "tag-key-prefix",
+      "match": {
+        "keyPrefix": "NMW_"
+      }
+    },
+    {
+      "id": "tag-citrix-prefix",
+      "vendor": "citrix-daas",
+      "role": "broker",
+      "confidence": "heuristic-tag",
+      "matchKind": "tag-key-prefix",
+      "match": {
+        "keyPrefix": "Citrix"
+      }
+    },
+    {
+      "id": "tag-federalavd-prefix",
+      "vendor": "federalavd",
+      "role": "deployer",
+      "confidence": "heuristic-tag",
+      "matchKind": "tag-key-prefix",
+      "match": {
+        "keyPrefix": "FederalAVD"
+      }
+    },
+    {
+      "id": "tag-avd-landing-zone",
+      "vendor": "avd-landing-zone",
+      "role": "deployer",
+      "confidence": "heuristic-tag",
+      "matchKind": "tag-key-prefix",
+      "match": {
+        "keyPrefix": "avdlz-"
+      }
+    },
+    {
+      "id": "tag-microsoft-lza",
+      "vendor": "microsoft-lza",
+      "role": "deployer",
+      "confidence": "heuristic-tag",
+      "matchKind": "tag-key-set",
+      "match": {
+        "requiredKeys": [
+          "ServiceWorkload",
+          "FSLogixPath"
+        ]
+      }
+    }
+  ]
+}
