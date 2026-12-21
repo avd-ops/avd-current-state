@@ -83,7 +83,7 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
   - Verify `-Mode Summary` / `-Light` keeps runtime and ZIP package size bounded on large estates.
   - **Verify:** Offline scale and throttle Pester test suite passes.
 
-- [ ] **3.2 Partial-RBAC and missing-module degradation matrix**
+- [x] **3.2 Partial-RBAC and missing-module degradation matrix**
   - Add Pester coverage proving zero unhandled red console errors when running with `Reader`-only (without `Desktop Virtualization Reader`), unconsented Microsoft Graph planes, or missing optional Az modules.
   - Every degraded check emits an explicit `SKIP` or `unknown` row with clear remediation guidance.
   - **Verify:** Degradation matrix assertions pass under `pwsh -c "Invoke-Pester -Path ./tests -CI"`.
