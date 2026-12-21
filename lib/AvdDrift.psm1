@@ -22,6 +22,45 @@ $script:ActivityLogTypes = @('microsoft.authorization/roleassignments', 'microso
     'microsoft.authorization/policyassignments', 'microsoft.desktopvirtualization/hostpools/sessionhosts')
 $script:MaxApprovalDays = 90
 $script:ChangeLogDays = 14
+$script:ForbiddenVendorActorTypes = @(
+    'microsoft.authorization/roleassignments',
+    'microsoft.authorization/locks',
+    'microsoft.authorization/policyassignments',
+    'microsoft.keyvault/vaults',
+    'microsoft.keyvault/vaults/secrets',
+    'microsoft.network/networksecuritygroups',
+    'microsoft.network/routetables',
+    'microsoft.network/azurefirewalls',
+    'microsoft.network/privateendpoints'
+)
+
+function Test-DriftVendorActorRule {
+    <#
+    .SYNOPSIS
+        Validates that a vendorActors suppression rule pins an exact AppId GUID and never masks IAM, Key Vault, or network-security resources.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Rule)
+    $id = "$(Get-RebuildValue $Rule 'id' 'unnamed')"
+    $actorType = "$(Get-RebuildValue $Rule 'actorType' '')"
+    $actor = "$(Get-RebuildValue $Rule 'actor' '')"
+    $types = @(Get-RebuildValue $Rule 'types' @() | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ })
+    if ($actorType -ne 'AppId') {
+        return [pscustomobject]@{ IsValid = $false; Reason = "vendorActor rule '$id' must use actorType 'AppId' (got '$actorType')." }
+    }
+    if ($actor -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
+        return [pscustomobject]@{ IsValid = $false; Reason = "vendorActor rule '$id' must bind an exact SPN/AppId GUID." }
+    }
+    if ($types.Count -eq 0) {
+        return [pscustomobject]@{ IsValid = $false; Reason = "vendorActor rule '$id' must specify at least one explicit ARM resource type." }
+    }
+    foreach ($t in $types) {
+        if ($script:ForbiddenVendorActorTypes -contains $t -or $t -match '^microsoft\.(authorization|keyvault)/') {
+            return [pscustomobject]@{ IsValid = $false; Reason = "vendorActor rule '$id' cannot mask security/governance type '$t'." }
+        }
+    }
+    return [pscustomobject]@{ IsValid = $true; Reason = '' }
+}
 
 # ---------------------------------------------------------------- values
 
@@ -488,6 +527,7 @@ function Get-DriftAttribution {
         [string[]]$DeploymentCorrelationIds = @(),
         [object[]]$ExpectedActors = @(),
         [object[]]$RuntimePaths = @(),
+        [object[]]$VendorActors = @(),
         [hashtable]$Approval = @{}
     )
     $approved = @($Approval.Keys | Where-Object { $Approval[$_] -eq 'approved' })
@@ -518,6 +558,20 @@ function Get-DriftAttribution {
                 $id = "$(Get-RebuildValue $r 'id')"
                 if ($approved -contains $id) { $by = 'automation'; $rules += $id; break }
                 $would += $id
+            }
+            if ($by -eq 'unexplained' -and @($VendorActors).Count -gt 0) {
+                $ct = "$($c.type)".ToLowerInvariant()
+                $isSecurityType = ($script:ForbiddenVendorActorTypes -contains $ct -or $ct -match '^microsoft\.(authorization|keyvault)/')
+                if (-not $isSecurityType) {
+                    foreach ($vr in @($VendorActors | Where-Object { $null -ne $_ })) {
+                        $vCheck = Test-DriftVendorActorRule -Rule $vr
+                        if (-not $vCheck.IsValid) { continue }
+                        if (-not (Test-DriftRuleMatch $vr $rest)) { continue }
+                        $id = "$(Get-RebuildValue $vr 'id')"
+                        if ($approved -contains $id) { $by = 'vendor-automation'; $rules += $id; break }
+                        $would += $id
+                    }
+                }
             }
         }
         $rows += [pscustomobject][ordered]@{ change = $c; by = $by; rules = @($rules); wouldMatch = @($would | Sort-Object -Unique); properties = @($left) }
@@ -1038,4 +1092,4 @@ Export-ModuleMember -Function ConvertTo-DriftCanonicalJson, Get-DriftFinding, Ge
     Get-DriftDeclaredState, Get-DriftLandingZoneCorrelationId, Get-DriftReferencedResource, Get-DriftBaselineProposal, Get-DriftParameterResult,
     ConvertFrom-DriftResourceChange, ConvertFrom-DriftActivityEvent, Get-DriftAttribution, Get-DriftChangeResult, Get-DriftWindowGap,
     Resolve-DriftRule, Get-DriftSuppressionApproval, Get-DriftSuppressionResult, Get-DriftApprovalLine, Get-DriftSuppressionDigest,
-    Get-DriftExitCode, Get-DriftReport, Get-DriftPlantedFaultPlan, Get-DriftPlantedFaultMeasure, Get-DriftHostPoolResourceGroup
+    Get-DriftExitCode, Get-DriftReport, Get-DriftPlantedFaultPlan, Get-DriftPlantedFaultMeasure, Get-DriftHostPoolResourceGroup, Test-DriftVendorActorRule

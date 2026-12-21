@@ -135,6 +135,19 @@ foreach ($file in 'expected-actors.json', 'runtime-paths.json') {
     $ruleSets[$file] = @($resolved | ForEach-Object { $_.Rule })
     $rules += $resolved
 }
+$vendorActorRules = @()
+if ($ConfigPath) {
+    $vaDoc = Read-DriftJson (Join-Path $ConfigPath 'drift-vendor-actors.json') 'avd-current-state-drift-vendor-actors/v1'
+    if ($vaDoc) {
+        foreach ($vr in @(Get-RebuildValue $vaDoc 'rules' @())) {
+            $vCheck = Test-DriftVendorActorRule -Rule $vr
+            if (-not $vCheck.IsValid) { throw $vCheck.Reason }
+            $x = Resolve-DriftRule -Rule $vr -Values $config.values
+            $vendorActorRules += $x.Rule
+            $rules += [pscustomobject]@{ File = 'drift-vendor-actors.json'; Rule = $x.Rule; Missing = $x.Missing }
+        }
+    }
+}
 $approval = Get-DriftSuppressionApproval -Rules $rules -Approvals $config.approvals -Now $now
 $approvalState = @{}; foreach ($a in $approval) { $approvalState[$a.id] = $a.state }
 Write-Step "Suppression rules: $(@($approval).Count), approved $(@($approval | Where-Object { $_.state -eq 'approved' }).Count). Exceptions: $(@($config.exceptions).Count)."
@@ -212,7 +225,7 @@ if ($BaselinePath) {
 }
 if (-not $declared -and -not $ProposeBaseline) {
     if ($dep.Status -eq 'failed') { Add-CouldNotCheck 'declared' "The deployment records could not be read ($(ConvertTo-DriftLiteral $dep.Error)). The reader needs Reader on the subscription (spec section 5), or pass -BaselinePath." }
-    else { Add-CouldNotCheck 'declared' 'No successful avdlz-* deployment with namePrefix and environmentName was found. Pass -DeploymentName or -BaselinePath, or -ProposeBaseline for an estate the landing zone did not deploy.' }
+    else { Add-CouldNotCheck 'declared' 'No successful avdlz-* deployment with namePrefix and environmentName was found. For Azure/FederalAVD, Azure/avdaccelerator, or third-party managed estates, run with -ProposeBaseline first, review and commit the baseline, then pass -BaselinePath (or pass -DeploymentName).' }
 }
 if ($declared) {
     if ($quiet) { Write-Step "Declared state: $($declared.source), $(@($declared.parameters.Keys).Count) parameter(s)." }
@@ -324,7 +337,7 @@ if ($declared -and $groups.Count -gt 0) {
     # An estate the landing zone didn't deploy has no landing zone deployments to set aside.
     $correlation = if ($declared.source -eq 'baseline') { @() } else { Get-DriftLandingZoneCorrelationId -Deployments $deployments -NamePrefix "$($declared.namePrefix)" -Environment "$($declared.environment)" }
     $attribution = Get-DriftAttribution -Changes $changes -DeploymentCorrelationIds $correlation `
-        -ExpectedActors $ruleSets['expected-actors.json'] -RuntimePaths $ruleSets['runtime-paths.json'] -Approval $approvalState
+        -ExpectedActors $ruleSets['expected-actors.json'] -RuntimePaths $ruleSets['runtime-paths.json'] -VendorActors $vendorActorRules -Approval $approvalState
     foreach ($f in (Get-DriftChangeResult -Attribution $attribution)) { $findings.Add($f) }
     $by = @{}; foreach ($a in $attribution) { $by[$a.by] = 1 + $(if ($by.ContainsKey($a.by)) { $by[$a.by] } else { 0 }) }
     Write-Step "  $(@($attribution).Count) change(s): $(@($by.Keys | Sort-Object | ForEach-Object { "$($by[$_]) $_" }) -join ', ')."
