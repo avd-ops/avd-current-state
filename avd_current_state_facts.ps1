@@ -220,6 +220,62 @@ function Get-PathValue {
     return $current
 }
 
+function Get-ResourceTagValue {
+    # Case-insensitive tag lookup checking rebuild row tags first, then dataset Tags (dictionary, object, or JSON string).
+    param([object]$Row, [object]$RebuildRow, [string]$TagName)
+    if ($null -ne $RebuildRow) {
+        $rbTags = Get-Prop $RebuildRow 'tags'
+        if ($rbTags -is [System.Collections.IDictionary]) {
+            foreach ($k in $rbTags.Keys) {
+                if ("$k".Equals($TagName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return "$($rbTags[$k])".Trim()
+                }
+            }
+        } elseif ($null -ne $rbTags) {
+            foreach ($p in $rbTags.PSObject.Properties) {
+                if ($p.Name.Equals($TagName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return "$($p.Value)".Trim()
+                }
+            }
+        }
+    }
+    if ($null -ne $Row) {
+        $rawTags = Get-Prop $Row 'Tags'
+        if ($rawTags -is [System.Collections.IDictionary]) {
+            foreach ($k in $rawTags.Keys) {
+                if ("$k".Equals($TagName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return "$($rawTags[$k])".Trim()
+                }
+            }
+        } elseif ($rawTags -is [string]) {
+            if (-not [string]::IsNullOrWhiteSpace($rawTags)) {
+                try {
+                    $parsed = $rawTags | ConvertFrom-Json -ErrorAction Stop
+                    if ($null -ne $parsed) {
+                        foreach ($p in $parsed.PSObject.Properties) {
+                            if ($p.Name.Equals($TagName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                return "$($p.Value)".Trim()
+                            }
+                        }
+                    }
+                } catch {
+                    $escaped = [regex]::Escape($TagName)
+                    if ($rawTags -match "(?i)`"$escaped`"\s*:\s*`"([^`"]*)`"") {
+                        return $Matches[1].Trim()
+                    }
+                }
+            }
+        } elseif ($null -ne $rawTags) {
+            foreach ($p in $rawTags.PSObject.Properties) {
+                if ($p.Name.Equals($TagName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return "$($p.Value)".Trim()
+                }
+            }
+        }
+    }
+    return ''
+}
+
 function Get-RedirectionFact {
     # Device redirection from a host pool's custom RDP properties: 'on' or 'off' per kind when the
     # property is set, 'default' when it isn't. The property's value (a drive or device list) is
@@ -398,8 +454,12 @@ function Get-SubscriptionFact {
     # and those facts are left out (a check then reads them as unknown).
     $rebuild = Join-Path $Directory 'rebuild'
     $rbById = @{}
-    foreach ($type in @('microsoft.compute-virtualmachines', 'microsoft.storage-storageaccounts', 'microsoft.desktopvirtualization-hostpools')) {
+    foreach ($type in @('microsoft.compute-virtualmachines', 'microsoft.storage-storageaccounts', 'microsoft.keyvault-vaults', 'microsoft.desktopvirtualization-hostpools')) {
         foreach ($row in @(Read-JsonFile -Path (Join-Path $rebuild "resources/$type.json"))) {
+            if ($type -eq 'microsoft.keyvault-vaults') {
+                Add-KnownName (Get-Prop $row 'name')
+                Add-KnownName (Get-Prop $row 'id')
+            }
             $rid = "$(Get-Prop $row 'id' '')".ToLowerInvariant()
             if ($rid) { $rbById[$rid] = $row }
         }
@@ -1304,6 +1364,39 @@ function Get-SubscriptionFact {
         $monitoringFact.diagnostics = [int]$totalDiag
     }
 
+    # Opt-in ADR 0047 Gap D canary counts (emit only when > 0 so legacy 6/10-check C34 output stays unchanged).
+    $canaryKvCount = 0
+    foreach ($kv in $ds['key-vaults']) {
+        $kvId = "$(Get-Prop $kv 'ResourceId' (Get-Prop $kv 'Id' ''))".ToLowerInvariant()
+        $kvRb = if ($kvId -and $rbById.ContainsKey($kvId)) { $rbById[$kvId] } else { $null }
+        if ((Get-ResourceTagValue -Row $kv -RebuildRow $kvRb -TagName 'avd-security-canary').ToLowerInvariant() -eq 'true') {
+            $canaryKvCount++
+        }
+    }
+    $canaryHpCount = 0
+    $ghostTrapCount = 0
+    foreach ($hp in $ds['avd-host-pools']) {
+        $hpId = "$(Get-Prop $hp 'Id' (Get-Prop $hp 'ResourceId' ''))".ToLowerInvariant()
+        $hpRb = if ($hpId -and $rbById.ContainsKey($hpId)) { $rbById[$hpId] } else { $null }
+        if ((Get-ResourceTagValue -Row $hp -RebuildRow $hpRb -TagName 'avd-security-canary').ToLowerInvariant() -eq 'true') {
+            $siemRole = (Get-ResourceTagValue -Row $hp -RebuildRow $hpRb -TagName 'avd-siem-role').ToLowerInvariant()
+            if ($siemRole -eq 'canary-ghost-trap') {
+                $ghostTrapCount++
+            } else {
+                $canaryHpCount++
+            }
+        }
+    }
+    if ($canaryHpCount -gt 0) { $monitoringFact.canaryHostPoolCount = [int]$canaryHpCount }
+    if ($ghostTrapCount -gt 0) { $monitoringFact.ghostTrapCount = [int]$ghostTrapCount }
+
+    $kvFact = [ordered]@{
+        total           = $ds['key-vaults'].Count
+        softDelete      = @($ds['key-vaults'] | Where-Object { Test-True (Get-Prop $_ 'EnableSoftDelete') }).Count
+        purgeProtection = @($ds['key-vaults'] | Where-Object { Test-True (Get-Prop $_ 'EnablePurgeProtection') }).Count
+    }
+    if ($canaryKvCount -gt 0) { $kvFact.canaryCount = [int]$canaryKvCount }
+
     $result = [ordered]@{
         id              = Get-Pseudonym 'sub' $SubscriptionId
         collectedUtc    = $CollectedUtc
@@ -1329,11 +1422,7 @@ function Get-SubscriptionFact {
             publicIps                    = $ds['public-ips'].Count
             privateEndpoints             = Get-CountMap $pes '^[A-Za-z][A-Za-z0-9_]{1,40}$'
         }
-        keyVaults       = [ordered]@{
-            total           = $ds['key-vaults'].Count
-            softDelete      = @($ds['key-vaults'] | Where-Object { Test-True (Get-Prop $_ 'EnableSoftDelete') }).Count
-            purgeProtection = @($ds['key-vaults'] | Where-Object { Test-True (Get-Prop $_ 'EnablePurgeProtection') }).Count
-        }
+        keyVaults       = $kvFact
         logAnalytics    = $laFact
         policy          = [ordered]@{
             assignments  = $ds['policy-assignments'].Count

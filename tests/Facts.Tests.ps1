@@ -638,4 +638,96 @@ Describe 'avd_current_state_facts.ps1' {
     $r.Data.planesCollected.entra.status | Should -Be 'collected'
     $r.Data.planesCollected.intune.status | Should -Be 'collected'
   }
+
+  It 'emits C11 canaryCount, canaryHostPoolCount, and ghostTrapCount without leaking names, and passes C34 sec-canary-deception' {
+    $dir = Join-Path $TestDrive 'canary-pkg'
+    $pkg = Join-Path $dir 'avd-current-state-20261220T120000'
+    $subDir = Join-Path $pkg 'Contoso_Production'
+    Write-TestJson "$pkg/manifest.json" @{
+      PackageName         = 'avd-current-state-20261220T120000'
+      GeneratedUtc        = '2026-12-20T12:00:00Z'
+      Cloud               = 'commercial'
+      TenantId            = $script:tenant
+      Identity            = 'jane.doe@contoso.com'
+      SubscriptionDetails = @(@{ SubscriptionName = 'Contoso Production'; SubscriptionId = $script:subId; Status = 'Collected' })
+    }
+    $kvNormId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.KeyVault/vaults/kv-contoso-prod"
+    $kvCanaryId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.KeyVault/vaults/kv-contoso-honey"
+    Write-TestJson "$subDir/key-vaults.json" @(
+      @{ VaultName = 'kv-contoso-prod'; EnableSoftDelete = $true; EnablePurgeProtection = $true; Tags = '{}'; ResourceId = $kvNormId }
+      @{ VaultName = 'kv-contoso-honey'; EnableSoftDelete = $true; EnablePurgeProtection = $false; Tags = '{"avd-security-canary":"true","avd-siem-role":"canary"}'; ResourceId = $kvCanaryId }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.keyvault-vaults.json" @(
+      @{ id = $kvNormId; name = 'kv-contoso-prod'; tags = @{} }
+      @{ id = $kvCanaryId; name = 'kv-contoso-honey'; tags = @{ 'avd-security-canary' = 'true'; 'avd-siem-role' = 'canary' } }
+    )
+    $hpNormId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-prod"
+    $hpHoneyId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-honey"
+    $hpTrapId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-gt/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-ghosttrap"
+    Write-TestJson "$subDir/avd-host-pools.json" @(
+      @{ Name = 'hp-contoso-prod'; ResourceGroupName = 'rg-contoso-avd'; Location = 'centralus'; HostPoolType = 'Pooled'; LoadBalancerType = 'BreadthFirst'; PreferredAppGroupType = 'Desktop'; MaxSessionLimit = 4; ValidationEnvironment = $false; StartVMOnConnect = $false; CustomRdpProperty = ''; Tags = '{}'; Id = $hpNormId }
+      @{ Name = 'hp-contoso-honey'; ResourceGroupName = 'rg-contoso-avd'; Location = 'centralus'; HostPoolType = 'Pooled'; LoadBalancerType = 'BreadthFirst'; PreferredAppGroupType = 'Desktop'; MaxSessionLimit = 1; ValidationEnvironment = $false; StartVMOnConnect = $false; CustomRdpProperty = ''; Tags = '{"avd-security-canary":"true","avd-siem-role":"canary"}'; Id = $hpHoneyId }
+      @{ Name = 'hp-contoso-ghosttrap'; ResourceGroupName = 'rg-contoso-gt'; Location = 'centralus'; HostPoolType = 'Pooled'; LoadBalancerType = 'BreadthFirst'; PreferredAppGroupType = 'Desktop'; MaxSessionLimit = 1; ValidationEnvironment = $false; StartVMOnConnect = $false; CustomRdpProperty = ''; Tags = '{"avd-security-canary":"true","avd-siem-role":"canary-ghost-trap"}'; Id = $hpTrapId }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.desktopvirtualization-hostpools.json" @(
+      @{ id = $hpNormId; name = 'hp-contoso-prod'; tags = @{} }
+      @{ id = $hpHoneyId; name = 'hp-contoso-honey'; tags = @{ 'avd-security-canary' = 'true'; 'avd-siem-role' = 'canary' } }
+      @{ id = $hpTrapId; name = 'hp-contoso-ghosttrap'; tags = @{ 'avd-security-canary' = 'true'; 'avd-siem-role' = 'canary-ghost-trap' } }
+    )
+
+    $out = Join-Path $TestDrive 'out-canary'
+    $r = Invoke-Facts -Packages $dir -Key $script:key -Out $out
+    $errs = $null
+    Test-Json -Json $r.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    foreach ($secretName in @('kv-contoso-prod', 'kv-contoso-honey', 'hp-contoso-prod', 'hp-contoso-honey', 'hp-contoso-ghosttrap')) {
+      $r.Text | Should -Not -Match ([regex]::Escape($secretName))
+    }
+    $sub = $r.Data.subscriptions[0]
+    $sub.keyVaults.total | Should -Be 2
+    $sub.keyVaults.canaryCount | Should -Be 1
+    $sub.monitoring.canaryHostPoolCount | Should -Be 1
+    $sub.monitoring.ghostTrapCount | Should -Be 1
+
+    $c34Path = Join-Path $out 'security-posture-c34.json'
+    $postureScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'Export-AvdSecurityPosture.ps1'
+    $c34Schema = Join-Path (Split-Path -Parent $PSScriptRoot) 'contracts/security-posture.schema.json'
+    $posture = & $postureScript -FactsPath $r.Path -OutputPath $c34Path
+    $posture.schema | Should -Be 'avd-security-posture/v1'
+    $c34Json = Get-Content -Path $c34Path -Raw
+    Test-Json -Json $c34Json -SchemaFile $c34Schema | Should -BeTrue
+    $canaryCheck = @($posture.checks | Where-Object { $_.id -eq 'sec-canary-deception' })
+    $canaryCheck.Count | Should -Be 1
+    $canaryCheck[0].status | Should -Be 'pass'
+  }
+
+  It 'omits canaryCount, canaryHostPoolCount, and ghostTrapCount when zero canary-tagged resources exist' {
+    $dir = Join-Path $TestDrive 'no-canary-pkg'
+    $pkg = Join-Path $dir 'avd-current-state-20261220T130000'
+    $subDir = Join-Path $pkg 'Contoso_Production'
+    Write-TestJson "$pkg/manifest.json" @{
+      PackageName         = 'avd-current-state-20261220T130000'
+      GeneratedUtc        = '2026-12-20T13:00:00Z'
+      Cloud               = 'commercial'
+      TenantId            = $script:tenant
+      Identity            = 'jane.doe@contoso.com'
+      SubscriptionDetails = @(@{ SubscriptionName = 'Contoso Production'; SubscriptionId = $script:subId; Status = 'Collected' })
+    }
+    Write-TestJson "$subDir/key-vaults.json" @(
+      @{ VaultName = 'kv-contoso-regular'; EnableSoftDelete = $true; EnablePurgeProtection = $true; Tags = '{}'; ResourceId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.KeyVault/vaults/kv-contoso-regular" }
+    )
+    Write-TestJson "$subDir/avd-host-pools.json" @(
+      @{ Name = 'hp-contoso-regular'; ResourceGroupName = 'rg-contoso-avd'; Location = 'centralus'; HostPoolType = 'Pooled'; LoadBalancerType = 'BreadthFirst'; PreferredAppGroupType = 'Desktop'; MaxSessionLimit = 4; ValidationEnvironment = $false; StartVMOnConnect = $false; CustomRdpProperty = ''; Tags = '{}'; Id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-regular" }
+    )
+
+    $out = Join-Path $TestDrive 'out-no-canary'
+    $r = Invoke-Facts -Packages $dir -Key $script:key -Out $out
+    $errs = $null
+    Test-Json -Json $r.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    $sub = $r.Data.subscriptions[0]
+    $sub.keyVaults.PSObject.Properties['canaryCount'] | Should -BeNullOrEmpty
+    if ($null -ne $sub.PSObject.Properties['monitoring']) {
+      $sub.monitoring.PSObject.Properties['canaryHostPoolCount'] | Should -BeNullOrEmpty
+      $sub.monitoring.PSObject.Properties['ghostTrapCount'] | Should -BeNullOrEmpty
+    }
+  }
 }
