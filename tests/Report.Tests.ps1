@@ -266,6 +266,42 @@ Describe 'ConvertTo-AvdcsStatusMarkdown' {
     $md = ConvertTo-AvdcsStatusMarkdown -Snapshot $c11Snap
     ($md -join "`n") | Should -Match '\| `hp-aabbccdd` \| `sub-11223344` \| Pooled \| DepthFirst \| 2 \| 2 \| PASS \|'
     ($md -join "`n") | Should -Match '\| `hp-11223344` \| `sub-11223344` \| Personal \| Persistent \| 1 \| 1 \| PASS \|'
+    ($md -join "`n") | Should -Match '## Report Provenance'
+    ($md -join "`n") | Should -Match '\| Redacted \| Yes \|'
+    ($md -join "`n") | Should -Match '\*\*Report Complete\*\*'
+  }
+}
+
+Describe 'Format-AvdcsProvenanceMarkdown' {
+  It 'renders structured provenance fields and Report Complete trailer into Markdown and strict-CSP HTML' {
+    $prov = Format-AvdcsProvenanceMarkdown `
+      -ScriptName 'avd_current_state_collector.ps1' `
+      -StartUtc '2026-12-21T15:00:00Z' `
+      -EndUtc '2026-12-21T15:00:12Z' `
+      -ElapsedSeconds 12.345 `
+      -PowerShellVersion '7.7.1' `
+      -PowerShellEdition 'Core' `
+      -ExecutionHost 'Local' `
+      -Cloud 'commercial' `
+      -Planes @('azure', 'entra') `
+      -AzModuleSummary 'Az.Accounts 3.0.0; Az.Resources 7.0.0' `
+      -WarningCount 0 `
+      -Redacted $false
+    $mdText = $prov -join "`n"
+    $mdText | Should -Match '## Report Provenance'
+    $mdText | Should -Match '\| Script \| `avd_current_state_collector\.ps1` \|'
+    $mdText | Should -Match '\| Elapsed \| 12\.35s \|'
+    $mdText | Should -Match '\| PowerShell \| 7\.7\.1 \(Core\) \|'
+    $mdText | Should -Match '\| Execution Host \| Local \|'
+    $mdText | Should -Match '\| Cloud \| `commercial` \|'
+    $mdText | Should -Match '\| Warnings \| 0 \|'
+    $mdText | Should -Match '\| Redacted \| No \|'
+    $mdText | Should -Match '\*\*Report Complete\*\*'
+
+    $html = ConvertTo-AvdcsReportHtml -Markdown (@('# T', '') + $prov) -Asset $script:asset -Kind 'Collector'
+    $html | Should -Match '<h2>Report Provenance</h2>'
+    $html | Should -Match '<strong>Report Complete</strong>'
+    $html | Should -Not -Match '<script'
   }
 }
 

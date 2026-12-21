@@ -41,7 +41,38 @@ Describe 'collector: a full offline run' {
     $text | Should -Not -Match 'HTML summary skipped'
     $html = @(Get-ChildItem -Path $out -Recurse -Filter 'summary.html')
     $html.Count | Should -Be 1
-    Get-Content -Raw $html[0].FullName | Should -Match '<body class="shell report">'
+    $htmlText = Get-Content -Raw $html[0].FullName
+    $htmlText | Should -Match '<body class="shell report">'
+    $htmlText | Should -Match 'Report Provenance'
+    $htmlText | Should -Match 'Report Complete'
+    $md = @(Get-ChildItem -Path $out -Recurse -Filter 'summary.md')
+    $md.Count | Should -Be 1
+    $mdText = Get-Content -Raw $md[0].FullName
+    $mdText | Should -Match '## Report Provenance'
+    $mdText | Should -Match '\*\*Report Complete\*\*'
+    $mdText | Should -Match 'No warnings recorded\.'
+  }
+
+  It 'writes collection-transcript.log inside -OutputPath (never the script directory) when -Log is set' {
+    $out = Join-Path $TestDrive 'run-with-log'
+    New-Item -ItemType Directory -Path $out | Out-Null
+    $saved = @{ PSModulePath = $env:PSModulePath; FAKEAZ_SUBSCRIPTIONS = $env:FAKEAZ_SUBSCRIPTIONS }
+    try {
+      $fakes = Join-Path $script:root 'tests/fakes'
+      $env:PSModulePath = $fakes
+      $env:FAKEAZ_SUBSCRIPTIONS = '1'
+      $collector = Join-Path $script:root 'avd_current_state_collector.ps1'
+      $command = "`$env:PSModulePath = '$fakes'; & '$collector' -OutputPath '$out' -Log; exit `$LASTEXITCODE"
+      $log = & $script:pwsh -NoProfile -NonInteractive -Command $command 2>&1
+      $code = $LASTEXITCODE
+    } finally {
+      $env:PSModulePath = $saved.PSModulePath
+      $env:FAKEAZ_SUBSCRIPTIONS = $saved.FAKEAZ_SUBSCRIPTIONS
+    }
+    $text = ($log | Out-String)
+    $code | Should -Be 0 -Because $text
+    @(Get-ChildItem -Path $out -Recurse -Filter 'collection-transcript.log').Count | Should -Be 1
+    (Test-Path -LiteralPath (Join-Path $script:root 'collection-transcript.log')) | Should -BeFalse
   }
 
   It 'routes non-Azure Graph plane reads through Invoke-MgGraphRequest when MgContext is active and reports done' {

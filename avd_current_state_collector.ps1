@@ -41,6 +41,10 @@
 .PARAMETER IncludeIds
     Optional. Include Azure resource IDs in summary inventory exports.
 
+.PARAMETER Log
+    Optional. Start a PowerShell transcript (collection-transcript.log) inside the
+    evidence package output folder (never the script directory) and stop it in finally.
+
 .EXAMPLE
     .\avd_current_state_collector.ps1
 
@@ -78,7 +82,10 @@ param(
     [string]$Stamp = '',
 
     [Parameter(Mandatory = $false)]
-    [switch]$IncludeIds
+    [switch]$IncludeIds,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Log
 )
 
 Set-StrictMode -Version Latest
@@ -109,6 +116,8 @@ if ($env:AZUREPS_HOST_ENVIRONMENT -like 'cloud-shell*' -or $env:ACC_CLOUD -eq 't
 # region Constants
 # ---------------------------------------------
 $script:Timestamp       = Get-Date -Format 'yyyyMMddTHHmmss'
+$script:RunStartUtc     = (Get-Date).ToUniversalTime()
+$script:TranscriptStarted = $false
 $script:PackageName     = "avd-current-state-$script:Timestamp"
 $script:RootDir         = Join-Path $OutputPath $script:PackageName
 $script:LogMessages     = [System.Collections.Generic.List[string]]::new()
@@ -417,6 +426,16 @@ function Write-RebuildMap {
 # ---------------------------------------------
 
 Write-Log '==================================================='
+try {
+if ($Log) {
+    $transcriptDir = if ($script:IsSummaryMode) { $OutputPath } else { $script:RootDir }
+    New-Item -ItemType Directory -Path $transcriptDir -Force | Out-Null
+    $transcriptName = if ($script:IsSummaryMode) { "collection-transcript-$Stamp.log" } else { 'collection-transcript.log' }
+    $transcriptPath = Join-Path $transcriptDir $transcriptName
+    Start-Transcript -Path $transcriptPath -Force | Out-Null
+    $script:TranscriptStarted = $true
+}
+
 Write-Log ' AVD Current State Collector'
 Write-Log '==================================================='
 Write-Log "Run timestamp : $script:Timestamp"
@@ -701,6 +720,8 @@ Write-Log "Recorded Az module versions."
 $grandTotals = @{}
 $script:AcceleratorDetected = $false
 $script:AcceleratorHasCustomScript = $false
+$script:FederalAvdDetected = $false
+$script:FederalAvdComponents = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 if ($script:SelectedPlanes -contains 'azure') {
 foreach ($sub in $targetSubs) {
@@ -850,8 +871,23 @@ foreach ($sub in $targetSubs) {
     # -- AVD Session Hosts --
     $sessionHosts = Safe-Collect 'AVDSessionHosts' { Get-RebuildDataset -Name 'avd-session-hosts' -Rows $rows }
     $subCounts['AVDSessionHosts'] = (Export-Dataset -SubDir $subDir -Name 'avd-session-hosts' -Data $sessionHosts)
+
+    # -- Accelerator v2 / FederalAVD component counts (from rebuild Resource Graph rows) --
+    $accelTypeCounts = [ordered]@{
+        'FunctionApps'   = 'microsoft.web/sites'
+        'NetAppVolumes'  = 'microsoft.netapp/netappaccounts/capacitypools/volumes'
+        'TemplateSpecs'  = 'microsoft.resources/templatespecs'
+        'VmApplications' = 'microsoft.compute/galleries/applications'
+        'Workbooks'      = 'microsoft.insights/workbooks'
+    }
+    foreach ($label in $accelTypeCounts.Keys) {
+        $typeKey = $accelTypeCounts[$label]
+        $typeRows = @(if ($rows.ContainsKey($typeKey)) { $rows[$typeKey] })
+        $subCounts[$label] = $typeRows.Count
+    }
+
     # -- Record subscription outcome --
-    $rgRows = if ($rows.ContainsKey('microsoft.resources/subscriptions/resourcegroups')) { @($rows['microsoft.resources/subscriptions/resourcegroups']) } else { @() }
+    $rgRows = @(if ($rows.ContainsKey('microsoft.resources/subscriptions/resourcegroups')) { $rows['microsoft.resources/subscriptions/resourcegroups'] })
     $hasServiceObjectsRg = @($rgRows | Where-Object { "$(Get-PropValue $_ 'name' '')" -like '*-service-objects' }).Count -gt 0
     $hasPoolComputeRg = @($rgRows | Where-Object { "$(Get-PropValue $_ 'name' '')" -like '*-pool-compute' }).Count -gt 0
     $hasAccelTag = @($rgRows | Where-Object {
@@ -863,10 +899,26 @@ foreach ($sub in $targetSubs) {
     }).Count -gt 0
     if ($hasAccelTag -or ($hasServiceObjectsRg -and $hasPoolComputeRg)) {
         $script:AcceleratorDetected = $true
-        $extRows = if ($rows.ContainsKey('microsoft.compute/virtualmachines/extensions')) { @($rows['microsoft.compute/virtualmachines/extensions']) } else { @() }
+        $extRows = @(if ($rows.ContainsKey('microsoft.compute/virtualmachines/extensions')) { $rows['microsoft.compute/virtualmachines/extensions'] })
         if (@($extRows | Where-Object { "$(Get-PropValue $_ 'properties.type' '')" -eq 'CustomScriptExtension' }).Count -gt 0) {
             $script:AcceleratorHasCustomScript = $true
         }
+    }
+    $fedPattern = 'shr|sessionhostreplacer|storagequotamanager|fslogixprofilemanagement|imagevalidation|federalavd'
+    $webSiteRows = @(if ($rows.ContainsKey('microsoft.web/sites')) { $rows['microsoft.web/sites'] })
+    $templateSpecRows = @(if ($rows.ContainsKey('microsoft.resources/templatespecs')) { $rows['microsoft.resources/templatespecs'] })
+    $anfVolRows = @(if ($rows.ContainsKey('microsoft.netapp/netappaccounts/capacitypools/volumes')) { $rows['microsoft.netapp/netappaccounts/capacitypools/volumes'] })
+    if (@($webSiteRows | Where-Object { "$(Get-PropValue $_ 'name' '')" -match $fedPattern }).Count -gt 0) {
+        $script:FederalAvdDetected = $true
+        [void]$script:FederalAvdComponents.Add('Function Apps')
+    }
+    if (@($templateSpecRows | Where-Object { "$(Get-PropValue $_ 'name' '')" -match $fedPattern }).Count -gt 0) {
+        $script:FederalAvdDetected = $true
+        [void]$script:FederalAvdComponents.Add('Template Specs')
+    }
+    if ($anfVolRows.Count -gt 0 -and @($hostPools).Count -gt 0) {
+        $script:FederalAvdDetected = $true
+        [void]$script:FederalAvdComponents.Add('Azure NetApp Files volumes')
     }
     $script:SubscriptionResults.Add([pscustomobject]@{
         SubscriptionName = $subName
@@ -1084,7 +1136,8 @@ $datasetOrder = @(
     'ResourceGroups', 'ARMResources', 'VirtualNetworks', 'Subnets', 'NSGs', 'NSGRules',
     'RouteTables', 'PublicIPs', 'VirtualMachines', 'VMExtensions', 'StorageAccounts',
     'KeyVaults', 'LogAnalyticsWorkspaces', 'RecoveryServicesVaults', 'PrivateEndpoints',
-    'PolicyAssignments', 'RoleAssignments'
+    'PolicyAssignments', 'RoleAssignments', 'FunctionApps', 'NetAppVolumes',
+    'TemplateSpecs', 'VmApplications', 'Workbooks'
 )
 
 foreach ($ds in $datasetOrder) {
@@ -1123,17 +1176,23 @@ if ($script:AcceleratorDetected) {
     $cseNote = if ($script:AcceleratorHasCustomScript) { ' CustomScriptExtension is present on session host VMs; its protectedSettings for FSLogix configuration are not readable via ARM.' } else { '' }
     Add-Line "- **AVD Accelerator layout:** Multi-resource-group AVD Landing Zone Accelerator markers detected (``ServiceWorkload=AVD`` / ``FSLogixPath`` tags or ``*-service-objects`` and ``*-pool-compute`` groups).$cseNote"
 }
+if ($script:FederalAvdDetected) {
+    $fedList = (@($script:FederalAvdComponents) | Sort-Object) -join ', '
+    Add-Line "- **AVD Accelerator v2 / FederalAVD components:** Detected alongside AVD workloads ($fedList)."
+}
 Add-Line ""
 
 # Warnings
+Add-Line "## Warnings"
+Add-Line ""
 if ($script:Warnings.Count -gt 0) {
-    Add-Line "## Warnings"
-    Add-Line ""
     foreach ($w in $script:Warnings) {
         Add-Line "- $w"
     }
-    Add-Line ""
+} else {
+    Add-Line "No warnings recorded."
 }
+Add-Line ""
 
 # Stakeholder takeaways
 Add-Line "## Stakeholder Takeaways"
@@ -1152,8 +1211,53 @@ Add-Line "- Session host details depend on the AVD control plane; powered-off or
 Add-Line "- The collector does not modify any resources. It is read-only."
 Add-Line "- Network and security datasets reflect ARM-level configuration. Effective NSG rules, NVA inspection, and DNS resolution behavior require separate validation."
 Add-Line ""
-Add-Line "---"
-Add-Line "*Generated by AVD Current State Collector*"
+Add-Line ""
+$script:RunEndUtc = (Get-Date).ToUniversalTime()
+$elapsedSeconds = [math]::Max(0, ($script:RunEndUtc - $script:RunStartUtc).TotalSeconds)
+$execHost = if ($script:IsCloudShell) { 'CloudShell' } else { 'Local' }
+$runtimeEdition = if ($PSVersionTable.ContainsKey('PSEdition')) { "$($PSVersionTable.PSEdition)" } else { 'Desktop' }
+$azSummary = (@($moduleVersions | Where-Object { $_ } | ForEach-Object { "$($_.Name) $($_.VersionString)" }) -join '; ')
+if ([string]::IsNullOrWhiteSpace($azSummary)) { $azSummary = 'none detected' }
+$reportModule = Join-Path $PSScriptRoot 'lib/AvdReport.psm1'
+$reportModuleLoaded = $false
+if (Test-Path -LiteralPath $reportModule) {
+    try {
+        Import-Module $reportModule -Force
+        $reportModuleLoaded = $true
+    } catch {
+        Write-Log "Report module load skipped: $($_.Exception.Message)"
+    }
+}
+if ($reportModuleLoaded -and (Get-Command Format-AvdcsProvenanceMarkdown -ErrorAction SilentlyContinue)) {
+    $provLines = Format-AvdcsProvenanceMarkdown `
+        -ScriptName 'avd_current_state_collector.ps1' `
+        -StartUtc $script:RunStartUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") `
+        -EndUtc $script:RunEndUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") `
+        -ElapsedSeconds $elapsedSeconds `
+        -PowerShellVersion "$($PSVersionTable.PSVersion)" `
+        -PowerShellEdition $runtimeEdition `
+        -ExecutionHost $execHost `
+        -Cloud $Cloud `
+        -Planes $script:SelectedPlanes `
+        -AzModuleSummary $azSummary `
+        -WarningCount $script:Warnings.Count `
+        -Redacted $false
+    foreach ($pl in $provLines) { Add-Line $pl }
+} else {
+    Add-Line "## Report Provenance"
+    Add-Line ""
+    Add-Line "| Field | Value |"
+    Add-Line "|---|---|"
+    Add-Line "| Script | ``avd_current_state_collector.ps1`` |"
+    Add-Line "| Started (UTC) | $($script:RunStartUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")) |"
+    Add-Line "| Completed (UTC) | $($script:RunEndUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")) |"
+    Add-Line "| Execution Host | $execHost |"
+    Add-Line "| Warnings | $($script:Warnings.Count) |"
+    Add-Line ""
+    Add-Line "---"
+    Add-Line ""
+    Add-Line "**Report Complete**"
+}
 
 $summaryPath = Join-Path $script:RootDir 'summary.md'
 [System.IO.File]::WriteAllLines($summaryPath, $summaryLines.ToArray(), [System.Text.Encoding]::UTF8)
@@ -1162,10 +1266,8 @@ Write-Log "Summary written to summary.md."
 # The same summary as one HTML file in the avd-ops look (lib/AvdReport.psm1): offline, no script, prints to PDF.
 # Logged as INFO, not WARN: summary.md is already written, and its warning list must match the count.
 $summaryHtmlPath = ''
-$reportModule = Join-Path $PSScriptRoot 'lib/AvdReport.psm1'
-if (Test-Path -LiteralPath $reportModule) {
+if ($reportModuleLoaded) {
     try {
-        Import-Module $reportModule -Force
         $reportAsset = Get-AvdcsReportAsset -Root $PSScriptRoot
         if ($reportAsset) {
             $summaryHtmlPath = Join-Path $script:RootDir 'summary.html'
@@ -1273,3 +1375,8 @@ $stateCounts = @{
 Write-Host (Get-AvdcsStateLine -Stage 'collect' -Status $stateStatus -Context @{ package = $script:PackageName } -Counts $stateCounts -Coverage $stateCoverage)
 
 # endregion
+} finally {
+    if ($script:TranscriptStarted) {
+        try { Stop-Transcript | Out-Null } catch { Write-Verbose "Stop-Transcript cleanup skipped: $($_.Exception.Message)" }
+    }
+}

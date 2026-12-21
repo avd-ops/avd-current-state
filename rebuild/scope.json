@@ -72,7 +72,17 @@
     { "table": "resources", "type": "microsoft.network/applicationsecuritygroups", "serves": ["inventory:accelerator", "inventory:diagram"] },
     { "table": "resources", "type": "microsoft.compute/diskencryptionsets", "serves": ["inventory:accelerator"] },
     { "table": "resources", "type": "microsoft.managedidentity/userassignedidentities", "serves": ["inventory:accelerator"] },
-    { "table": "resources", "type": "microsoft.network/ddosprotectionplans", "serves": ["inventory:accelerator", "inventory:diagram"] }
+    { "table": "resources", "type": "microsoft.network/ddosprotectionplans", "serves": ["inventory:accelerator", "inventory:diagram"] },
+    { "table": "resources", "type": "microsoft.web/sites", "serves": ["inventory:accelerator", "inventory:diagram"] },
+    { "table": "resources", "type": "microsoft.web/serverfarms", "serves": ["inventory:accelerator"] },
+    { "table": "resources", "type": "microsoft.netapp/netappaccounts", "serves": ["inventory:accelerator", "inventory:diagram"] },
+    { "table": "resources", "type": "microsoft.netapp/netappaccounts/capacitypools", "serves": ["inventory:accelerator"] },
+    { "table": "resources", "type": "microsoft.netapp/netappaccounts/capacitypools/volumes", "serves": ["inventory:accelerator", "inventory:diagram"] },
+    { "table": "resources", "type": "microsoft.resources/templatespecs", "serves": ["inventory:accelerator"] },
+    { "table": "resources", "type": "microsoft.resources/templatespecs/versions", "serves": ["inventory:accelerator"] },
+    { "table": "resources", "type": "microsoft.compute/galleries/applications", "serves": ["inventory:accelerator"] },
+    { "table": "resources", "type": "microsoft.compute/galleries/applications/versions", "serves": ["inventory:accelerator"] },
+    { "table": "resources", "type": "microsoft.insights/workbooks", "serves": ["inventory:accelerator"] }
   ],
   "rest": [
     { "name": "diagnostic-settings", "parentTypes": ["microsoft.desktopvirtualization/hostpools", "microsoft.desktopvirtualization/applicationgroups", "microsoft.desktopvirtualization/workspaces", "microsoft.desktopvirtualization/scalingplans", "microsoft.keyvault/vaults", "microsoft.recoveryservices/vaults", "microsoft.network/networksecuritygroups", "microsoft.automation/automationaccounts"], "path": "{id}/providers/Microsoft.Insights/diagnosticSettings", "apiVersion": "2021-05-01-preview", "serves": ["module:diagnostics"] },

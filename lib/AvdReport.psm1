@@ -541,7 +541,78 @@ function ConvertTo-AvdcsStatusMarkdown {
         $lines.Add('No host pools collected in this snapshot.')
     }
 
+    $lines.Add('')
+    $lines.AddRange([string[]](Format-AvdcsProvenanceMarkdown -ScriptName 'avd_current_state_facts.ps1' -StartUtc $genUtc -EndUtc $genUtc -Redacted $true))
     return $lines.ToArray()
 }
 
-Export-ModuleMember -Function Get-AvdcsReportAsset, ConvertTo-AvdcsReportHtml, ConvertTo-AvdcsStatusMarkdown, Get-AvdcsDesignToken, Get-AvdcsMermaidTheme
+function Format-AvdcsProvenanceMarkdown {
+    <#
+    .SYNOPSIS
+        Formats a structured Markdown provenance footer and explicit Report Complete trailer.
+    .DESCRIPTION
+        Pure function: emits only non-secret execution metadata (timestamps, duration, runtime,
+        cloud, planes, Az module summary, warning count, and redaction flag). When -Redacted is
+        set, only non-identifying fields are emitted so redacted status reports pass leak scans.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory = $true)][string]$ScriptName,
+        [string]$StartUtc = '',
+        [string]$EndUtc = '',
+        [double]$ElapsedSeconds = -1,
+        [string]$PowerShellVersion = '',
+        [string]$PowerShellEdition = '',
+        [string]$ExecutionHost = '',
+        [string]$Cloud = '',
+        [string[]]$Planes = @(),
+        [string]$AzModuleSummary = '',
+        [int]$WarningCount = -1,
+        [bool]$Redacted = $false
+    )
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('## Report Provenance')
+    $lines.Add('')
+    $lines.Add('| Field | Value |')
+    $lines.Add('|---|---|')
+    $lines.Add("| Script | ``$ScriptName`` |")
+    if (-not [string]::IsNullOrWhiteSpace($StartUtc)) {
+        $label = if ($Redacted) { 'Snapshot (UTC)' } else { 'Started (UTC)' }
+        $lines.Add("| $label | $StartUtc |")
+    }
+    if (-not $Redacted -and -not [string]::IsNullOrWhiteSpace($EndUtc)) {
+        $lines.Add("| Completed (UTC) | $EndUtc |")
+    }
+    if (-not $Redacted -and $ElapsedSeconds -ge 0) {
+        $elapsed = [math]::Round([decimal]$ElapsedSeconds, 2, [System.MidpointRounding]::AwayFromZero).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+        $lines.Add("| Elapsed | ${elapsed}s |")
+    }
+    if (-not $Redacted -and (-not [string]::IsNullOrWhiteSpace($PowerShellVersion) -or -not [string]::IsNullOrWhiteSpace($PowerShellEdition))) {
+        $psText = if ($PowerShellEdition) { "$PowerShellVersion ($PowerShellEdition)" } else { $PowerShellVersion }
+        $lines.Add("| PowerShell | $psText |")
+    }
+    if (-not $Redacted -and -not [string]::IsNullOrWhiteSpace($ExecutionHost)) {
+        $lines.Add("| Execution Host | $ExecutionHost |")
+    }
+    if (-not $Redacted -and -not [string]::IsNullOrWhiteSpace($Cloud)) {
+        $lines.Add("| Cloud | ``$Cloud`` |")
+    }
+    if (-not $Redacted -and @($Planes).Count -gt 0) {
+        $lines.Add("| Planes | $(($Planes | Where-Object { $_ }) -join ', ') |")
+    }
+    if (-not $Redacted -and -not [string]::IsNullOrWhiteSpace($AzModuleSummary)) {
+        $lines.Add("| Az Modules | $AzModuleSummary |")
+    }
+    if (-not $Redacted -and $WarningCount -ge 0) {
+        $lines.Add("| Warnings | $WarningCount |")
+    }
+    $lines.Add("| Redacted | $(if ($Redacted) { 'Yes' } else { 'No' }) |")
+    $lines.Add('')
+    $lines.Add('---')
+    $lines.Add('')
+    $lines.Add('**Report Complete**')
+    return $lines.ToArray()
+}
+
+Export-ModuleMember -Function Get-AvdcsReportAsset, ConvertTo-AvdcsReportHtml, ConvertTo-AvdcsStatusMarkdown, Format-AvdcsProvenanceMarkdown, Get-AvdcsDesignToken, Get-AvdcsMermaidTheme

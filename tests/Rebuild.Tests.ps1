@@ -95,9 +95,30 @@ Describe 'rebuild/scope.json' {
     $base | ConvertTo-Json -Depth 10 | Set-Content $bad
     { Get-RebuildScope -Path $bad } | Should -Throw '*listed twice*'
     $base = Get-Content (Join-Path $script:root 'rebuild/scope.json') -Raw | ConvertFrom-Json
-    $base.rest[0].parentTypes = @('microsoft.web/sites')
+    $base.rest[0].parentTypes = @('microsoft.batch/batchaccounts')
     $base | ConvertTo-Json -Depth 10 | Set-Content $bad
     { Get-RebuildScope -Path $bad } | Should -Throw "*doesn't read*"
+  }
+
+  It 'includes Azure/FederalAVD inventory resource types under inventory:accelerator' {
+    $types = @($script:scope.resourceGraph | ForEach-Object { $_.type })
+    $expected = @(
+      'microsoft.web/sites',
+      'microsoft.web/serverfarms',
+      'microsoft.netapp/netappaccounts',
+      'microsoft.netapp/netappaccounts/capacitypools',
+      'microsoft.netapp/netappaccounts/capacitypools/volumes',
+      'microsoft.resources/templatespecs',
+      'microsoft.resources/templatespecs/versions',
+      'microsoft.compute/galleries/applications',
+      'microsoft.compute/galleries/applications/versions',
+      'microsoft.insights/workbooks'
+    )
+    foreach ($t in $expected) {
+      $types | Should -Contain $t
+      $entry = $script:scope.resourceGraph | Where-Object { $_.type -eq $t }
+      @($entry.serves) | Should -Contain 'inventory:accelerator'
+    }
   }
 }
 
