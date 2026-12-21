@@ -64,7 +64,10 @@
         "hostMiLeastPrivilege": { "type": ["boolean", "null"] },
         "canaryDeployed": { "type": ["boolean", "null"] },
         "preauthorizedContainmentReady": { "type": ["boolean", "null"] },
-        "overQuotaPagingReady": { "type": ["boolean", "null"] }
+        "overQuotaPagingReady": { "type": ["boolean", "null"] },
+        "tenantRootKvSpClean": { "type": ["boolean", "null"] },
+        "automationLocalAuthClean": { "type": ["boolean", "null"] },
+        "tier0BackupImmutable": { "type": ["boolean", "null"] }
       }
     },
     "checks": {

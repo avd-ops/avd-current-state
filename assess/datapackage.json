@@ -2,8 +2,8 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "4.4.0",
-  "created": "2026-12-20T14:30:04-06:00",
+  "version": "4.5.0",
+  "created": "2026-12-21T08:43:53-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.",
   "licenses": [
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "51697f1fb1e7d51c5a222edf6a1d996ac2d4e04d",
-    "tag": "v4.4.0",
+    "commit": "b829c534b50197bed9a24eb11999e7a4bee5fa1f",
+    "tag": "v4.5.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -45,8 +45,8 @@
       "path": "README.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 15501,
-      "hash": "sha256:b292f878fe067048e45f7f2042cf0ee560d3fb4be69133ef018770e34ff74225"
+      "bytes": 15857,
+      "hash": "sha256:9449ef7e4df1a33be3f42a4a778f3015b054bd924284b059a3fa9bddd87c8950"
     },
     {
       "name": "contracts-readme-md",
@@ -407,8 +407,8 @@
       "path": "contracts/schemas/current-state-facts.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 34904,
-      "hash": "sha256:cd82631e1fe235e4fa35ab3074e1b9be1f46adf9122e8011e24992288fc1f251"
+      "bytes": 36082,
+      "hash": "sha256:aeb17764ff14b88371e0edd5d39d4cd9685657a152220b97850e4d45204ba8f5"
     },
     {
       "name": "schema-fact-register",
@@ -511,8 +511,8 @@
       "path": "contracts/schemas/security-posture.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 3655,
-      "hash": "sha256:b1cc73feaf789e21b51990aadd98ad81778295dc4d51c5677269933c74475806"
+      "bytes": 3853,
+      "hash": "sha256:fb68224700ea8be651a7f32f54d70acc181c7a53f98b04b38c919bd74973ed24"
     },
     {
       "name": "schema-source-inventory",
@@ -581,8 +581,8 @@
       "path": "gaps/aof-defensible-architecture.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 3598,
-      "hash": "sha256:b7a953d80ecfaa1e7fe3ae00955fba0b9ad8be4e32982f67ba05c9d8459c5e19"
+      "bytes": 6431,
+      "hash": "sha256:7e6718a1d98a87eadaf5088c14544faf290041b5ef8532be7d4658ec55b97b3e"
     },
     {
       "name": "gap-app-delivery-scope",
@@ -1005,8 +1005,8 @@
       "path": "map.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 303157,
-      "hash": "sha256:96b0521e57f6b98f1c6d4292b760711f64a2eacbbd7ee1e0737af3ae580929c5",
+      "bytes": 305863,
+      "hash": "sha256:cb44ffc8a8bb5ee0090a669848c62a74fd0924b22c5ea0e6be5da241c31e90d6",
       "schemaString": "avd-assess-map/v1",
       "jsonSchema": "contracts/schemas/assess-map.schema.json",
       "idPaths": [
@@ -1164,8 +1164,8 @@
       "path": "methods/security.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 7312,
-      "hash": "sha256:5464767e76a348248b4d1c88acd7b85f5216d12108fb5585432b6d4f2d45d229"
+      "bytes": 8085,
+      "hash": "sha256:edd4cab53331c29c57f9a6cda8f9af2022f3f0be67687932a31b1e37c7528c15"
     },
     {
       "name": "method-targets-benchmarks",
