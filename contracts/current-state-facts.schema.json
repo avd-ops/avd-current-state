@@ -322,6 +322,7 @@
               "defaultRoutes": { "$ref": "#/$defs/countMap", "description": "Route tables' 0.0.0.0/0 routes by next hop type" },
               "publicIps": { "$ref": "#/$defs/count" },
               "hostPublicRdp": { "$ref": "#/$defs/count", "description": "NSG rules on session host subnets or NICs allowing inbound TCP/UDP 3389 from Internet or Any" },
+              "bastionHosts": { "$ref": "#/$defs/count", "description": "Count of Azure Bastion hosts deployed in the subscription for administrative egress and C2 inventory review" },
               "privateEndpoints": { "$ref": "#/$defs/countMap", "description": "By group ID (file, blob, ...)" },
               "sessionHostEgressRestricted": { "$ref": "#/$defs/flag", "description": "True when session host subnets enforce explicit default-deny outbound NSG rules or route 0.0.0.0/0 to a firewall" },
               "sessionHostEastWestDenied": { "$ref": "#/$defs/flag", "description": "True when NSG rules deny intra-subnet east-west traffic between session hosts" },
@@ -335,7 +336,8 @@
               "total": { "$ref": "#/$defs/count" },
               "softDelete": { "$ref": "#/$defs/count" },
               "purgeProtection": { "$ref": "#/$defs/count" },
-              "canaryCount": { "$ref": "#/$defs/count", "description": "Count of Key Vaults tagged avd-security-canary=true (metadata only; excluded from data-plane sweeps)" }
+              "canaryCount": { "$ref": "#/$defs/count", "description": "Count of Key Vaults tagged avd-security-canary=true (metadata only; excluded from data-plane sweeps)" },
+              "tenantRootServicePrincipalRoles": { "$ref": "#/$defs/count", "description": "Count of service principal role assignments holding Key Vault Administrator or Key Vault Secrets User at Tenant Root scope" }
             }
           },
           "logAnalytics": {
@@ -365,7 +367,17 @@
               "overQuotaAlertConfigured": { "$ref": "#/$defs/flag", "description": "Whether a real-time alert rule monitors _LogOperation OverQuota spikes" },
               "preauthorizedContainmentEnabled": { "$ref": "#/$defs/flag", "description": "Whether opt-in deterministic non-LLM L1 single-host containment is enabled" },
               "canaryHostPoolCount": { "$ref": "#/$defs/count", "description": "Count of empty AVD host pools tagged avd-security-canary=true (metadata only; excluded from data-plane sweeps)" },
-              "ghostTrapCount": { "$ref": "#/$defs/count", "description": "Count of isolated Ghost Trap canary session-host fixtures tagged avd-security-canary=true (metadata only)" }
+              "ghostTrapCount": { "$ref": "#/$defs/count", "description": "Count of isolated Ghost Trap canary session-host fixtures tagged avd-security-canary=true (metadata only)" },
+              "automationAccounts": { "$ref": "#/$defs/count", "description": "Count of Azure Automation accounts deployed in the subscription" },
+              "automationLocalAuthEnabled": { "$ref": "#/$defs/count", "description": "Count of Azure Automation accounts with local authentication enabled (disableLocalAuth not true)" }
+            }
+          },
+          "recoveryVaults": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "total": { "$ref": "#/$defs/count", "description": "Total Recovery Services vaults in the subscription" },
+              "immutableVaults": { "$ref": "#/$defs/count", "description": "Count of Recovery Services vaults with immutability enabled (Locked or Unlocked)" }
             }
           },
           "policy": {
