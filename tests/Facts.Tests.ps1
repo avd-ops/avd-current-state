@@ -250,7 +250,10 @@ Describe 'avd_current_state_facts.ps1' {
     $htmlText = Get-Content $htmlFile[0].FullName -Raw
     $jsonText = Get-Content $jsonFile[0].FullName -Raw
     $mdText | Should -Match '# AVD Estate Status'
+    $mdText | Should -Match '## Report Provenance'
+    $mdText | Should -Match '\*\*Report Complete\*\*'
     $htmlText | Should -Match '<title>AVD Estate Status \| avd-current-state</title>'
+    $htmlText | Should -Match '<strong>Report Complete</strong>'
     $jsonText | Should -Match '"avd-status-bundle/v1"'
     foreach ($x in $script:secrets) {
       $mdText | Should -Not -Match ([regex]::Escape($x))

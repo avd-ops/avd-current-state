@@ -25,7 +25,7 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
   - Enforced centrally via `.github/workflows/hygiene.yml` calling `avd-ops/.github/workflows/reusable-hygiene.yml` (`avd-ops` ADR 0046) instead of a repo-local `tests/HelpParityGuard.Tests.ps1`.
   - **Verify:** `pwsh -c "Get-Help .\avd_current_state_collector.ps1 -Full"` shows every parameter, and the `hygiene` CI workflow passes.
 
-- [ ] **1.3 Report provenance footer, empty-section clarity, and optional transcript (`-Log`)**
+- [x] **1.3 Report provenance footer, empty-section clarity, and optional transcript (`-Log`)**
   - Upgrade `summary.md`, `summary.html` (`lib/AvdReport.psm1`), and `-StatusReport` (`avd_current_state_facts.ps1`) with a structured provenance footer: script version/commit, start/end UTC timestamps, elapsed duration, PowerShell edition/version, execution host (`CloudShell` vs `Local`), Az module version summary, warning count, and an explicit `Report Complete` trailer.
   - Ensure empty datasets render clean empty-state copy rather than empty or broken tables.
   - Add an opt-in `-Log` switch that starts a PowerShell transcript inside `-OutputPath` (never the script directory) and always stops it inside a `finally` block.
