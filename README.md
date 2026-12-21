@@ -395,6 +395,17 @@ avd-validation-20260919T141120.zip
 
 The collector and the validator also write their report as one HTML file (`summary.html`, `validation-report.html`) in the avd-ops look: the brand bar, the research notice, results as labeled pills, the verdict as a banner, light and dark following the system, and a light layout when printed or saved as PDF. The page holds exactly what the Markdown report holds. It is built by `lib/AvdReport.psm1` from the pinned design system copy in `site/assets/` (`design-system.lock.json`): the stylesheets, fonts and logo are inlined, it has no script, and its Content-Security-Policy allows nothing from the network, so it opens offline from Cloud Shell (download it), Windows or macOS. A copy of a script run on its own, without `lib/` and `site/` beside it, writes only the Markdown. Like the Markdown report, it names the subscription and the identity that ran it: share it only where those may go.
 
+**Synthetic sample previews** (100% synthetic, zero tenant data, open offline in any browser):
+
+- [`examples/sample-summary.html`](examples/sample-summary.html) — collector summary report with workload overview, `Azure/FederalAVD` accelerator indicators, empty-state warnings, and full provenance footer.
+- [`examples/sample-status-report.html`](examples/sample-status-report.html) — redacted `-StatusReport` dashboard built from synthetic `C11` facts and `C21` assessment outcomes with keyed pseudonyms only.
+
+Regenerate or verify both previews offline with:
+
+```powershell
+pwsh -NoProfile -File ./scripts/Build-AvdSampleReports.ps1 -Check
+```
+
 ---
 
 ## Second Brain

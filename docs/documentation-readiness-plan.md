@@ -31,7 +31,7 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
   - Add an opt-in `-Log` switch that starts a PowerShell transcript inside `-OutputPath` (never the script directory) and always stops it inside a `finally` block.
   - **Verify:** Updated/new Pester assertions in `tests/Report.Tests.ps1` and `tests/CollectorRun.Tests.ps1` pass.
 
-- [ ] **1.4 Committed synthetic redacted sample reports**
+- [x] **1.4 Committed synthetic redacted sample reports**
   - Generate and commit 100% synthetic, redacted `examples/sample-summary.html` and `examples/sample-status-report.html` (plus a deterministic generator script/test guard) so reviewers can inspect report polish, layout, and print-to-PDF output in 30 seconds without running against a subscription.
   - Link both samples from `README.md`.
   - **Verify:** `tests/ReadOnlyGuard.Tests.ps1` and leak checks pass (zero real IDs, domains, or names), and rendered pages look clean on desktop, mobile, and print-to-PDF.

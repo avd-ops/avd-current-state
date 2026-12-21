@@ -365,7 +365,8 @@ function ConvertTo-AvdcsStatusMarkdown {
     [OutputType([string[]])]
     param(
         [Parameter(Mandatory = $true)][object]$Snapshot,
-        [object]$Assessment
+        [object]$Assessment,
+        [string]$ScriptVersion = ''
     )
     if ("$(Get-AvdcsStatusProp $Snapshot 'schema')" -notin @('avd-current-state-facts/v1', 'avd-estate-facts/v1')) {
         throw "The snapshot isn't avd-current-state-facts/v1."
@@ -542,7 +543,7 @@ function ConvertTo-AvdcsStatusMarkdown {
     }
 
     $lines.Add('')
-    $lines.AddRange([string[]](Format-AvdcsProvenanceMarkdown -ScriptName 'avd_current_state_facts.ps1' -StartUtc $genUtc -EndUtc $genUtc -Redacted $true))
+    $lines.AddRange([string[]](Format-AvdcsProvenanceMarkdown -ScriptName 'avd_current_state_facts.ps1' -ScriptVersion $ScriptVersion -StartUtc $genUtc -EndUtc $genUtc -Redacted $true))
     return $lines.ToArray()
 }
 
@@ -559,6 +560,7 @@ function Format-AvdcsProvenanceMarkdown {
     [OutputType([string[]])]
     param(
         [Parameter(Mandatory = $true)][string]$ScriptName,
+        [string]$ScriptVersion = '',
         [string]$StartUtc = '',
         [string]$EndUtc = '',
         [double]$ElapsedSeconds = -1,
@@ -577,6 +579,9 @@ function Format-AvdcsProvenanceMarkdown {
     $lines.Add('| Field | Value |')
     $lines.Add('|---|---|')
     $lines.Add("| Script | ``$ScriptName`` |")
+    if (-not [string]::IsNullOrWhiteSpace($ScriptVersion)) {
+        $lines.Add("| Version | ``$ScriptVersion`` |")
+    }
     if (-not [string]::IsNullOrWhiteSpace($StartUtc)) {
         $label = if ($Redacted) { 'Snapshot (UTC)' } else { 'Started (UTC)' }
         $lines.Add("| $label | $StartUtc |")

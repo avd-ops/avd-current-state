@@ -20,3 +20,4 @@ jobs:
       check-ps-help: true
       tools-ref: 'dc589bae1ae97928c455fc922657fc04c8f20715'
       ps-entry-points: 'avd_current_state.ps1,avd_current_state_collector.ps1,avd_deployment_validator.ps1,avd_current_state_facts.ps1,avd_current_state_drift.ps1'
+      report-files: 'examples/sample-*.html'
