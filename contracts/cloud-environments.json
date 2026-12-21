@@ -17,6 +17,7 @@
       "keyVaultDnsSuffix": "vault.azure.net",
       "logAnalyticsWorkspaceSuffix": "opinsights.azure.com",
       "logAnalyticsOdsSuffix": "ods.opinsights.azure.com",
+      "logAnalyticsApiHost": "api.loganalytics.io",
       "avd": {
         "rdwebUrl": "https://rdweb.wvd.microsoft.com",
         "feedDiscoveryUrl": "https://rdweb.wvd.microsoft.com/api/arm/feeddiscovery",
@@ -96,6 +97,7 @@
       "keyVaultDnsSuffix": "vault.usgovcloudapi.net",
       "logAnalyticsWorkspaceSuffix": "opinsights.azure.us",
       "logAnalyticsOdsSuffix": "ods.opinsights.azure.us",
+      "logAnalyticsApiHost": "api.loganalytics.us",
       "avd": {
         "rdwebUrl": "https://rdweb.wvd.azure.us",
         "feedDiscoveryUrl": "https://rdweb.wvd.azure.us/api/arm/feeddiscovery",
@@ -162,6 +164,7 @@
       "keyVaultDnsSuffix": "vault.azure.net",
       "logAnalyticsWorkspaceSuffix": "opinsights.azure.com",
       "logAnalyticsOdsSuffix": "ods.opinsights.azure.com",
+      "logAnalyticsApiHost": "api.loganalytics.io",
       "avd": {
         "rdwebUrl": "https://rdweb.wvd.microsoft.com",
         "feedDiscoveryUrl": "https://rdweb.wvd.microsoft.com/api/arm/feeddiscovery",
@@ -240,6 +243,7 @@
       "keyVaultDnsSuffix": "vault.usgovcloudapi.net",
       "logAnalyticsWorkspaceSuffix": "opinsights.azure.us",
       "logAnalyticsOdsSuffix": "ods.opinsights.azure.us",
+      "logAnalyticsApiHost": "api.loganalytics.us",
       "avd": {
         "rdwebUrl": "https://rdweb.wvd.azure.us",
         "feedDiscoveryUrl": "https://rdweb.wvd.azure.us/api/arm/feeddiscovery",

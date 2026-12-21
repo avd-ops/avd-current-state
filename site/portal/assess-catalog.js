@@ -10,7 +10,7 @@
   'use strict';
   return {
     "method": 10,
-    "assessCommit": "a076c09a52a86c366a2c09dcbf5484bb08ae5c1f",
+    "assessCommit": "51697f1fb1e7d51c5a222edf6a1d996ac2d4e04d",
     "landingZoneCommit": "ae6e80b574cccde570d0053d4c62b519d31052a8",
     "checks": {
       "asm-personal-start-vm-on-connect": {
@@ -170,7 +170,6 @@
         "severity": "medium",
         "claims": [
           "ref:avd-rbac#user-role",
-          "ref:caf-avd-identity#groups-not-users",
           "ref:review-checklists-avd#D01.06"
         ],
         "remediation": {
@@ -835,7 +834,7 @@
         "pillar": "reliability",
         "severity": "low",
         "claims": [
-          "ref:caf-avd-bcdr#hosts-stateless-no-vm-backup",
+          "ref:avd-multiregion-bcdr#pool-types-state",
           "ref:review-checklists-avd#A03.03"
         ],
         "remediation": {

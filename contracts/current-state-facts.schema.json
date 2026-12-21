@@ -118,6 +118,28 @@
                 "validationEnvironment": { "$ref": "#/$defs/flag" },
                 "startVmOnConnect": { "$ref": "#/$defs/flag" },
                 "diagnosticsSetting": { "enum": ["all", "required", "partial", "none"] },
+                "enabledLogCategories": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "Checkpoint",
+                      "Error",
+                      "Management",
+                      "Connection",
+                      "HostRegistration",
+                      "AgentHealthStatus",
+                      "NetworkData",
+                      "ConnectionGraphicsData",
+                      "SessionHostManagement",
+                      "AutoscaleEvaluationPooled",
+                      "MultiLinkAdd",
+                      "Feed",
+                      "allLogs"
+                    ]
+                  },
+                  "description": "Enabled Azure Monitor diagnostic log categories on the host pool (category names only, never workspace IDs)"
+                },
                 "graphicsDiagnosticsEnabled": { "$ref": "#/$defs/flag", "description": "Whether the host pool's diagnostic settings send ConnectionGraphics (or allLogs) to Log Analytics" },
                 "agentUpdate": {
                   "type": "object",
@@ -219,7 +241,9 @@
                     "arcConnected": { "$ref": "#/$defs/count", "description": "Session hosts backed by an Arc-enabled server (Microsoft.HybridCompute/machines)" },
                     "arcAgentDisconnected": { "$ref": "#/$defs/count", "description": "Arc-backed session hosts whose Connected Machine agent status is not Connected" },
                     "cloudDeviceExtensionFailed": { "$ref": "#/$defs/count", "description": "Arc-backed session hosts where Microsoft.AzureVirtualDesktop.CloudDeviceExtension is not Succeeded" },
-                    "gpuMaxSessionOver25": { "$ref": "#/$defs/count", "description": "NVIDIA GPU hosts in a pooled host pool whose maxSessionLimit exceeds 25 concurrent users" }
+                    "gpuMaxSessionOver25": { "$ref": "#/$defs/count", "description": "NVIDIA GPU hosts in a pooled host pool whose maxSessionLimit exceeds 25 concurrent users" },
+                    "managedIdentityBroadRbac": { "$ref": "#/$defs/count", "description": "Session host VMs whose managed identity holds Owner, Contributor, User Access Administrator, Role Based Access Control Administrator, any subscription- or management-group-scoped role assignment, or data-plane secret/write roles (Key Vault Secrets User/Officer/Administrator, Storage Blob Data Contributor/Owner, Virtual Machine Contributor) reachable via IMDS; excludes zero-RBAC DCR/DCE monitoring identities" },
+                    "wdacOrAppLockerEnforced": { "$ref": "#/$defs/count", "description": "Session host VMs with App Control for Business (WDAC) or AppLocker enforcement verified" }
                   }
                 },
                 "vmSizes": { "$ref": "#/$defs/countMap" },
@@ -298,7 +322,10 @@
               "defaultRoutes": { "$ref": "#/$defs/countMap", "description": "Route tables' 0.0.0.0/0 routes by next hop type" },
               "publicIps": { "$ref": "#/$defs/count" },
               "hostPublicRdp": { "$ref": "#/$defs/count", "description": "NSG rules on session host subnets or NICs allowing inbound TCP/UDP 3389 from Internet or Any" },
-              "privateEndpoints": { "$ref": "#/$defs/countMap", "description": "By group ID (file, blob, ...)" }
+              "privateEndpoints": { "$ref": "#/$defs/countMap", "description": "By group ID (file, blob, ...)" },
+              "sessionHostEgressRestricted": { "$ref": "#/$defs/flag", "description": "True when session host subnets enforce explicit default-deny outbound NSG rules or route 0.0.0.0/0 to a firewall" },
+              "sessionHostEastWestDenied": { "$ref": "#/$defs/flag", "description": "True when NSG rules deny intra-subnet east-west traffic between session hosts" },
+              "flowLogsEnabledSubnets": { "$ref": "#/$defs/count", "description": "Count of AVD subnets covered by active VNet/NSG flow logs preserving client-to-host identity" }
             }
           },
           "keyVaults": {
@@ -307,7 +334,8 @@
             "properties": {
               "total": { "$ref": "#/$defs/count" },
               "softDelete": { "$ref": "#/$defs/count" },
-              "purgeProtection": { "$ref": "#/$defs/count" }
+              "purgeProtection": { "$ref": "#/$defs/count" },
+              "canaryCount": { "$ref": "#/$defs/count", "description": "Count of Key Vaults tagged avd-security-canary=true (metadata only; excluded from data-plane sweeps)" }
             }
           },
           "logAnalytics": {
@@ -333,7 +361,11 @@
               "alerts": { "$ref": "#/$defs/count" },
               "diagnostics": { "$ref": "#/$defs/count" },
               "activityLogAlerts": { "$ref": "#/$defs/count", "description": "Total active Activity Log Alert rules in the subscription (all types, toward the 100-rule limit)" },
-              "serviceHealthAlerts": { "$ref": "#/$defs/count" }
+              "serviceHealthAlerts": { "$ref": "#/$defs/count" },
+              "overQuotaAlertConfigured": { "$ref": "#/$defs/flag", "description": "Whether a real-time alert rule monitors _LogOperation OverQuota spikes" },
+              "preauthorizedContainmentEnabled": { "$ref": "#/$defs/flag", "description": "Whether opt-in deterministic non-LLM L1 single-host containment is enabled" },
+              "canaryHostPoolCount": { "$ref": "#/$defs/count", "description": "Count of empty AVD host pools tagged avd-security-canary=true (metadata only; excluded from data-plane sweeps)" },
+              "ghostTrapCount": { "$ref": "#/$defs/count", "description": "Count of isolated Ghost Trap canary session-host fixtures tagged avd-security-canary=true (metadata only)" }
             }
           },
           "policy": {

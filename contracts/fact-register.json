@@ -1432,6 +1432,17 @@
       "evidences": []
     },
     {
+      "id": "c11.hostPool.enabledLogCategories",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/enabledLogCategories",
+      "grain": "hostPool",
+      "unit": "categories",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
       "id": "c11.hostPool.autoscaleLogs",
       "tier": "azure",
       "contract": "C11",

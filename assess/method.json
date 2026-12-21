@@ -651,7 +651,7 @@
       "from": "graph-rest",
       "property": "groups/id",
       "claims": [
-        "ref:caf-avd-identity#groups-not-users",
+        "ref:avd-rbac#user-role",
         "gap:identity-scope"
       ]
     },
@@ -1501,7 +1501,7 @@
       "type": "microsoft.recoveryservices/vaults/backupfabrics",
       "property": "properties.sourceResourceId",
       "claims": [
-        "ref:caf-avd-bcdr#hosts-stateless-no-vm-backup",
+        "ref:avd-multiregion-bcdr#pool-types-state",
         "ref:resource-graph-tables#recovery-services-table",
         "gap:reliability-scope"
       ]
@@ -2017,7 +2017,6 @@
       "severity": "medium",
       "claims": [
         "ref:avd-rbac#user-role",
-        "ref:caf-avd-identity#groups-not-users",
         "ref:review-checklists-avd#D01.06"
       ],
       "facts": [
@@ -3441,7 +3440,7 @@
       "pillar": "reliability",
       "severity": "low",
       "claims": [
-        "ref:caf-avd-bcdr#hosts-stateless-no-vm-backup",
+        "ref:avd-multiregion-bcdr#pool-types-state",
         "ref:review-checklists-avd#A03.03"
       ],
       "facts": [
