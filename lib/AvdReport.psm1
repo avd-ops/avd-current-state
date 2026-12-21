@@ -585,7 +585,7 @@ function Format-AvdcsProvenanceMarkdown {
         $lines.Add("| Completed (UTC) | $EndUtc |")
     }
     if (-not $Redacted -and $ElapsedSeconds -ge 0) {
-        $elapsed = [math]::Round($ElapsedSeconds, 2).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+        $elapsed = [math]::Round([decimal]$ElapsedSeconds, 2, [System.MidpointRounding]::AwayFromZero).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
         $lines.Add("| Elapsed | ${elapsed}s |")
     }
     if (-not $Redacted -and (-not [string]::IsNullOrWhiteSpace($PowerShellVersion) -or -not [string]::IsNullOrWhiteSpace($PowerShellEdition))) {
