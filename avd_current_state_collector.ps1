@@ -316,12 +316,12 @@ function Read-RebuildEvidence {
     $graph = {
         param($body)
         $r = Invoke-AzRestMethod -Method POST -Path '/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01' -Payload ($body | ConvertTo-Json -Depth 5 -Compress)
-        @{ StatusCode = $r.StatusCode; Content = $r.Content }
+        @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
     }
     $rest = {
         param($path)
         $r = Invoke-AzRestMethod -Method GET -Path $path
-        @{ StatusCode = $r.StatusCode; Content = $r.Content }
+        @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
     }
     $rebuildDir = Join-Path $SubDir 'rebuild'
     $rows = @{}
@@ -632,12 +632,12 @@ if ($script:IsSummaryMode) {
         $summaryGraph = {
             param($body)
             $r = Invoke-AzRestMethod -Method POST -Path '/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01' -Payload ($body | ConvertTo-Json -Depth 5 -Compress)
-            @{ StatusCode = $r.StatusCode; Content = $r.Content }
+            @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
         }
         $summaryRest = {
             param($path)
             $r = Invoke-AzRestMethod -Method GET -Path $path
-            @{ StatusCode = $r.StatusCode; Content = $r.Content }
+            @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
         }
     }
 
