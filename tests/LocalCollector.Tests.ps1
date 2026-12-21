@@ -428,4 +428,30 @@ Describe 'Synthetic profile tree, junction/reparse guard and bundle zip generati
       }
     }
   }
+
+  It 'stages and packs the full toolkit ZIP with post-stage SHA256SUMS.txt and .zip.sha256' {
+    $stageDir = Join-Path $TestDrive 'toolkit-stage'
+    $zipPath = Join-Path $TestDrive 'avd-current-state-toolkit.zip'
+    $localScript = Join-Path $TestDrive 'avd_current_state_local.ps1'
+    $null = & (Join-Path $script:root 'scripts/Build-AvdLocalRelease.ps1') -OutputPath $localScript
+
+    $builder = Join-Path $script:root 'scripts/Build-AvdToolkitRelease.ps1'
+    $staged = & $builder -Root $script:root -StageDir $stageDir -ZipPath $zipPath -LocalScriptPath $localScript -StageOnly
+    $staged.SignedCandidates | Should -BeGreaterThan 10
+    Test-Path -LiteralPath (Join-Path $stageDir 'avd_current_state_collector.ps1') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'avd_current_state_local.ps1') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'lib/AvdReport.psm1') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'examples/sample-summary.html') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'site/assets/avd-ops.css') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'LICENSE') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'tests') | Should -BeFalse
+
+    $packed = & $builder -Root $script:root -StageDir $stageDir -ZipPath $zipPath -LocalScriptPath $localScript -PackOnly
+    Test-Path -LiteralPath (Join-Path $stageDir 'SHA256SUMS.txt') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath $zipPath -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath "$zipPath.sha256" -PathType Leaf | Should -BeTrue
+    $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $packed.ZipSha256 | Should -Be $actualHash
+    (Get-Content -LiteralPath "$zipPath.sha256" -Raw).Trim() | Should -Match "^$actualHash  avd-current-state-toolkit\.zip$"
+  }
 }
