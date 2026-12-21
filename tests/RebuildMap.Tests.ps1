@@ -419,4 +419,102 @@ Describe 'AVD Accelerator estate' {
     $script:accelParams.fslogixProfileSizeMiB.status | Should -Be 'unknown'
     $script:accelParams.enrollInIntune.status | Should -Be 'unexpressible'
   }
+
+  It 'emits brownfield reuse hooks and referencedResources when -ReuseExisting is passed' {
+    $scope = Get-Content -Raw (Join-Path $script:root 'rebuild/scope.json') | ConvertFrom-Json
+    $null = $scope
+    $rgSvc = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-service-objects"
+    $rgCompute = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-pool-compute"
+    $rgNet = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-network"
+    $rgStorage = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-storage"
+    $rgMon = "$($script:sub)/resourceGroups/rg-avd-dev-use2-monitoring"
+    $hp = "$rgSvc/providers/Microsoft.DesktopVirtualization/hostPools/vdpool-app1-dev-use2-001"
+    $vnet = "$rgNet/providers/Microsoft.Network/virtualNetworks/vnet-app1-dev-use2-001"
+    $vm = "$rgCompute/providers/Microsoft.Compute/virtualMachines/vmapp1duse20001"
+    $nic = "$rgCompute/providers/Microsoft.Network/networkInterfaces/nic-01-vmapp1duse20001"
+    $stFsl = "$rgStorage/providers/Microsoft.Storage/storageAccounts/stfslapp1dabc"
+    $stAppa = "$rgStorage/providers/Microsoft.Storage/storageAccounts/stappaapp1dabc"
+    $law = "$rgMon/providers/Microsoft.OperationalInsights/workspaces/log-avd-dev-use2"
+    $dcr = "$rgMon/providers/Microsoft.Insights/dataCollectionRules/microsoft-avdi-eastus2"
+    $rows = @{
+      'microsoft.resources/subscriptions/resourcegroups' = @(
+        ConvertTo-Row @{ id = $rgSvc; name = 'rg-avd-app1-dev-use2-service-objects'; location = 'eastus2'; tags = @{ FSLogixPath = '\\stfslapp1dabc.file.core.windows.net\fslogix-pc-app1-dev-use2-001' } }
+      )
+      'microsoft.desktopvirtualization/hostpools' = @(ConvertTo-Row @{ id = $hp; name = 'vdpool-app1-dev-use2-001'; location = 'eastus2'; properties = @{ hostPoolType = 'Pooled'; maxSessionLimit = 8 } })
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = @(ConvertTo-Row @{ id = "$hp/sessionHosts/vmapp1duse20001.contoso.com"; properties = @{ resourceId = $vm } })
+      'microsoft.compute/virtualmachines' = @(ConvertTo-Row @{ id = $vm; name = 'vmapp1duse20001'; location = 'eastus2'; properties = @{ networkProfile = @{ networkInterfaces = @(@{ id = $nic }) } } })
+      'microsoft.network/networkinterfaces' = @(ConvertTo-Row @{ id = $nic; name = 'nic-01-vmapp1duse20001'; properties = @{ ipConfigurations = @(@{ properties = @{ subnet = @{ id = "$vnet/subnets/snet-avd-app1-dev-use2-001" } } }) } })
+      'microsoft.network/virtualnetworks' = @(ConvertTo-Row @{ id = $vnet; name = 'vnet-app1-dev-use2-001'; location = 'eastus2'; properties = @{ addressSpace = @{ addressPrefixes = @('10.10.0.0/16') }; subnets = @(@{ id = "$vnet/subnets/snet-avd-app1-dev-use2-001"; name = 'snet-avd-app1-dev-use2-001'; properties = @{ addressPrefix = '10.10.1.0/24' } }) } })
+      'microsoft.storage/storageaccounts' = @(
+        ConvertTo-Row @{ id = $stFsl; name = 'stfslapp1dabc'; kind = 'FileStorage'; sku = @{ name = 'Premium_LRS' } }
+        ConvertTo-Row @{ id = $stAppa; name = 'stappaapp1dabc'; kind = 'FileStorage'; sku = @{ name = 'Premium_ZRS' } }
+      )
+      'microsoft.operationalinsights/workspaces' = @(ConvertTo-Row @{ id = $law; name = 'log-avd-dev-use2'; properties = @{ retentionInDays = 90 } })
+      'microsoft.insights/datacollectionrules' = @(ConvertTo-Row @{ id = $dcr; name = 'microsoft-avdi-eastus2'; properties = @{ destinations = @{ logAnalytics = @(@{ name = 'law'; workspaceResourceId = $law }) } } })
+      'microsoft.insights/datacollectionruleassociations' = @(ConvertTo-Row @{ id = "$vm/providers/Microsoft.Insights/dataCollectionRuleAssociations/avdi"; properties = @{ dataCollectionRuleId = $dcr } })
+    }
+    $reuseMap = (Get-LzRebuildMap -Rows $rows -Rest @{} -RoleAssignments @() -ParameterList $script:params -ReuseExisting)[0]
+    $reuseMap.parameters.existingSessionHostSubnetId.status | Should -Be 'found'
+    $reuseMap.parameters.existingSessionHostSubnetId.value | Should -Be "$vnet/subnets/snet-avd-app1-dev-use2-001"
+    $reuseMap.parameters.existingLogAnalyticsWorkspaceId.status | Should -Be 'found'
+    $reuseMap.parameters.existingLogAnalyticsWorkspaceId.value | Should -Be $law
+    $reuseMap.parameters.existingProfileShareUncPath.status | Should -Be 'found'
+    $reuseMap.parameters.existingProfileShareUncPath.value | Should -Be '\\stfslapp1dabc.file.core.windows.net\fslogix-pc-app1-dev-use2-001'
+    $reuseMap.referencedResources.ownership | Should -Be 'referenced-not-owned'
+    $reuseMap.referencedResources.resourceGroups | Should -Contain 'rg-avd-app1-dev-use2-network'
+    $reuseMap.referencedResources.resourceGroups | Should -Contain 'rg-avd-dev-use2-monitoring'
+    $reuseMap.referencedResources.resourceGroups | Should -Contain 'rg-avd-app1-dev-use2-storage'
+  }
+}
+
+Describe 'Get-LzRebuildMap: landing zone deployed with all 4 brownfield hooks' {
+  It 'maps all 4 existing hooks as found, bypasses greenfield network/storage/LAW params, and passes round trip' {
+    $e = Get-DevEstate
+    $sharedNetRg = "$($script:sub)/resourceGroups/rg-shared-net"
+    $sharedVnet = "$sharedNetRg/providers/Microsoft.Network/virtualNetworks/vnet-shared"
+    $sharedHostSub = "$sharedVnet/subnets/snet-avd-hosts"
+    $sharedPeSub = "$sharedVnet/subnets/snet-avd-pe"
+    $sharedMonRg = "$($script:sub)/resourceGroups/rg-shared-mon"
+    $sharedLaw = "$sharedMonRg/providers/Microsoft.OperationalInsights/workspaces/law-shared"
+    $externalUnc = '\\stshared.file.core.windows.net\profiles'
+
+    $hp = $e.Rows['microsoft.desktopvirtualization/hostpools'][0].id
+    $e.Rows['microsoft.network/networkinterfaces'][0].properties.ipConfigurations[0].properties.subnet.id = $sharedHostSub
+    $e.Rows['microsoft.network/virtualnetworks'] = @(ConvertTo-Row @{ id = $sharedVnet; name = 'vnet-shared'; location = 'northcentralus'
+        properties = @{ addressSpace = @{ addressPrefixes = @('10.200.0.0/16') }
+          subnets = @(
+            @{ id = $sharedHostSub; name = 'snet-avd-hosts'; properties = @{ addressPrefix = '10.200.1.0/24' } }
+            @{ id = $sharedPeSub; name = 'snet-avd-pe'; properties = @{ addressPrefix = '10.200.2.0/27' } }) } })
+    $e.Rows['microsoft.network/privateendpoints'] = @(ConvertTo-Row @{ id = "$sharedNetRg/providers/Microsoft.Network/privateEndpoints/pe-hostpool"; name = 'pe-hostpool'; location = 'northcentralus'
+        properties = @{ subnet = @{ id = $sharedPeSub }; privateLinkServiceConnections = @(@{ name = 'avd'; properties = @{ privateLinkServiceId = $hp; groupIds = @('connection') } }) } })
+    $e.Rows['microsoft.operationalinsights/workspaces'] = @(ConvertTo-Row @{ id = $sharedLaw; name = 'law-shared'; properties = @{ retentionInDays = 180 } })
+    $e.Rows['microsoft.insights/datacollectionrules'][0].properties.destinations.logAnalytics[0].workspaceResourceId = $sharedLaw
+    $e.Rows['microsoft.storage/storageaccounts'] = @()
+    $e.Rest['run-commands'][0].items[0].properties.parameters[0].value = $externalUnc
+    $e.Rest['private-dns-zone-groups'] = @(@{ parentId = "$sharedNetRg/providers/Microsoft.Network/privateEndpoints/pe-hostpool"; status = 'ok'; items = @(ConvertTo-Row @{ name = 'default'; properties = @{ privateDnsZoneConfigs = @(@{ name = 'wvd'; properties = @{ privateDnsZoneId = "$sharedNetRg/providers/Microsoft.Network/privateDnsZones/privatelink.wvd.microsoft.com" } }) } }) })
+    $e.Rest['subscription-diagnostic-settings'][0].items[0].properties.workspaceId = $sharedLaw
+
+    $map = (Get-LzRebuildMap -Rows $e.Rows -Rest $e.Rest -RoleAssignments $e.Roles -ParameterList $script:params)[0]
+    $p = $map.parameters
+    $p.existingSessionHostSubnetId.status | Should -Be 'found'
+    $p.existingSessionHostSubnetId.value | Should -Be $sharedHostSub
+    $p.existingPrivateEndpointSubnetId.status | Should -Be 'found'
+    $p.existingPrivateEndpointSubnetId.value | Should -Be $sharedPeSub
+    $p.existingLogAnalyticsWorkspaceId.status | Should -Be 'found'
+    $p.existingLogAnalyticsWorkspaceId.value | Should -Be $sharedLaw
+    $p.existingProfileShareUncPath.status | Should -Be 'found'
+    $p.existingProfileShareUncPath.value | Should -Be $externalUnc
+    $p.logRetentionDays.value | Should -Be 90
+    $p.profileStorageSku.value | Should -Be 'Premium_ZRS'
+    $map.referencedResources.ownership | Should -Be 'referenced-not-owned'
+    $map.referencedResources.resourceGroups | Should -Be @('rg-shared-mon', 'rg-shared-net')
+
+    $expected = [ordered]@{
+      existingSessionHostSubnetId     = $sharedHostSub
+      existingPrivateEndpointSubnetId = $sharedPeSub
+      existingLogAnalyticsWorkspaceId = $sharedLaw
+      existingProfileShareUncPath     = $externalUnc
+    }
+    (Get-LzRoundTripResult -Map $map -Expected $expected).Passed | Should -BeTrue
+  }
 }

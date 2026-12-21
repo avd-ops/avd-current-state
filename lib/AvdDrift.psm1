@@ -198,6 +198,66 @@ function Get-DriftLandingZoneCorrelationId {
             ForEach-Object { "$(Get-RebuildValue $_ 'properties.correlationId' '')".ToLowerInvariant() } | Where-Object { $_ } | Sort-Object -Unique)
 }
 
+function Get-DriftReferencedResource {
+    <#
+    .SYNOPSIS
+        Extracts external resources referenced by the 4 brownfield hooks so drift baselines and reports
+        distinguish referenced-not-owned infrastructure from landing-zone-owned resource groups.
+    #>
+    param(
+        [System.Collections.IDictionary]$Parameters = @{},
+        $Map = $null
+    )
+    $getParam = {
+        param([string]$Name)
+        if ($null -ne $Parameters -and $Parameters.Contains($Name)) {
+            $v = $Parameters[$Name]
+            if ($null -ne $v) { return "$v" }
+        }
+        return ''
+    }
+    $resourceIds = @()
+    $rgSet = @{}
+    $addRg = {
+        param([string]$ResourceId)
+        if (-not $ResourceId) { return }
+        $parts = $ResourceId -split '/'
+        if ($parts.Count -ge 5 -and $parts[3] -ieq 'resourceGroups' -and $parts[4]) {
+            $rgSet[$parts[4].ToLowerInvariant()] = $true
+        }
+    }
+    foreach ($n in 'existingSessionHostSubnetId', 'existingPrivateEndpointSubnetId', 'existingLogAnalyticsWorkspaceId') {
+        $val = & $getParam $n
+        if ($val) {
+            $resourceIds += $val
+            & $addRg $val
+        }
+    }
+    $unc = & $getParam 'existingProfileShareUncPath'
+    if ($null -ne $Map) {
+        $mapRef = Get-RebuildValue $Map 'referencedResources'
+        if ($null -ne $mapRef) {
+            foreach ($rg in @(Get-RebuildValue $mapRef 'resourceGroups' @())) {
+                if ($rg) { $rgSet["$rg".ToLowerInvariant()] = $true }
+            }
+            if (-not $unc) { $unc = "$(Get-RebuildValue $mapRef 'profileShareUncPath' '')" }
+            foreach ($k in 'sessionHostSubnetId', 'privateEndpointSubnetId', 'logAnalyticsWorkspaceId') {
+                $id = "$(Get-RebuildValue $mapRef $k '')"
+                if ($id -and $resourceIds -notcontains $id) {
+                    $resourceIds += $id
+                    & $addRg $id
+                }
+            }
+        }
+    }
+    return [ordered]@{
+        ownership           = 'referenced-not-owned'
+        resourceIds         = @($resourceIds | Sort-Object -Unique)
+        profileShareUncPath = $unc
+        resourceGroups      = @($rgSet.Keys | Sort-Object)
+    }
+}
+
 function Get-DriftBaselineProposal {
     <#
     .SYNOPSIS
@@ -213,8 +273,19 @@ function Get-DriftBaselineProposal {
         $e = if ($params -is [System.Collections.IDictionary]) { $params[$n] } else { $params.$n }
         if ($script:Compared -contains "$(Get-RebuildValue $e 'status')") { $values[$n] = Get-DriftEntryValue $e }
     }
-    return [ordered]@{ schema = 'avd-current-state-drift-baseline/v1'; hostPool = "$(Get-RebuildValue $Map 'hostPool')"
-        resourceGroups = @($ResourceGroups | ForEach-Object { "$_".ToLowerInvariant() } | Sort-Object -Unique); parameters = $values }
+    $hpId = "$(Get-RebuildValue $Map 'hostPool')"
+    $hpParts = $hpId -split '/'
+    $hpRg = if ($hpParts.Count -ge 5 -and $hpParts[3] -ieq 'resourceGroups') { $hpParts[4].ToLowerInvariant() } else { '' }
+    $ref = Get-DriftReferencedResource -Parameters $values -Map $Map
+    $hasRefs = (@($ref.resourceIds).Count -gt 0 -or [bool]$ref.profileShareUncPath)
+    $ownedRgs = @($ResourceGroups | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ } | Sort-Object -Unique)
+    if ($hasRefs -and @($ref.resourceGroups).Count -gt 0) {
+        $ownedRgs = @($ownedRgs | Where-Object { $_ -eq $hpRg -or @($ref.resourceGroups) -notcontains $_ })
+    }
+    $out = [ordered]@{ schema = 'avd-current-state-drift-baseline/v1'; hostPool = $hpId
+        resourceGroups = @($ownedRgs); parameters = $values }
+    if ($hasRefs) { $out.referencedResources = $ref }
+    return $out
 }
 
 # ---------------------------------------------------------------- parameter drift
@@ -964,7 +1035,7 @@ function Get-DriftHostPoolResourceGroup {
 }
 
 Export-ModuleMember -Function ConvertTo-DriftCanonicalJson, Get-DriftFinding, Get-DriftDigest, ConvertTo-DriftLiteral, Get-DriftLandingZoneName,
-    Get-DriftDeclaredState, Get-DriftLandingZoneCorrelationId, Get-DriftBaselineProposal, Get-DriftParameterResult,
+    Get-DriftDeclaredState, Get-DriftLandingZoneCorrelationId, Get-DriftReferencedResource, Get-DriftBaselineProposal, Get-DriftParameterResult,
     ConvertFrom-DriftResourceChange, ConvertFrom-DriftActivityEvent, Get-DriftAttribution, Get-DriftChangeResult, Get-DriftWindowGap,
     Resolve-DriftRule, Get-DriftSuppressionApproval, Get-DriftSuppressionResult, Get-DriftApprovalLine, Get-DriftSuppressionDigest,
     Get-DriftExitCode, Get-DriftReport, Get-DriftPlantedFaultPlan, Get-DriftPlantedFaultMeasure, Get-DriftHostPoolResourceGroup

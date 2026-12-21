@@ -1,8 +1,8 @@
 {
   "schema": "avd-current-state-lz-parameters/v1",
   "description": "The avd-landing-zone parameters a rebuild map covers, taken from bicep/main.bicep at landingZoneCommit. Defaults are the Bicep text. CI fails when that commit's main.bicep lists a parameter this file doesn't (.github/workflows/test.yml).",
-  "source": "https://github.com/avd-ops/avd-landing-zone/blob/2c441569a5d584ac6beb473162ba1f1420caea3e/bicep/main.bicep",
-  "landingZoneCommit": "2c441569a5d584ac6beb473162ba1f1420caea3e",
+  "source": "https://github.com/avd-ops/avd-landing-zone/blob/2e3876c9657202efc499d164c61be06bfd9ae541/bicep/main.bicep",
+  "landingZoneCommit": "2e3876c9657202efc499d164c61be06bfd9ae541",
   "parameters": [
     {
       "name": "namePrefix",
@@ -18,9 +18,32 @@
       ]
     },
     {
+      "name": "batchId",
+      "type": "string",
+      "default": "''"
+    },
+    {
       "name": "location",
       "type": "string",
       "default": "deployment().location"
+    },
+    {
+      "name": "cloud",
+      "type": "string",
+      "default": "'commercial'",
+      "allowed": [
+        "commercial",
+        "usgov"
+      ]
+    },
+    {
+      "name": "complianceProfile",
+      "type": "string",
+      "default": "(cloud == 'usgov' ? 'itar-cui' : 'standard')",
+      "allowed": [
+        "standard",
+        "itar-cui"
+      ]
     },
     {
       "name": "tags",
@@ -109,6 +132,26 @@
       "default": "{}"
     },
     {
+      "name": "existingSessionHostSubnetId",
+      "type": "string",
+      "default": "''"
+    },
+    {
+      "name": "existingPrivateEndpointSubnetId",
+      "type": "string",
+      "default": "''"
+    },
+    {
+      "name": "existingLogAnalyticsWorkspaceId",
+      "type": "string",
+      "default": "''"
+    },
+    {
+      "name": "existingProfileShareUncPath",
+      "type": "string",
+      "default": "''"
+    },
+    {
       "name": "enableAvdPrivateLink",
       "type": "bool",
       "default": "true"
@@ -137,6 +180,26 @@
       "name": "sessionHostImage",
       "type": "object",
       "default": "{ publisher: 'MicrosoftWindowsDesktop' offer: 'office-365' sku: 'win11-24h2-avd-m365' version: 'latest' }"
+    },
+    {
+      "name": "sessionHostImageId",
+      "type": "string",
+      "default": "''"
+    },
+    {
+      "name": "sessionHostGeneration",
+      "type": "string",
+      "default": "''",
+      "allowed": [
+        "",
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "hostPoolStateTags",
+      "type": "object",
+      "default": "{}"
     },
     {
       "name": "maxSessionLimit",
@@ -198,6 +261,15 @@
       "default": "30"
     },
     {
+      "name": "profileBackupTier",
+      "type": "string",
+      "default": "'Snapshot'",
+      "allowed": [
+        "Snapshot",
+        "Vaulted"
+      ]
+    },
+    {
       "name": "startVmOnConnect",
       "type": "bool",
       "default": "true"
@@ -213,6 +285,16 @@
       "default": "90"
     },
     {
+      "name": "logDailyQuotaGb",
+      "type": "string",
+      "default": "'-1'"
+    },
+    {
+      "name": "collectProcessInputDelay",
+      "type": "bool",
+      "default": "true"
+    },
+    {
       "name": "alertEmailAddresses",
       "type": "string[]",
       "default": "[]"
@@ -221,6 +303,16 @@
       "name": "monthlyBudgetAmount",
       "type": "int",
       "default": "0"
+    },
+    {
+      "name": "denySessionHostEastWest",
+      "type": "bool",
+      "default": "true"
+    },
+    {
+      "name": "restrictSessionHostEgress",
+      "type": "bool",
+      "default": "false"
     },
     {
       "name": "budgetStartDate",
@@ -277,6 +369,51 @@
       "default": "'https://raw.githubusercontent.com/avd-ops/avd-landing-zone/master/scripts/automation/Invoke-AvdPowerAction.ps1'"
     },
     {
+      "name": "deployJumpbox",
+      "type": "bool",
+      "default": "false"
+    },
+    {
+      "name": "jumpboxSubnetPrefix",
+      "type": "string",
+      "default": "'10.100.2.32/28'"
+    },
+    {
+      "name": "jumpboxOs",
+      "type": "string",
+      "default": "'Linux'",
+      "allowed": [
+        "Linux",
+        "Windows"
+      ]
+    },
+    {
+      "name": "jumpboxVmSize",
+      "type": "string",
+      "default": "''"
+    },
+    {
+      "name": "jumpboxAutoShutdownTime",
+      "type": "string",
+      "default": "'2000'"
+    },
+    {
+      "name": "jumpboxKeepRunningUntil",
+      "type": "string",
+      "default": "''"
+    },
+    {
+      "name": "jumpboxExists",
+      "type": "bool",
+      "default": "false"
+    },
+    {
+      "name": "jumpboxAdminPassword",
+      "type": "string",
+      "secure": true,
+      "default": "newGuid()"
+    },
+    {
       "name": "enableDefenderForCloud",
       "type": "bool",
       "default": "true"
@@ -292,9 +429,35 @@
       "default": "true"
     },
     {
+      "name": "recoveryLocation",
+      "type": "string",
+      "default": "''"
+    },
+    {
       "name": "allowedLocations",
       "type": "string[]",
       "default": "[ location ]"
+    },
+    {
+      "name": "topology",
+      "type": "object",
+      "default": "{}"
+    },
+    {
+      "name": "deployTripwires",
+      "type": "bool",
+      "default": "false"
+    },
+    {
+      "name": "tripwireSecretName",
+      "type": "string",
+      "secure": true,
+      "default": "''"
+    },
+    {
+      "name": "tripwireAlertMinutes",
+      "type": "int",
+      "default": "0"
     }
   ]
 }
