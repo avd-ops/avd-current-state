@@ -1,4 +1,4 @@
-name: Release local collector
+name: Release signed toolkit
 
 on:
   push:
@@ -53,6 +53,12 @@ jobs:
           $res = & ./scripts/Build-AvdLocalRelease.ps1 -OutputPath dist/avd_current_state_local.ps1
           Write-Host "Built $($res.OutputPath) ($($res.Sha256))"
 
+      - name: Stage full toolkit into dist/toolkit
+        shell: pwsh
+        run: |
+          $staged = & ./scripts/Build-AvdToolkitRelease.ps1 -StageOnly -StageDir dist/toolkit -LocalScriptPath dist/avd_current_state_local.ps1
+          Write-Host "Staged $($staged.FileCount) files ($($staged.SignedCandidates) signable PowerShell files)"
+
       - name: Run local collector and assembly tests
         shell: pwsh
         run: |
@@ -69,30 +75,36 @@ jobs:
           trusted-signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
           files-folder: dist
-          files-folder-filter: avd_current_state_local.ps1
+          files-folder-filter: 'ps1,psm1,psd1'
+          files-folder-recurse: true
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
-      - name: Refresh SHA-256 after signing
-        if: ${{ vars.ARTIFACT_SIGNING_ENABLED == 'true' }}
+      - name: Pack toolkit ZIP and refresh SHA-256 checksums
         shell: pwsh
         run: |
           $hash = (Get-FileHash -LiteralPath dist/avd_current_state_local.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  avd_current_state_local.ps1" | Set-Content -LiteralPath dist/avd_current_state_local.ps1.sha256 -Encoding ASCII
+          $packed = & ./scripts/Build-AvdToolkitRelease.ps1 -PackOnly -StageDir dist/toolkit -ZipPath dist/avd-current-state-toolkit.zip
+          Write-Host "Packed $($packed.ZipPath) ($($packed.ZipSha256))"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/avd_current_state_local.ps1
+          subject-path: |
+            dist/avd_current_state_local.ps1
+            dist/avd-current-state-toolkit.zip
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: avd-current-state-local
+          name: avd-current-state-release
           path: |
             dist/avd_current_state_local.ps1
             dist/avd_current_state_local.ps1.sha256
+            dist/avd-current-state-toolkit.zip
+            dist/avd-current-state-toolkit.zip.sha256
 
       - name: Publish GitHub Release on tag
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -107,5 +119,5 @@ jobs:
             echo "RESULT FAIL release notes matched leak pattern"
             exit 1
           fi
-          gh release create "$TAG" dist/avd_current_state_local.ps1 dist/avd_current_state_local.ps1.sha256 --draft --verify-tag --title "$TAG" --notes-file release-notes.md
+          gh release create "$TAG" dist/avd_current_state_local.ps1 dist/avd_current_state_local.ps1.sha256 dist/avd-current-state-toolkit.zip dist/avd-current-state-toolkit.zip.sha256 --draft --verify-tag --title "$TAG" --notes-file release-notes.md
           gh release edit "$TAG" --draft=false
