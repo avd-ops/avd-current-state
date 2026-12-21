@@ -699,6 +699,8 @@ Write-Log "Recorded Az module versions."
 # ---------------------------------------------
 
 $grandTotals = @{}
+$script:AcceleratorDetected = $false
+$script:AcceleratorHasCustomScript = $false
 
 if ($script:SelectedPlanes -contains 'azure') {
 foreach ($sub in $targetSubs) {
@@ -849,6 +851,23 @@ foreach ($sub in $targetSubs) {
     $sessionHosts = Safe-Collect 'AVDSessionHosts' { Get-RebuildDataset -Name 'avd-session-hosts' -Rows $rows }
     $subCounts['AVDSessionHosts'] = (Export-Dataset -SubDir $subDir -Name 'avd-session-hosts' -Data $sessionHosts)
     # -- Record subscription outcome --
+    $rgRows = if ($rows.ContainsKey('microsoft.resources/subscriptions/resourcegroups')) { @($rows['microsoft.resources/subscriptions/resourcegroups']) } else { @() }
+    $hasServiceObjectsRg = @($rgRows | Where-Object { "$(Get-PropValue $_ 'name' '')" -like '*-service-objects' }).Count -gt 0
+    $hasPoolComputeRg = @($rgRows | Where-Object { "$(Get-PropValue $_ 'name' '')" -like '*-pool-compute' }).Count -gt 0
+    $hasAccelTag = @($rgRows | Where-Object {
+        $rgTags = Get-PropValue $_ 'tags' $null
+        $null -ne $rgTags -and (
+            "$(Get-PropValue $rgTags 'ServiceWorkload' '')" -eq 'AVD' -or
+            -not [string]::IsNullOrWhiteSpace("$(Get-PropValue $rgTags 'FSLogixPath' '')")
+        )
+    }).Count -gt 0
+    if ($hasAccelTag -or ($hasServiceObjectsRg -and $hasPoolComputeRg)) {
+        $script:AcceleratorDetected = $true
+        $extRows = if ($rows.ContainsKey('microsoft.compute/virtualmachines/extensions')) { @($rows['microsoft.compute/virtualmachines/extensions']) } else { @() }
+        if (@($extRows | Where-Object { "$(Get-PropValue $_ 'properties.type' '')" -eq 'CustomScriptExtension' }).Count -gt 0) {
+            $script:AcceleratorHasCustomScript = $true
+        }
+    }
     $script:SubscriptionResults.Add([pscustomobject]@{
         SubscriptionName = $subName
         SubscriptionId   = $subId
@@ -1099,6 +1118,10 @@ if ($kvCount -gt 0) {
 }
 if ($laCount -gt 0) {
     Add-Line "- **Monitoring:** $laCount Log Analytics workspace(s) providing potential AVD diagnostics and monitoring integration."
+}
+if ($script:AcceleratorDetected) {
+    $cseNote = if ($script:AcceleratorHasCustomScript) { ' CustomScriptExtension is present on session host VMs; its protectedSettings for FSLogix configuration are not readable via ARM.' } else { '' }
+    Add-Line "- **AVD Accelerator layout:** Multi-resource-group AVD Landing Zone Accelerator markers detected (``ServiceWorkload=AVD`` / ``FSLogixPath`` tags or ``*-service-objects`` and ``*-pool-compute`` groups).$cseNote"
 }
 Add-Line ""
 

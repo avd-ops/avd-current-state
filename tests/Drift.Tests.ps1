@@ -602,3 +602,53 @@ Describe 'the entry point, offline' {
     ($verifyOut | Out-String) | Should -Match 'RESULT PASS h15_cycles=5'
   }
 }
+
+Describe 'Get-DriftHostPoolResourceGroup' {
+  It 'returns all 5 AVD Accelerator resource groups linked to a host pool' {
+    $rgSvc = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-service-objects"
+    $rgCompute = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-pool-compute"
+    $rgNet = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-network"
+    $rgStorage = "$($script:sub)/resourceGroups/rg-avd-app1-dev-use2-storage"
+    $rgMon = "$($script:sub)/resourceGroups/rg-avd-dev-use2-monitoring"
+    $hp = "$rgSvc/providers/Microsoft.DesktopVirtualization/hostPools/vdpool-app1-dev-use2-001"
+    $vm = "$rgCompute/providers/Microsoft.Compute/virtualMachines/vmapp1duse20001"
+    $nic = "$rgCompute/providers/Microsoft.Network/networkInterfaces/nic-01-vmapp1duse20001"
+    $vnet = "$rgNet/providers/Microsoft.Network/virtualNetworks/vnet-app1-dev-use2-001"
+    $stFsl = "$rgStorage/providers/Microsoft.Storage/storageAccounts/stfslapp1dabc"
+    $law = "$rgMon/providers/Microsoft.OperationalInsights/workspaces/log-avd-dev-use2"
+    $dcr = "$rgMon/providers/Microsoft.Insights/dataCollectionRules/microsoft-avdi-eastus2"
+
+    $rows = @{
+      'microsoft.resources/subscriptions/resourcegroups' = @(
+        ConvertTo-Row @{ id = $rgSvc; name = 'rg-avd-app1-dev-use2-service-objects'; tags = @{ FSLogixPath = '\\stfslapp1dabc.file.core.windows.net\fslogix-pc-app1-dev-use2-001' } }
+      )
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = @(
+        ConvertTo-Row @{ id = "$hp/sessionHosts/vmapp1duse20001.contoso.com"; properties = @{ resourceId = $vm } }
+      )
+      'microsoft.compute/virtualmachines' = @(
+        ConvertTo-Row @{ id = $vm; name = 'vmapp1duse20001'; properties = @{ networkProfile = @{ networkInterfaces = @(@{ id = $nic }) } } }
+      )
+      'microsoft.network/networkinterfaces' = @(
+        ConvertTo-Row @{ id = $nic; name = 'nic-01-vmapp1duse20001'; properties = @{ ipConfigurations = @(@{ properties = @{ subnet = @{ id = "$vnet/subnets/snet-avd-app1-dev-use2-001" } } }) } }
+      )
+      'microsoft.storage/storageaccounts' = @(
+        ConvertTo-Row @{ id = $stFsl; name = 'stfslapp1dabc'; kind = 'FileStorage' }
+      )
+      'microsoft.insights/datacollectionruleassociations' = @(
+        ConvertTo-Row @{ id = "$vm/providers/Microsoft.Insights/dataCollectionRuleAssociations/avdi"; properties = @{ dataCollectionRuleId = $dcr } }
+      )
+      'microsoft.insights/datacollectionrules' = @(
+        ConvertTo-Row @{ id = $dcr; name = 'microsoft-avdi-eastus2'; properties = @{ destinations = @{ logAnalytics = @(@{ workspaceResourceId = $law }) } } }
+      )
+    }
+
+    $groups = @(Get-DriftHostPoolResourceGroup -HostPoolId $hp -Rows $rows)
+    $groups | Should -Be @(
+      'rg-avd-app1-dev-use2-network',
+      'rg-avd-app1-dev-use2-pool-compute',
+      'rg-avd-app1-dev-use2-service-objects',
+      'rg-avd-app1-dev-use2-storage',
+      'rg-avd-dev-use2-monitoring'
+    )
+  }
+}

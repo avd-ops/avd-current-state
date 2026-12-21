@@ -254,11 +254,7 @@ if ($ProposeBaseline) {
     $null = New-Item -ItemType Directory -Path $OutputPath -Force
     foreach ($m in @($maps)) {
         $hpId = "$($m.hostPool)"
-        $groups = @(($hpId -split '/')[4])
-        foreach ($sh in @($rows['microsoft.desktopvirtualization/hostpools/sessionhosts'] | Where-Object { "$($_.id)".ToLowerInvariant().StartsWith($hpId.ToLowerInvariant() + '/') })) {
-            $vm = "$(Get-RebuildValue $sh 'properties.resourceId' '')"
-            if ($vm) { $groups += ($vm -split '/')[4] }
-        }
+        $groups = @(Get-DriftHostPoolResourceGroup -HostPoolId $hpId -Rows $rows -Rest $restData)
         $file = Join-Path $OutputPath ("drift-baseline.proposed.{0}.json" -f (($hpId -split '/')[-1]))
         (Get-DriftBaselineProposal -Map $m -ResourceGroups $groups | ConvertTo-Json -Depth 20) | Set-Content -LiteralPath $file -Encoding utf8
         Write-Step "Proposed baseline written: $file. Review it, commit it to the private repo and pass it as -BaselinePath."

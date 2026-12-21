@@ -68,7 +68,11 @@
     { "table": "resources", "type": "microsoft.extendedlocation/customlocations", "serves": ["inventory:azureLocal"] },
     { "table": "resources", "type": "microsoft.azurestackhci/virtualmachineinstances", "serves": ["inventory:azureLocal"] },
     { "table": "resources", "type": "microsoft.hybridcompute/machines", "serves": ["inventory:azureLocal"] },
-    { "table": "resources", "type": "microsoft.hybridcompute/machines/extensions", "serves": ["inventory:azureLocal"] }
+    { "table": "resources", "type": "microsoft.hybridcompute/machines/extensions", "serves": ["inventory:azureLocal"] },
+    { "table": "resources", "type": "microsoft.network/applicationsecuritygroups", "serves": ["inventory:accelerator", "inventory:diagram"] },
+    { "table": "resources", "type": "microsoft.compute/diskencryptionsets", "serves": ["inventory:accelerator"] },
+    { "table": "resources", "type": "microsoft.managedidentity/userassignedidentities", "serves": ["inventory:accelerator"] },
+    { "table": "resources", "type": "microsoft.network/ddosprotectionplans", "serves": ["inventory:accelerator", "inventory:diagram"] }
   ],
   "rest": [
     { "name": "diagnostic-settings", "parentTypes": ["microsoft.desktopvirtualization/hostpools", "microsoft.desktopvirtualization/applicationgroups", "microsoft.desktopvirtualization/workspaces", "microsoft.desktopvirtualization/scalingplans", "microsoft.keyvault/vaults", "microsoft.recoveryservices/vaults", "microsoft.network/networksecuritygroups", "microsoft.automation/automationaccounts"], "path": "{id}/providers/Microsoft.Insights/diagnosticSettings", "apiVersion": "2021-05-01-preview", "serves": ["module:diagnostics"] },

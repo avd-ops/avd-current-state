@@ -857,8 +857,114 @@ function Get-DriftPlantedFaultMeasure {
     }
 }
 
+function Get-DriftHostPoolResourceGroup {
+    <#
+    .SYNOPSIS
+        Collects every resource group associated with a host pool for baseline drift proposals:
+        control plane, session hosts, VNet, linked profile/app-attach storage, and monitoring/DCR.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Rows', Justification = 'Read by the nested getRows script block.')]
+    param(
+        [Parameter(Mandatory)] [string]$HostPoolId,
+        [Parameter(Mandatory)] [hashtable]$Rows,
+        [hashtable]$Rest = @{}
+    )
+    $rgSet = @{}
+    $addRgFromId = {
+        param([string]$ResourceId)
+        if (-not $ResourceId) { return }
+        $parts = $ResourceId -split '/'
+        if ($parts.Count -ge 5 -and $parts[3] -ieq 'resourceGroups' -and $parts[4]) {
+            $rgSet[$parts[4].ToLowerInvariant()] = $true
+        }
+    }
+    $getRows = {
+        param([string]$Type)
+        if ($Rows.ContainsKey($Type)) { return @($Rows[$Type] | Where-Object { $null -ne $_ }) }
+        return @()
+    }
+
+    & $addRgFromId $HostPoolId
+    $hpLower = $HostPoolId.ToLowerInvariant()
+    $sessionHosts = @(& $getRows 'microsoft.desktopvirtualization/hostpools/sessionhosts' | Where-Object {
+        "$($_.id)".ToLowerInvariant().StartsWith("$hpLower/")
+    })
+    $vmIds = @($sessionHosts | ForEach-Object { "$(Get-RebuildValue $_ 'properties.resourceId' '')".ToLowerInvariant() } | Where-Object { $_ })
+    foreach ($vmId in $vmIds) { & $addRgFromId $vmId }
+
+    $vms = @(& $getRows 'microsoft.compute/virtualmachines' | Where-Object { $vmIds -contains "$($_.id)".ToLowerInvariant() })
+    $nicIds = @($vms | ForEach-Object {
+        @(Get-RebuildValue $_ 'properties.networkProfile.networkInterfaces' @()) |
+            ForEach-Object { "$(Get-RebuildValue $_ 'id' '')".ToLowerInvariant() }
+    } | Where-Object { $_ })
+    $nics = @(& $getRows 'microsoft.network/networkinterfaces' | Where-Object { $nicIds -contains "$($_.id)".ToLowerInvariant() })
+    $subnetIds = @($nics | ForEach-Object {
+        @(Get-RebuildValue $_ 'properties.ipConfigurations' @()) |
+            ForEach-Object { "$(Get-RebuildValue $_ 'properties.subnet.id' '')".ToLowerInvariant() }
+    } | Where-Object { $_ } | Sort-Object -Unique)
+    $vnetIds = @{}
+    foreach ($snId in $subnetIds) {
+        $vId = ($snId -split '/subnets/')[0]
+        if ($vId) {
+            $vnetIds[$vId] = $true
+            & $addRgFromId $vId
+        }
+    }
+
+    $accounts = @(& $getRows 'microsoft.storage/storageaccounts')
+    if ($Rest.ContainsKey('run-commands')) {
+        foreach ($rc in @($Rest['run-commands'])) {
+            if ($vmIds -notcontains "$(Get-RebuildValue $rc 'parentId' '')".ToLowerInvariant()) { continue }
+            foreach ($item in @(Get-RebuildValue $rc 'items' @())) {
+                if ("$(Get-RebuildValue $item 'name' '')" -ne 'Configure-FSLogix') { continue }
+                foreach ($pr in @(Get-RebuildValue $item 'properties.parameters' @())) {
+                    if ("$(Get-RebuildValue $pr 'name' '')" -eq 'ProfileShareUncPath' -and "$(Get-RebuildValue $pr 'value' '')" -match '^\\\\([^.\\]+)\.') {
+                        $acctName = $Matches[1]
+                        foreach ($st in ($accounts | Where-Object { "$($_.name)" -ieq $acctName })) { & $addRgFromId "$($st.id)" }
+                    }
+                }
+            }
+        }
+    }
+
+    foreach ($rg in (& $getRows 'microsoft.resources/subscriptions/resourcegroups')) {
+        $rgName = "$(Get-RebuildValue $rg 'name' '')".ToLowerInvariant()
+        if (-not $rgSet.ContainsKey($rgName)) { continue }
+        $fslTag = "$(Get-RebuildValue $rg 'tags.FSLogixPath' '')"
+        if ($fslTag -match '^\\\\([^.\\]+)\.') {
+            $acctName = $Matches[1]
+            foreach ($st in ($accounts | Where-Object { "$($_.name)" -ieq $acctName })) { & $addRgFromId "$($st.id)" }
+        }
+    }
+
+    foreach ($pe in (& $getRows 'microsoft.network/privateendpoints')) {
+        $peSubnet = "$(Get-RebuildValue $pe 'properties.subnet.id' '')".ToLowerInvariant()
+        $peVnet = ($peSubnet -split '/subnets/')[0]
+        if (-not $peVnet -or -not $vnetIds.ContainsKey($peVnet)) { continue }
+        $conns = @(Get-RebuildValue $pe 'properties.privateLinkServiceConnections' @()) + @(Get-RebuildValue $pe 'properties.manualPrivateLinkServiceConnections' @())
+        foreach ($c in $conns) {
+            $targetId = "$(Get-RebuildValue $c 'properties.privateLinkServiceId' '')"
+            if ($targetId -match '(?i)/providers/Microsoft\.Storage/storageAccounts/') { & $addRgFromId $targetId }
+        }
+    }
+
+    $dcrIds = @(& $getRows 'microsoft.insights/datacollectionruleassociations' | Where-Object {
+        $assocId = "$($_.id)".ToLowerInvariant()
+        @($vmIds | Where-Object { $assocId.StartsWith("$_/") }).Count -gt 0
+    } | ForEach-Object { "$(Get-RebuildValue $_ 'properties.dataCollectionRuleId' '')".ToLowerInvariant() } | Where-Object { $_ } | Sort-Object -Unique)
+    foreach ($dcrId in $dcrIds) { & $addRgFromId $dcrId }
+    foreach ($dcr in (& $getRows 'microsoft.insights/datacollectionrules' | Where-Object { $dcrIds -contains "$($_.id)".ToLowerInvariant() })) {
+        foreach ($dest in @(Get-RebuildValue $dcr 'properties.destinations.logAnalytics' @())) {
+            & $addRgFromId "$(Get-RebuildValue $dest 'workspaceResourceId' '')"
+        }
+    }
+
+    return @($rgSet.Keys | Sort-Object)
+}
+
 Export-ModuleMember -Function ConvertTo-DriftCanonicalJson, Get-DriftFinding, Get-DriftDigest, ConvertTo-DriftLiteral, Get-DriftLandingZoneName,
     Get-DriftDeclaredState, Get-DriftLandingZoneCorrelationId, Get-DriftBaselineProposal, Get-DriftParameterResult,
     ConvertFrom-DriftResourceChange, ConvertFrom-DriftActivityEvent, Get-DriftAttribution, Get-DriftChangeResult, Get-DriftWindowGap,
     Resolve-DriftRule, Get-DriftSuppressionApproval, Get-DriftSuppressionResult, Get-DriftApprovalLine, Get-DriftSuppressionDigest,
-    Get-DriftExitCode, Get-DriftReport, Get-DriftPlantedFaultPlan, Get-DriftPlantedFaultMeasure
+    Get-DriftExitCode, Get-DriftReport, Get-DriftPlantedFaultPlan, Get-DriftPlantedFaultMeasure, Get-DriftHostPoolResourceGroup
