@@ -35,6 +35,23 @@ living knowledge base of the estate.
 | [`avd_current_state_drift.ps1`](#drift-check) | On a schedule, from a private repository | *Does the estate still match what the landing zone deployed, and who changed what?* Reports drift and unexplained changes; changes nothing. |
 | [`avd_second_brain.ps1`](#second-brain) (in [avd-second-brain](https://github.com/avd-ops/avd-second-brain)) | After every collector or validator run | *What changed, what is still broken, and why is it built this way?* Keeps a Markdown knowledge base of the estate over time. |
 
+### Unified Front Door (`avd_current_state.ps1`)
+
+`avd_current_state.ps1` provides one entry point across all routines:
+
+- **Zero arguments (read-only discovery):** returns a hashtable listing `SuggestedRoutines`, `DefaultLocalMode`, `Note`, and ready-to-run `Commands` with zero network calls or sign-in.
+- **Resolve without executing:** passing `-Routine collect|validate|facts|assess` returns `@{ Routine; Script; Hint }` so callers can inspect which script will run before invoking it.
+- **Direct execution (`-Invoke`):** add `-Invoke` (plus optional `-RoutineArgs @{ ... }`) to execute the target script directly; `-Routine assess -Invoke` automatically adds `-Assess`.
+- **Local collector:** `-Routine local -Mode Preflight|Host|Session|Device` runs `Invoke-AvdLocalCollector` directly.
+
+```powershell
+# Inspect suggested routines and commands (local, read-only)
+./avd_current_state.ps1
+
+# Run the collector directly via the front door
+./avd_current_state.ps1 -Routine collect -Invoke -RoutineArgs @{ OutputPath = './out' }
+```
+
 ## Read-Only by Design
 
 The collector and validator perform discovery only (the facts script reads only local files):
