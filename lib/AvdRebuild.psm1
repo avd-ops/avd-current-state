@@ -239,6 +239,8 @@ function Get-AvdStateEntra {
     $optionalEndpoints = [ordered]@{
         namedLocations                 = "$graphV1/identity/conditionalAccess/namedLocations"
         authenticationStrengthPolicies = "$graphV1/policies/authenticationStrengthPolicies"
+        oauth2PermissionGrants         = "$graphV1/oauth2PermissionGrants"
+        applications                   = "$graphV1/applications"
         roleDefinitions                = "$graphV1/roleManagement/directory/roleDefinitions"
         roleAssignments                = "$graphV1/roleManagement/directory/roleAssignments"
     }
@@ -264,6 +266,8 @@ function Get-AvdStateEntra {
         conditionalAccessPolicies      = $data['conditionalAccessPolicies']
         namedLocations                 = $data['namedLocations']
         authenticationStrengthPolicies = $data['authenticationStrengthPolicies']
+        oauth2PermissionGrants         = $data['oauth2PermissionGrants']
+        applications                   = $data['applications']
         servicePrincipals              = $data['servicePrincipals']
         subscribedSkus                 = $data['subscribedSkus']
         roleDefinitions                = $data['roleDefinitions']

@@ -1643,13 +1643,69 @@ function Test-CaPolicyGrantEnforced {
     return $true
 }
 
+function Test-KerberosStoragePrincipalReady {
+    param(
+        [object]$ServicePrincipal,
+        [object[]]$OAuth2Grants = @(),
+        [object[]]$Applications = @(),
+        [bool]$RequireCloudGroupSidTag = $false
+    )
+    if ((Test-True (Get-Prop $ServicePrincipal 'kerberosReady')) -or ("$(Get-Prop $ServicePrincipal 'servicePrincipalType' '')" -eq 'StorageAccountKerberos')) {
+        return $true
+    }
+    $spName = "$(Get-Prop $ServicePrincipal 'displayName' '')".Trim()
+    $spNames = @(Get-Prop $ServicePrincipal 'servicePrincipalNames' @())
+    $isStorageKerberos = ($spName -match '(?i)^\[Storage Account\]\s+.+\.file\.core\.(windows|usgovcloudapi)\.net$')
+    if (-not $isStorageKerberos) {
+        foreach ($n in $spNames) {
+            if ("$n" -match '(?i)^(https?://|cifs/)[^/]+\.file\.core\.(windows|usgovcloudapi)\.net') {
+                $isStorageKerberos = $true
+                break
+            }
+        }
+    }
+    if (-not $isStorageKerberos) { return $false }
+
+    $spId = "$(Get-Prop $ServicePrincipal 'id' '')".Trim().ToLowerInvariant()
+    if (-not $spId) { return $false }
+    $hasConsent = $false
+    foreach ($g in @($OAuth2Grants)) {
+        $clientId = "$(Get-Prop $g 'clientId' '')".Trim().ToLowerInvariant()
+        $consentType = "$(Get-Prop $g 'consentType' '')".Trim()
+        if ($clientId -ne $spId -or $consentType -ine 'AllPrincipals') { continue }
+        $scopes = @("$(Get-Prop $g 'scope' '')" -split '\s+' | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
+        if ($scopes -contains 'openid' -and $scopes -contains 'profile' -and $scopes -contains 'user.read') {
+            $hasConsent = $true
+            break
+        }
+    }
+    if (-not $hasConsent) { return $false }
+
+    if ($RequireCloudGroupSidTag) {
+        $spAppId = "$(Get-Prop $ServicePrincipal 'appId' '')".Trim().ToLowerInvariant()
+        if ($spAppId) {
+            $matchedApp = @($Applications | Where-Object { "$(Get-Prop $_ 'appId' '')".Trim().ToLowerInvariant() -eq $spAppId } | Select-Object -First 1)
+            if ($matchedApp.Count -gt 0) {
+                $tags = @(Get-Prop $matchedApp[0] 'tags' @() | ForEach-Object { "$_".Trim().ToLowerInvariant() })
+                $kerbClaims = @(Get-PathValue $matchedApp[0] 'optionalClaims.kerberosTicket' @())
+                if (($tags -notcontains 'kdc_enable_cloud_group_sids') -and $kerbClaims.Count -eq 0) {
+                    return $false
+                }
+            }
+        }
+    }
+    return $true
+}
+
 function Get-EntraFact {
-    param([string]$PackageDir, [int]$GroupRoleAssignments = 0, [string[]]$EmergencyAccessIds = @())
+    param([string]$PackageDir, [int]$GroupRoleAssignments = 0, [string[]]$EmergencyAccessIds = @(), [bool]$RequireCloudGroupSidTag = $false)
     $dir = Join-Path $PackageDir 'entra'
     if (-not (Test-Path -LiteralPath $dir)) { return $null }
     $groups = @(Read-Dataset -Directory $dir -Name 'groups')
     $caPolicies = @(Read-Dataset -Directory $dir -Name 'conditionalAccessPolicies')
     $authStrengthPolicies = @(Read-Dataset -Directory $dir -Name 'authenticationStrengthPolicies')
+    $oauth2Grants = @(Read-Dataset -Directory $dir -Name 'oauth2PermissionGrants')
+    $applications = @(Read-Dataset -Directory $dir -Name 'applications')
     $sps = @(Read-Dataset -Directory $dir -Name 'servicePrincipals')
     $skus = @(Read-Dataset -Directory $dir -Name 'subscribedSkus')
     foreach ($bgId in @($EmergencyAccessIds)) {
@@ -1658,6 +1714,16 @@ function Get-EntraFact {
     foreach ($row in @($groups + $caPolicies + $authStrengthPolicies + $sps)) {
         Add-KnownName (Get-Prop $row 'displayName')
         Add-KnownName (Get-Prop $row 'id')
+    }
+    foreach ($sp in $sps) { Add-KnownName (Get-Prop $sp 'appId') }
+    foreach ($app in $applications) {
+        Add-KnownName (Get-Prop $app 'displayName')
+        Add-KnownName (Get-Prop $app 'id')
+        Add-KnownName (Get-Prop $app 'appId')
+    }
+    foreach ($grant in $oauth2Grants) {
+        Add-KnownName (Get-Prop $grant 'clientId')
+        Add-KnownName (Get-Prop $grant 'resourceId')
     }
     $authStrengthById = @{}
     foreach ($asp in $authStrengthPolicies) {
@@ -1689,7 +1755,7 @@ function Get-EntraFact {
                 $exAll.Count -eq 0
             }
         }).Count -eq 0
-    $kerberosReady = @($sps | Where-Object { Test-True (Get-Prop $_ 'kerberosReady') -or "$(Get-Prop $_ 'servicePrincipalType' '')" -eq 'StorageAccountKerberos' }).Count
+    $kerberosReady = @($sps | Where-Object { Test-KerberosStoragePrincipalReady -ServicePrincipal $_ -OAuth2Grants $oauth2Grants -Applications $applications -RequireCloudGroupSidTag $RequireCloudGroupSidTag }).Count
     $eligibleSeats = 0
     $win365Seats = 0
     foreach ($sku in $skus) {
@@ -2224,7 +2290,17 @@ try {
     $snapshot.sources = $sources
     $snapshot.subscriptions = $subscriptions
     if ($null -ne $latestCollectorPkg) {
-        $entraFact = Get-EntraFact -PackageDir $latestCollectorPkg.Directory -GroupRoleAssignments $groupRoleAssignments -EmergencyAccessIds $EmergencyAccessIds
+        $totalEntraJoined = 0; $totalDomainJoined = 0
+        foreach ($s in @($subscriptions)) {
+            foreach ($hp in @(Get-Prop $s 'hostPools' @())) {
+                $sh = Get-Prop $hp 'sessionHosts'
+                if ($null -ne $sh) {
+                    $totalEntraJoined += [int](Get-Prop $sh 'entraJoined' 0)
+                    $totalDomainJoined += [int](Get-Prop $sh 'domainJoined' 0)
+                }
+            }
+        }
+        $entraFact = Get-EntraFact -PackageDir $latestCollectorPkg.Directory -GroupRoleAssignments $groupRoleAssignments -EmergencyAccessIds $EmergencyAccessIds -RequireCloudGroupSidTag:($totalEntraJoined -gt 0 -and $totalDomainJoined -eq 0)
         if ($null -ne $entraFact) { $snapshot.entra = $entraFact }
         $intuneFact = Get-IntuneFact -PackageDir $latestCollectorPkg.Directory
         if ($null -ne $intuneFact) { $snapshot.intune = $intuneFact }

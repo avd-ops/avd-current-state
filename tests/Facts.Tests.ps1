@@ -983,3 +983,104 @@ Describe 'Entra Conditional Access hardening (issue #131)' {
     (Invoke-Facts -Packages $dirPartial -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-bg-partial') -EmergencyAccessIds @($script:bgGuid)).Data.entra.caAvdBreakGlassExcluded | Should -BeFalse
   }
 }
+
+Describe 'Entra Kerberos storage principal readiness' {
+  BeforeAll {
+    function New-KerbTestPackage {
+      param(
+        [string]$Name,
+        [array]$ServicePrincipals,
+        [array]$Grants = @(),
+        [array]$Applications = @(),
+        [switch]$EntraJoinedOnly
+      )
+      $dir = Join-Path $TestDrive $Name
+      $pkg = New-TestCollector $dir -Stamp '20261222T120000'
+      Write-TestJson "$pkg/entra/servicePrincipals.json" $ServicePrincipals
+      if ($Grants.Count -gt 0) {
+        Write-TestJson "$pkg/entra/oauth2PermissionGrants.json" $Grants
+      }
+      if ($Applications.Count -gt 0) {
+        Write-TestJson "$pkg/entra/applications.json" $Applications
+      }
+      if ($EntraJoinedOnly) {
+        $sub = Join-Path $pkg 'Contoso_Production'
+        $extPath = "$sub/rebuild/resources/microsoft.compute-virtualmachines-extensions.json"
+        $vmId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.Compute/virtualMachines/avdhost-0"
+        Write-TestJson $extPath @(@{
+            id = "$vmId/extensions/AADLoginForWindows"
+            name = 'AADLoginForWindows'
+            type = 'microsoft.compute/virtualmachines/extensions'
+            properties = @{ type = 'AADLoginForWindows'; publisher = 'Microsoft.Azure.ActiveDirectory' }
+          })
+      }
+      return $dir
+    }
+    $script:krbKey = Join-Path $TestDrive 'krb-vault/facts.key'
+    $script:krbSpId = '77777777-aaaa-4bbb-8ccc-111111111111'
+    $script:krbAppId = '77777777-aaaa-4bbb-8ccc-222222222222'
+    $script:krbSpName = '[Storage Account] stcontosoprofiles.file.core.windows.net'
+    $script:krbSp = @{
+      id = $script:krbSpId
+      appId = $script:krbAppId
+      displayName = $script:krbSpName
+      servicePrincipalType = 'Application'
+      servicePrincipalNames = @("cifs/stcontosoprofiles.file.core.windows.net", $script:krbAppId)
+    }
+    $script:krbGrantFull = @{
+      clientId = $script:krbSpId
+      consentType = 'AllPrincipals'
+      resourceId = '00000003-0000-0000-c000-000000000000'
+      scope = 'openid profile User.Read'
+    }
+    $script:krbGrantPartial = @{
+      clientId = $script:krbSpId
+      consentType = 'AllPrincipals'
+      resourceId = '00000003-0000-0000-c000-000000000000'
+      scope = 'openid profile'
+    }
+  }
+
+  It 'counts real Graph storage SP as not ready without consent or with incomplete scopes, and ready with full AllPrincipals consent' {
+    $dNoConsent = New-KerbTestPackage -Name 'krb-no-consent' -ServicePrincipals @($script:krbSp)
+    $rNo = Invoke-Facts -Packages $dNoConsent -Key $script:krbKey -NewKey -Out (Join-Path $TestDrive 'out-krb-no')
+    $rNo.Data.entra.kerberosStoragePrincipalsReady | Should -Be 0
+    $rNo.Text | Should -Not -Match ([regex]::Escape($script:krbAppId))
+    $rNo.Text | Should -Not -Match ([regex]::Escape('stcontosoprofiles'))
+
+    $dPartial = New-KerbTestPackage -Name 'krb-partial-consent' -ServicePrincipals @($script:krbSp) -Grants @($script:krbGrantPartial)
+    (Invoke-Facts -Packages $dPartial -Key $script:krbKey -Out (Join-Path $TestDrive 'out-krb-partial')).Data.entra.kerberosStoragePrincipalsReady | Should -Be 0
+
+    $dFull = New-KerbTestPackage -Name 'krb-full-consent' -ServicePrincipals @($script:krbSp) -Grants @($script:krbGrantFull)
+    $rFull = Invoke-Facts -Packages $dFull -Key $script:krbKey -Out (Join-Path $TestDrive 'out-krb-full')
+    $rFull.Data.entra.kerberosStoragePrincipalsReady | Should -Be 1
+    $errs = $null
+    Test-Json -Json $rFull.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+  }
+
+  It 'requires cloud group SID tag or kerberosTicket optionalClaims on Entra-only estates when matching application is present' {
+    $appUntagged = @{ id = 'app-obj-1'; appId = $script:krbAppId; displayName = $script:krbSpName; tags = @() }
+    $appTagged = @{ id = 'app-obj-2'; appId = $script:krbAppId; displayName = $script:krbSpName; tags = @('kdc_enable_cloud_group_sids') }
+    $appClaims = @{ id = 'app-obj-3'; appId = $script:krbAppId; displayName = $script:krbSpName; tags = @(); optionalClaims = @{ kerberosTicket = @(@{ name = 'groups' }) } }
+
+    $dUntagged = New-KerbTestPackage -Name 'krb-entra-untagged' -ServicePrincipals @($script:krbSp) -Grants @($script:krbGrantFull) -Applications @($appUntagged) -EntraJoinedOnly
+    $rUntagged = Invoke-Facts -Packages $dUntagged -Key $script:krbKey -Out (Join-Path $TestDrive 'out-krb-untagged')
+    $rUntagged.Data.entra.kerberosStoragePrincipalsReady | Should -Be 0
+    $rUntagged.Text | Should -Not -Match ([regex]::Escape($script:krbAppId))
+
+    $dTagged = New-KerbTestPackage -Name 'krb-entra-tagged' -ServicePrincipals @($script:krbSp) -Grants @($script:krbGrantFull) -Applications @($appTagged) -EntraJoinedOnly
+    (Invoke-Facts -Packages $dTagged -Key $script:krbKey -Out (Join-Path $TestDrive 'out-krb-tagged')).Data.entra.kerberosStoragePrincipalsReady | Should -Be 1
+
+    $dClaims = New-KerbTestPackage -Name 'krb-entra-claims' -ServicePrincipals @($script:krbSp) -Grants @($script:krbGrantFull) -Applications @($appClaims) -EntraJoinedOnly
+    (Invoke-Facts -Packages $dClaims -Key $script:krbKey -Out (Join-Path $TestDrive 'out-krb-claims')).Data.entra.kerberosStoragePrincipalsReady | Should -Be 1
+  }
+
+  It 'preserves backward compatibility for legacy synthetic StorageAccountKerberos and kerberosReady fixtures' {
+    $legacy = @(
+      @{ id = '66666666-1111-4333-8444-555555555555'; displayName = 'Legacy-1'; servicePrincipalType = 'StorageAccountKerberos' },
+      @{ id = '66666666-2222-4333-8444-555555555555'; displayName = 'Legacy-2'; kerberosReady = $true }
+    )
+    $dLegacy = New-KerbTestPackage -Name 'krb-legacy' -ServicePrincipals $legacy
+    (Invoke-Facts -Packages $dLegacy -Key $script:krbKey -Out (Join-Path $TestDrive 'out-krb-legacy')).Data.entra.kerberosStoragePrincipalsReady | Should -Be 2
+  }
+}
