@@ -744,7 +744,7 @@ New-Item -ItemType Directory -Path $script:RootDir -Force | Out-Null
 # Record module versions
 $moduleVersions = Get-AzModuleVersions
 $mvPath = Join-Path $script:RootDir 'az-module-versions'
-Safe-Export-Csv  -Path "$mvPath.csv"  -Data $moduleVersions -DatasetName 'AzModuleVersions'
+$null = Safe-Export-Csv  -Path "$mvPath.csv"  -Data $moduleVersions -DatasetName 'AzModuleVersions'
 Safe-Export-Json -Path "$mvPath.json" -Data $moduleVersions -DatasetName 'AzModuleVersions'
 Write-Log "Recorded Az module versions."
 

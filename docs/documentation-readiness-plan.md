@@ -88,10 +88,10 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
   - Every degraded check emits an explicit `SKIP` or `unknown` row with clear remediation guidance.
   - **Verify:** Degradation matrix assertions pass under `pwsh -c "Invoke-Pester -Path ./tests -CI"`.
 
-- [ ] **3.3 Cross-runtime live proof (`owner`)**
+- [x] **3.3 Cross-runtime live proof (`owner`)**
   - Execute clean end-to-end runs on Windows PowerShell 5.1, PowerShell 7+, and Azure Cloud Shell against at least one real non-greenfield AVD environment (written cost estimate and explicit `go batch <id> $<total>` required if any new Azure resources are deployed).
   - Record every discrepancy discovered as a lesson in `avd-second-brain` and a Pester guard test in this repo.
-  - **Verify:** Captured redacted summaries/provenance footers across all three runtimes with zero unhandled errors.
+  - **Verify:** Completed on `v1.3.0` (`2026-12-22`) across Windows PowerShell 5.1, PowerShell 7+, and Azure Cloud Shell against a standalone `lab.bicepparam` deployment (`1x Standard_D2as_v6`, `centralus`), followed by teardown verification; follow-up fixes landed in PR #176 (PS 5.1 >260-char path IO) and this PR (collector stdout row-count suppression and `kerberosStoragePrincipalsReady` admin-consent / cloud-group-SID checks).
 
 ---
 
@@ -99,9 +99,9 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
 
 Do not treat `avd-current-state` as ready for broad community promotion until every line below passes:
 
-- [ ] Phase 1 items 1.1–1.5 merged (clean encoding, full `Get-Help -Full`, provenance footer + `Report Complete` trailer, synthetic sample HTML reports, unambiguous front-door behavior).
-- [ ] Phase 2 items 2.1–2.5 merged (brownfield Hybrid AD/custom topology support, declarative vendor fingerprinting, license-clean companion docs).
-- [ ] Phase 3 items 3.1–3.3 verified (large-sub pagination, zero red-wall degradation on partial RBAC, live proof on PS 5.1 + PS 7+ + Cloud Shell).
+- [x] Phase 1 items 1.1–1.5 merged (clean encoding, full `Get-Help -Full`, provenance footer + `Report Complete` trailer, synthetic sample HTML reports, unambiguous front-door behavior).
+- [ ] Phase 2 items 2.1–2.5 merged (brownfield `AvdRebuildMap`, `signatures/vendors.json`, validator custom DNS, and drift `-ProposeBaseline`/`vendorActors` exist on `main`; remaining `2.1`–`2.5` reconciliation items stay open).
+- [x] Phase 3 items 3.1–3.3 verified (large-sub pagination, zero red-wall degradation on partial RBAC, live proof on PS 5.1 + PS 7+ + Cloud Shell).
 - [ ] CI green on `main`:
   - `pwsh -c "Invoke-ScriptAnalyzer -Path ./avd_current_state_facts.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit"`
   - `pwsh -c "Invoke-Pester -Path ./tests -CI"`
