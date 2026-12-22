@@ -257,3 +257,49 @@ Describe 'AvdDrift vendorActors safety rules' {
     $approved[1].by | Should -Be 'unexplained'
   }
 }
+
+Describe 'Microsoft Linux Broker for AVD Access detection and drift guard' {
+  It 'detects microsoft-linux-broker from broker-role tag key without leaking tag values and clusters Linux VMs into Tier B' {
+    $linuxVms = 1..3 | ForEach-Object {
+      ConvertTo-Obj @{
+        id         = "$($script:sub)/resourceGroups/rg-lbroker/providers/Microsoft.Compute/virtualMachines/lx$_"
+        location   = 'eastus2'
+        tags       = @{ 'broker-role' = 'linux-host'; 'custom-secret' = 'never-leak-this-value' }
+        properties = @{ hardwareProfile = @{ vmSize = 'Standard_D4s_v5' } }
+      }
+    }
+    $rows = @{
+      'microsoft.compute/virtualmachines' = @($linuxVms)
+    }
+
+    $planes = @(Get-AvdManagementPlaneClassification -Rows $rows)
+    $lbPlane = $planes | Where-Object { $_.vendor -eq 'microsoft-linux-broker' }
+    $lbPlane | Should -Not -BeNullOrEmpty
+    $lbPlane.role | Should -Be 'broker'
+    $lbPlane.confidence | Should -Be 'heuristic-tag'
+    ($planes | ConvertTo-Json) | Should -Not -Match 'linux-host|never-leak-this-value'
+
+    $summary = Get-AvdVdiClusterSummary -Rows $rows -Source 'estate'
+    $summary.unattributedVmCount | Should -Be 0
+    @($summary.vdiClusters).Count | Should -Be 1
+    $summary.vdiClusters[0].clusterHostsBand | Should -Be '3-9'
+    ($summary.vdiClusters[0].managementPlanes | Where-Object { $_.vendor -eq 'microsoft-linux-broker' }).role | Should -Be 'broker'
+    ($summary.vdiClusters[0] | ConvertTo-Json) | Should -Not -Match 'rg-lbroker|lx1|linux-host|never-leak-this-value'
+  }
+
+  It 'allows scoped microsoft-linux-broker scaling Function AppId rule for VMs and rejects security types' {
+    $fnSpn = '22222222-3333-4444-5555-666666666666'
+    $goodRule = ConvertTo-Obj @{ id = 'linux-broker-scale'; actorType = 'AppId'; actor = $fnSpn; types = @('microsoft.compute/virtualmachines') }
+    (Test-DriftVendorActorRule -Rule $goodRule).IsValid | Should -BeTrue
+    (Test-DriftVendorActorRule -Rule (ConvertTo-Obj @{ id = 'linux-broker-kv'; actorType = 'AppId'; actor = $fnSpn; types = @('microsoft.keyvault/vaults') })).IsValid | Should -BeFalse
+    (Test-DriftVendorActorRule -Rule (ConvertTo-Obj @{ id = 'linux-broker-iam'; actorType = 'AppId'; actor = $fnSpn; types = @('microsoft.authorization/roleassignments') })).IsValid | Should -BeFalse
+
+    $vmPower = ConvertTo-Obj @{
+      id = 'lb1'; source = 'activity-log'; resourceId = '/subscriptions/s/resourcegroups/rg/providers/microsoft.compute/virtualmachines/lx1'
+      type = 'microsoft.compute/virtualmachines'; changeType = 'Update'; timestamp = [datetime]::UtcNow
+      actorType = 'AppId'; actor = $fnSpn; clientType = ''; operation = 'microsoft.compute/virtualmachines/start/action'; correlationId = ''; properties = @()
+    }
+    $attr = Get-DriftAttribution -Changes @($vmPower) -VendorActors @($goodRule) -Approval @{ 'linux-broker-scale' = 'approved' }
+    $attr[0].by | Should -Be 'vendor-automation'
+  }
+}

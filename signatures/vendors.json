@@ -10,6 +10,7 @@
     "citrix-daas",
     "omnissa-horizon",
     "parallels-ras",
+    "microsoft-linux-broker",
     "login-enterprise",
     "avd-benchmark",
     "liquidware-profileunity",
@@ -216,6 +217,18 @@
         "requiredKeys": [
           "ServiceWorkload",
           "FSLogixPath"
+        ]
+      }
+    },
+    {
+      "id": "tag-microsoft-linux-broker",
+      "vendor": "microsoft-linux-broker",
+      "role": "broker",
+      "confidence": "heuristic-tag",
+      "matchKind": "tag-key-set",
+      "match": {
+        "requiredKeys": [
+          "broker-role"
         ]
       }
     }
