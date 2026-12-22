@@ -136,6 +136,8 @@ resources plus supporting platform infrastructure. It produces:
 - Az module version records (**az-module-versions.csv** / **az-module-versions.json**)
 - A final **ZIP archive** of the entire evidence package
 
+For resources outside Azure `Reader` scope (on-premises Active Directory, DNS, GPOs, and non-Azure VDI broker internals), see [docs/companion-discovery.md](docs/companion-discovery.md) for optional operator-run companion discovery references (links only, zero third-party code reuse).
+
 It is a current-state inventory tool, not a target-state gap analysis or design
 recommendation engine.
 
