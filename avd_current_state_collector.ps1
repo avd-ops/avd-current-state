@@ -160,8 +160,9 @@ function Safe-Export-Json {
             Write-Log "No data for $DatasetName -- skipping JSON export." -Level INFO
             return
         }
+        $safePath = ConvertTo-SafeLongPath -Path $Path
         $json = $Data | ConvertTo-Json -Depth 10 -WarningAction SilentlyContinue
-        [System.IO.File]::WriteAllText($Path, $json, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText($safePath, $json, [System.Text.Encoding]::UTF8)
     } catch {
         Write-Log "JSON export failed for ${DatasetName}: $($_.Exception.Message)" -Level WARN
     }
@@ -300,8 +301,10 @@ function Write-RebuildFile {
         Write-Log "  ${Label}: not written, the final scan found $($findings -join ', ')." -Level ERROR
         return $null
     }
-    New-Item -ItemType Directory -Path (Split-Path $Path) -Force | Out-Null
-    [System.IO.File]::WriteAllText($Path, $json, [System.Text.Encoding]::UTF8)
+    $parentDir = ConvertTo-SafeLongPath -Path (Split-Path -Parent $Path)
+    if ($parentDir) { [void][System.IO.Directory]::CreateDirectory($parentDir) }
+    $safePath = ConvertTo-SafeLongPath -Path $Path
+    [System.IO.File]::WriteAllText($safePath, $json, [System.Text.Encoding]::UTF8)
     return $safe.Object
 }
 
@@ -1357,7 +1360,33 @@ $zipPath = Join-Path $OutputPath "$script:PackageName.zip"
 Write-Log "Creating ZIP archive: $zipPath"
 try {
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-    Compress-Archive -Path $script:RootDir -DestinationPath $zipPath -Force
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $safeRoot = if ($script:RootDir.StartsWith('\\?\', [System.StringComparison]::Ordinal)) { $script:RootDir } else { "\\?\$($script:RootDir -replace '/', '\')" }
+        $safeZip  = ConvertTo-SafeLongPath -Path $zipPath
+        $rootName = Split-Path -Leaf $script:RootDir
+        $archive  = [System.IO.Compression.ZipFile]::Open($safeZip, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $stack = New-Object System.Collections.Generic.Stack[string]
+            $stack.Push($safeRoot)
+            while ($stack.Count -gt 0) {
+                $cur = $stack.Pop()
+                foreach ($d in [System.IO.Directory]::GetDirectories($cur)) { $stack.Push($d) }
+                foreach ($f in [System.IO.Directory]::GetFiles($cur)) {
+                    $rel = $f.Substring($safeRoot.Length).TrimStart('\', '/') -replace '\\', '/'
+                    $entryName = "$rootName/$rel"
+                    $entry = $archive.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+                    $inStream = [System.IO.File]::OpenRead($f)
+                    $outStream = $entry.Open()
+                    try { $inStream.CopyTo($outStream) } finally { $outStream.Dispose(); $inStream.Dispose() }
+                }
+            }
+        } finally {
+            $archive.Dispose()
+        }
+    } else {
+        Compress-Archive -Path $script:RootDir -DestinationPath $zipPath -Force
+    }
     Write-Log "Evidence package archived successfully."
 } catch {
     Write-Log "ZIP creation failed: $($_.Exception.Message)" -Level WARN

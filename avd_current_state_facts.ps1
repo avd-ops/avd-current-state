@@ -133,11 +133,24 @@ function Get-Prop {
     return $prop.Value
 }
 
+function ConvertTo-SafeLongPath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
+    if ($PSVersionTable.PSEdition -ne 'Desktop') { return $Path }
+    if ($Path.StartsWith('\\?\', [System.StringComparison]::Ordinal)) { return $Path }
+    $normalized = $Path -replace '/', '\'
+    if ($normalized.Length -lt 240) { return $Path }
+    if ($normalized -match '^\\\\') { return "\\?\UNC\$($normalized.Substring(2))" }
+    if ($normalized -match '^[A-Za-z]:\\') { return "\\?\$normalized" }
+    return $Path
+}
+
 function Read-JsonFile {
     param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $safePath = ConvertTo-SafeLongPath -Path $Path
+    if (-not [System.IO.File]::Exists($safePath)) { return $null }
     try {
-        $text = [System.IO.File]::ReadAllText($Path)
+        $text = [System.IO.File]::ReadAllText($safePath)
         if ([string]::IsNullOrWhiteSpace($text)) { return $null }
         return ($text | ConvertFrom-Json)
     } catch {
@@ -700,7 +713,7 @@ function Get-SubscriptionFact {
         }
     }
     $asrItemsFile = Join-Path $rebuild 'resources/microsoft.recoveryservices-vaults-replicationfabrics-replicationprotectioncontainers-replicationprotecteditems.json'
-    $hasAsrItems = Test-Path -LiteralPath $asrItemsFile
+    $hasAsrItems = [System.IO.File]::Exists((ConvertTo-SafeLongPath -Path $asrItemsFile))
     $replicatedVmIds = @{}
     if ($hasAsrItems) {
         foreach ($ri in @(Read-JsonFile -Path $asrItemsFile)) {
