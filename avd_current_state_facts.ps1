@@ -64,6 +64,12 @@
     a redacted estate status dashboard in the avd-ops look built from the C11 snapshot (and the
     C21 assessment report when -Assess is set).
 
+.PARAMETER EmergencyAccessIds
+    Optional Entra user or group object IDs representing emergency-access (break-glass) accounts.
+    When supplied, caAvdBreakGlassExcluded checks that every active AVD Conditional Access policy
+    excludes at least one listed ID instead of treating arbitrary exclusions as break-glass.
+    Every supplied ID is registered for redaction and never emitted in the snapshot.
+
 .EXAMPLE
     .\avd_current_state_facts.ps1 -PackagePath .\avd-current-state-20261015T091500, .\avd-validation-20261016T100000.zip -KeyPath ..\avd-brain\.brain\facts.key -NewKey
 
@@ -81,7 +87,8 @@ param(
     [string]$OutputPath = (Get-Location).Path,
     [switch]$Assess,
     [string]$IntakePath,
-    [switch]$StatusReport
+    [switch]$StatusReport,
+    [string[]]$EmergencyAccessIds = @()
 )
 
 Set-StrictMode -Version Latest
@@ -1574,17 +1581,76 @@ function Get-SubscriptionFact {
     return $result
 }
 
+function Test-CaAuthStrengthSatisfiesMfa {
+    param($AuthStrength, [hashtable]$AuthStrengthById = @{})
+    if ($null -eq $AuthStrength) { return $false }
+    $req = "$(Get-Prop $AuthStrength 'requirementsSatisfied' '')".Trim()
+    if (-not $req) {
+        $id = "$(Get-Prop $AuthStrength 'id' '')".Trim().ToLowerInvariant()
+        if ($id -and $AuthStrengthById.ContainsKey($id)) {
+            $req = "$($AuthStrengthById[$id])".Trim()
+        }
+    }
+    return $req -ieq 'mfa'
+}
+
+function Test-CaPolicyGrantEnforced {
+    param(
+        $Policy,
+        [ValidateSet('mfa', 'compliantDevice')][string]$Control,
+        [hashtable]$AuthStrengthById = @{}
+    )
+    $gc = Get-Prop $Policy 'grantControls'
+    if ($null -eq $gc) { return $false }
+    $builtIn = @(Get-Prop $gc 'builtInControls' @() | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $custom = @(Get-Prop $gc 'customAuthenticationFactors' @() | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $tou = @(Get-Prop $gc 'termsOfUse' @() | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $authStrength = Get-Prop $gc 'authenticationStrength'
+    if ($builtIn -contains 'block') { return $false }
+    $hasAs = $null -ne $authStrength
+    $asMfa = if ($hasAs) { Test-CaAuthStrengthSatisfiesMfa -AuthStrength $authStrength -AuthStrengthById $AuthStrengthById } else { $false }
+    $total = $builtIn.Count + $custom.Count + $tou.Count + $(if ($hasAs) { 1 } else { 0 })
+    if ($total -eq 0) { return $false }
+    $op = "$(Get-Prop $gc 'operator' '')".Trim().ToUpperInvariant()
+    if (-not $op) { $op = 'AND' }
+    if ($Control -eq 'mfa') {
+        $hasMfa = ($builtIn -contains 'mfa') -or $asMfa
+        if (-not $hasMfa) { return $false }
+        if ($op -eq 'OR' -and $total -gt 1) {
+            $otherBuiltIn = @($builtIn | Where-Object { $_ -ne 'mfa' })
+            return ($custom.Count -eq 0 -and $tou.Count -eq 0 -and $otherBuiltIn.Count -eq 0 -and (-not $hasAs -or $asMfa))
+        }
+        return $true
+    }
+    if ($builtIn -notcontains 'compliantDevice') { return $false }
+    if ($op -eq 'OR' -and $total -gt 1) {
+        $otherBuiltIn = @($builtIn | Where-Object { $_ -ne 'compliantDevice' })
+        return ($custom.Count -eq 0 -and $tou.Count -eq 0 -and (-not $hasAs) -and $otherBuiltIn.Count -eq 0)
+    }
+    return $true
+}
+
 function Get-EntraFact {
-    param([string]$PackageDir, [int]$GroupRoleAssignments = 0)
+    param([string]$PackageDir, [int]$GroupRoleAssignments = 0, [string[]]$EmergencyAccessIds = @())
     $dir = Join-Path $PackageDir 'entra'
     if (-not (Test-Path -LiteralPath $dir)) { return $null }
     $groups = @(Read-Dataset -Directory $dir -Name 'groups')
     $caPolicies = @(Read-Dataset -Directory $dir -Name 'conditionalAccessPolicies')
+    $authStrengthPolicies = @(Read-Dataset -Directory $dir -Name 'authenticationStrengthPolicies')
     $sps = @(Read-Dataset -Directory $dir -Name 'servicePrincipals')
     $skus = @(Read-Dataset -Directory $dir -Name 'subscribedSkus')
-    foreach ($row in @($groups + $caPolicies + $sps)) {
+    foreach ($bgId in @($EmergencyAccessIds)) {
+        if (-not [string]::IsNullOrWhiteSpace($bgId)) { Add-KnownName $bgId.Trim() }
+    }
+    foreach ($row in @($groups + $caPolicies + $authStrengthPolicies + $sps)) {
         Add-KnownName (Get-Prop $row 'displayName')
         Add-KnownName (Get-Prop $row 'id')
+    }
+    $authStrengthById = @{}
+    foreach ($asp in $authStrengthPolicies) {
+        $aspId = "$(Get-Prop $asp 'id' '')".Trim().ToLowerInvariant()
+        $aspReq = "$(Get-Prop $asp 'requirementsSatisfied' '')".Trim()
+        if ($aspId -and $aspReq) { $authStrengthById[$aspId] = $aspReq }
     }
     $dynamicGroups = @($groups | Where-Object { @(Get-Prop $_ 'groupTypes' @()) -contains 'DynamicMembership' }).Count
     $avdAppIds = @('9cdead84-a844-4324-93f2-b2e6bb768d07', 'a4a365df-50f1-4397-bc59-1a1564b8bb9c', '270efc09-cd0d-444b-a71f-39af4910ec45', '00cb2876-7ebd-4aa4-9cc9-d28bd4d359a9', '0af06dc6-e4b5-4f28-818e-e78e62d137a5')
@@ -1593,13 +1659,22 @@ function Get-EntraFact {
             $incApps -contains 'All' -or @($incApps | Where-Object { $avdAppIds -contains "$_" }).Count -gt 0
         })
     $caStates = Get-CountMap @($avdCa | ForEach-Object { Get-Prop $_ 'state' }) '^[A-Za-z]{2,40}$'
-    $mfaEnforced = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -eq 'enabled' -and (@(Get-PathValue $_ 'grantControls.builtInControls' @()) -contains 'mfa' -or $null -ne (Get-PathValue $_ 'grantControls.authenticationStrength')) }).Count
-    $mfaReportOnly = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -eq 'enabledForReportingButNotEnforced' -and (@(Get-PathValue $_ 'grantControls.builtInControls' @()) -contains 'mfa' -or $null -ne (Get-PathValue $_ 'grantControls.authenticationStrength')) }).Count
-    $compEnforced = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -eq 'enabled' -and @(Get-PathValue $_ 'grantControls.builtInControls' @()) -contains 'compliantDevice' }).Count
-    $compReportOnly = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -eq 'enabledForReportingButNotEnforced' -and @(Get-PathValue $_ 'grantControls.builtInControls' @()) -contains 'compliantDevice' }).Count
+    $mfaEnforced = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -eq 'enabled' -and (Test-CaPolicyGrantEnforced -Policy $_ -Control 'mfa' -AuthStrengthById $authStrengthById) }).Count
+    $mfaReportOnly = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -eq 'enabledForReportingButNotEnforced' -and (Test-CaPolicyGrantEnforced -Policy $_ -Control 'mfa' -AuthStrengthById $authStrengthById) }).Count
+    $compEnforced = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -eq 'enabled' -and (Test-CaPolicyGrantEnforced -Policy $_ -Control 'compliantDevice' -AuthStrengthById $authStrengthById) }).Count
+    $compReportOnly = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -eq 'enabledForReportingButNotEnforced' -and (Test-CaPolicyGrantEnforced -Policy $_ -Control 'compliantDevice' -AuthStrengthById $authStrengthById) }).Count
     $sifConfigured = @($avdCa | Where-Object { Test-True (Get-PathValue $_ 'sessionControls.signInFrequency.isEnabled') }).Count -gt 0
-    $breakGlassExcluded = $avdCa.Count -gt 0 -and @($avdCa | Where-Object {
-            @(Get-PathValue $_ 'conditions.users.excludeUsers' @()).Count -eq 0 -and @(Get-PathValue $_ 'conditions.users.excludeGroups' @()).Count -eq 0
+    $activeAvdCa = @($avdCa | Where-Object { "$(Get-Prop $_ 'state' '')" -in @('enabled', 'enabledForReportingButNotEnforced') })
+    $configuredBg = @($EmergencyAccessIds | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim().ToLowerInvariant() })
+    $breakGlassExcluded = $activeAvdCa.Count -gt 0 -and @($activeAvdCa | Where-Object {
+            $exUsers = @(Get-PathValue $_ 'conditions.users.excludeUsers' @() | ForEach-Object { "$_".Trim().ToLowerInvariant() } | Where-Object { $_ -and $_ -notin @('none', 'guestsorexternalusers') })
+            $exGroups = @(Get-PathValue $_ 'conditions.users.excludeGroups' @() | ForEach-Object { "$_".Trim().ToLowerInvariant() } | Where-Object { $_ -and $_ -ne 'none' })
+            $exAll = @($exUsers + $exGroups)
+            if ($configuredBg.Count -gt 0) {
+                @($exAll | Where-Object { $configuredBg -contains $_ }).Count -eq 0
+            } else {
+                $exAll.Count -eq 0
+            }
         }).Count -eq 0
     $kerberosReady = @($sps | Where-Object { Test-True (Get-Prop $_ 'kerberosReady') -or "$(Get-Prop $_ 'servicePrincipalType' '')" -eq 'StorageAccountKerberos' }).Count
     $eligibleSeats = 0
@@ -2136,7 +2211,7 @@ try {
     $snapshot.sources = $sources
     $snapshot.subscriptions = $subscriptions
     if ($null -ne $latestCollectorPkg) {
-        $entraFact = Get-EntraFact -PackageDir $latestCollectorPkg.Directory -GroupRoleAssignments $groupRoleAssignments
+        $entraFact = Get-EntraFact -PackageDir $latestCollectorPkg.Directory -GroupRoleAssignments $groupRoleAssignments -EmergencyAccessIds $EmergencyAccessIds
         if ($null -ne $entraFact) { $snapshot.entra = $entraFact }
         $intuneFact = Get-IntuneFact -PackageDir $latestCollectorPkg.Directory
         if ($null -ne $intuneFact) { $snapshot.intune = $intuneFact }

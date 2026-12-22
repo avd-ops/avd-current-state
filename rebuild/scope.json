@@ -127,6 +127,7 @@
         { "plane": "entra", "transport": "graph-rest", "method": "GET", "uriPattern": "https://{graphHost}/v1.0/groups", "facts": ["c11.entra.userGroupsAssigned", "c11.entra.dynamicHostGroups"] },
         { "plane": "entra", "transport": "graph-rest", "method": "GET", "uriPattern": "https://{graphHost}/v1.0/identity/conditionalAccess/policies", "facts": ["c11.entra.caPoliciesTargetingAvd", "c11.entra.caAvdRequiresMfa", "c11.entra.caAvdRequiresCompliantDevice", "c11.entra.caAvdSignInFrequencyConfigured", "c11.entra.caAvdBreakGlassExcluded"] },
         { "plane": "entra", "transport": "graph-rest", "method": "GET", "uriPattern": "https://{graphHost}/v1.0/identity/conditionalAccess/namedLocations", "facts": [] },
+        { "plane": "entra", "transport": "graph-rest", "method": "GET", "uriPattern": "https://{graphHost}/v1.0/policies/authenticationStrengthPolicies", "facts": ["c11.entra.caAvdRequiresMfa"] },
         { "plane": "entra", "transport": "graph-rest", "method": "GET", "uriPattern": "https://{graphHost}/v1.0/servicePrincipals", "facts": ["c11.entra.kerberosStoragePrincipalsReady"] },
         { "plane": "entra", "transport": "graph-rest", "method": "GET", "uriPattern": "https://{graphHost}/v1.0/subscribedSkus", "facts": ["c11.entra.skuAvdEligibleAvailable", "c11.entra.skuWin365Available"] },
         { "plane": "entra", "transport": "graph-rest", "method": "GET", "uriPattern": "https://{graphHost}/v1.0/roleManagement/directory/roleDefinitions", "facts": [] },

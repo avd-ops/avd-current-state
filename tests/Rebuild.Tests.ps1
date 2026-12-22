@@ -441,21 +441,36 @@ Describe 'collector: Read-RebuildEvidence with a fake Azure' {
 }
 
 Describe 'Multi-plane rebuild blueprint completeness' {
-  It 'collects Entra namedLocations, roleDefinitions, and roleAssignments when consented' {
+  It 'collects Entra namedLocations, authenticationStrengthPolicies, roleDefinitions, and roleAssignments when consented' {
     $invoker = {
       param($uri)
       switch -Regex ($uri) {
-        '/namedLocations$'  { return @{ StatusCode = 200; Content = '{"value":[{"id":"loc-1","displayName":"Corp"}]}' } }
-        '/roleDefinitions$' { return @{ StatusCode = 200; Content = '{"value":[{"id":"rd-1","displayName":"Global Reader"}]}' } }
-        '/roleAssignments$' { return @{ StatusCode = 200; Content = '{"value":[{"id":"ra-1","principalId":"p-1"}]}' } }
-        default             { return @{ StatusCode = 200; Content = '{"value":[{"id":"x-1"}]}' } }
+        '/namedLocations$'                 { return @{ StatusCode = 200; Content = '{"value":[{"id":"loc-1","displayName":"Corp"}]}' } }
+        '/authenticationStrengthPolicies$' { return @{ StatusCode = 200; Content = '{"value":[{"id":"asp-1","displayName":"MFA","requirementsSatisfied":"mfa"}]}' } }
+        '/roleDefinitions$'                { return @{ StatusCode = 200; Content = '{"value":[{"id":"rd-1","displayName":"Global Reader"}]}' } }
+        '/roleAssignments$'                { return @{ StatusCode = 200; Content = '{"value":[{"id":"ra-1","principalId":"p-1"}]}' } }
+        default                            { return @{ StatusCode = 200; Content = '{"value":[{"id":"x-1"}]}' } }
       }
     }
     $res = Get-AvdStateEntra -Invoker $invoker -Cloud 'commercial'
     $res.Status | Should -Be 'collected'
     @($res.Data['namedLocations']).Count | Should -Be 1
+    @($res.Data['authenticationStrengthPolicies']).Count | Should -Be 1
     @($res.Data['roleDefinitions']).Count | Should -Be 1
     @($res.Data['roleAssignments']).Count | Should -Be 1
+  }
+
+  It 'degrades authenticationStrengthPolicies to empty array on HTTP 403' {
+    $invoker = {
+      param($uri)
+      if ($uri -match '/authenticationStrengthPolicies$') {
+        return @{ StatusCode = 403; Content = '{"error":{"code":"Authorization_RequestDenied"}}' }
+      }
+      return @{ StatusCode = 200; Content = '{"value":[{"id":"x-1"}]}' }
+    }
+    $res = Get-AvdStateEntra -Invoker $invoker -Cloud 'commercial'
+    $res.Status | Should -Be 'collected'
+    @($res.Data['authenticationStrengthPolicies']).Count | Should -Be 0
   }
 
   It 'collects Intune Settings Catalog policy settings and assignments per policy' {
