@@ -525,7 +525,10 @@
       }
     });
     document.querySelectorAll('.wz-progress button.seg').forEach(function (seg) {
-      seg.classList.toggle('current', seg.getAttribute('data-view') === v);
+      var active = seg.getAttribute('data-view') === v;
+      seg.classList.toggle('current', active);
+      var phase = seg.closest('.phase');
+      if (phase) phase.classList.toggle('now', active);
     });
   }
 
