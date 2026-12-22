@@ -3,10 +3,10 @@
   "version": 1,
   "cloud": "azure-public",
   "readAt": {
-    "avd-required-fqdn": "25ba534755b2d60d76ee19617f24acfec7f2158a",
+    "avd-required-fqdn": "87ceba2db60d405d1c325de2b4b41ca0ac857904",
     "avd-fabric-ips": "9df01472230d01bf9bb36b02e508abd74e4dc029",
     "avd-url-check-tool": "c0f1884420aae53e640ac0be2683cc30b519e621",
-    "rdp-shortpath": "25ba534755b2d60d76ee19617f24acfec7f2158a"
+    "rdp-shortpath": "87ceba2db60d405d1c325de2b4b41ca0ac857904"
   },
   "lists": [
     {
@@ -17,7 +17,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -28,7 +28,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -57,7 +57,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -73,7 +73,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -89,7 +89,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -108,7 +108,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -124,7 +124,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -141,7 +141,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -157,7 +157,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -177,7 +177,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -197,7 +197,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -216,7 +216,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -235,7 +235,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -252,7 +252,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -271,7 +271,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -290,7 +290,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -309,7 +309,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -328,7 +328,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -344,7 +344,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -360,7 +360,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -379,7 +379,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -395,7 +395,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -414,7 +414,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#client-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -433,7 +433,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -449,7 +449,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -467,7 +467,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -486,7 +486,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -503,7 +503,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -522,7 +522,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -541,7 +541,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -560,7 +560,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -579,7 +579,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -598,7 +598,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -616,7 +616,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -632,7 +632,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -650,7 +650,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -666,7 +666,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -684,7 +684,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -703,7 +703,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -720,7 +720,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -736,7 +736,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -752,7 +752,7 @@
       "source": {
         "claim": "ref:avd-required-fqdn#host-list",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-        "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {

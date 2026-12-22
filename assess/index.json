@@ -522,6 +522,139 @@
       ]
     },
     {
+      "id": "aprl-specialized-avd",
+      "title": "Azure Proactive Resiliency Library v2, Azure Virtual Desktop specialized workload",
+      "url": "https://github.com/Azure/Azure-Proactive-Resiliency-Library-v2",
+      "pin": "https://github.com/Azure/Azure-Proactive-Resiliency-Library-v2/blob/78db959ac5d70f09953e7bd50e7261f0168fbece/azure-specialized-workloads/avd/recommendations.yaml",
+      "read": "2026-12-21",
+      "license": "MIT",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "reliability"
+      ],
+      "notes": "Reliability only. 23 active workload-level AVD recommendations (a 24th item for Service and Resource Health monitoring is disabled upstream). Their kql/ files are cannot-be-validated-with-arg stubs, so WARA surfaces them as manual review items and mapping automated evidence to them is ours (gap:checklist-mapping). Claim IDs are APRL's own public IDs.",
+      "claims": [
+        {
+          "id": "0cf72d91-644d-4591-9bb7-84ba3f705a41",
+          "says": "Enable the AVD Insights workbook for workload telemetry (high).",
+          "kind": "published"
+        },
+        {
+          "id": "89b4d8f6-6345-4d66-9012-c3fc2aef94e8",
+          "says": "Separate Log Analytics workspaces between production and disaster recovery estates (low).",
+          "kind": "published"
+        },
+        {
+          "id": "204b56b0-9710-4c16-b506-bafb5fb318ed",
+          "says": "Structure AVD deployments around the landing zone scale-unit model (low).",
+          "kind": "published"
+        },
+        {
+          "id": "ef4b3561-c85f-47cf-8cb0-51fae9ddf929",
+          "says": "Track and plan compute, storage, and quota capacity for AVD resources (low).",
+          "kind": "published"
+        },
+        {
+          "id": "e1a34ac6-8761-4020-b537-d60c0be7514e",
+          "says": "Replicate DNS zones across regions to remove DNS single points of failure (high).",
+          "kind": "published"
+        },
+        {
+          "id": "0714d039-535e-468d-9732-e32b5c094faa",
+          "says": "Maintain a documented multi-region business continuity and disaster recovery plan (high).",
+          "kind": "published"
+        },
+        {
+          "id": "ed1f0327-0914-49e8-9518-16acb0d6b8d6",
+          "says": "Place only one FSLogix profile file share per Azure Storage account (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "ff916698-7507-4519-b545-c94dd81d73c5",
+          "says": "Dedicate a separate FSLogix profile file share to each host pool (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "0025ed2e-41f4-4ada-93c1-12484cef8b0c",
+          "says": "Protect FSLogix Azure Files shares with Azure Backup (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "3835b4b3-0479-4be8-9ffd-34ae29fa33b9",
+          "says": "Enable RDP Shortpath for public or managed client networks (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "e718ac1a-ebab-4f75-9e4a-1a5ccef20d1f",
+          "says": "Permit session host egress to the AVD control plane and UDP traffic required for RDP Shortpath (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "db1727d1-5c8e-4a01-a31e-f0d58cfd95b1",
+          "says": "Configure route tables or Azure Route Server consistently on AVD virtual networks in every region (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "37d1091b-e599-4548-a067-a9286be16e45",
+          "says": "Isolate production and disaster recovery virtual networks with separate address spaces and NSGs (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "1c6c97d7-4d03-4f53-985d-fa239f715173",
+          "says": "Route session host control-plane traffic directly instead of forcing it through an inspecting hub path (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "2831dab9-6a43-44a1-8aec-90a8e84894bc",
+          "says": "Roll out updates by publishing a new image version and replacing session hosts rather than patching hosts in place (low).",
+          "kind": "published"
+        },
+        {
+          "id": "c15b2b73-52a1-4db2-88dd-d592424ff4e4",
+          "says": "Apply Microsoft's standard FSLogix profile container configuration on session hosts (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "483f5a00-84a0-49f7-903b-ef6f1fc0c389",
+          "says": "Enable diagnostic settings on FSLogix storage and collect FSLogix operational events from session hosts (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "d51e0a70-8b50-4be3-af8a-7c9065e47360",
+          "says": "Manage FSLogix agent upgrades explicitly rather than leaving uncoordinated host-level updates (low).",
+          "kind": "published"
+        },
+        {
+          "id": "9b2301af-9cac-4f1a-871a-f17475d01812",
+          "says": "Enable SMB Continuous Availability on Azure NetApp Files volumes backing AVD profiles (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "7d9c96a6-1ce5-4cf0-ad1b-638a37f753cb",
+          "says": "Dedicate a separate file share for App Attach packages and include it in the disaster recovery plan (medium).",
+          "kind": "published"
+        },
+        {
+          "id": "1f57434f-f884-41f3-b818-129bbe3c5d3b",
+          "says": "Deploy Key Vaults supporting AVD host pools with resiliency protections such as soft delete and purge protection (high).",
+          "kind": "published"
+        },
+        {
+          "id": "d61f6ee8-de1b-4fd9-9ce3-316cfe11ee05",
+          "says": "Deploy multiple Active Directory domain controllers across availability zones in each AVD region (high).",
+          "kind": "published"
+        },
+        {
+          "id": "99bf5c94-aa68-4bb3-8b7f-45d1c5f09b5d",
+          "says": "Deploy at least two DNS servers across availability zones in each AVD region (high).",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "arc-servers-overview",
       "title": "What is Azure Arc-enabled servers?",
       "url": "https://learn.microsoft.com/azure/azure-arc/servers/overview",
@@ -983,8 +1116,8 @@
       "id": "avd-authentication",
       "title": "Supported identities and authentication methods for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/authentication",
-      "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -1446,8 +1579,8 @@
       "id": "avd-entra-joined-hosts",
       "title": "Microsoft Entra joined session hosts in Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/azure-ad-joined-session-hosts",
-      "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment",
@@ -2550,8 +2683,8 @@
       "id": "avd-prerequisites",
       "title": "Prerequisites for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/prerequisites",
-      "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "benchmarks",
@@ -2648,8 +2781,8 @@
       "id": "avd-private-link",
       "title": "Azure Private Link with Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/private-link-overview",
-      "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment",
@@ -2798,8 +2931,8 @@
       "id": "avd-required-fqdn",
       "title": "Required FQDNs and endpoints for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/required-fqdn-endpoint",
-      "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment",
@@ -2914,8 +3047,8 @@
       "id": "avd-security-guide",
       "title": "Security recommendations for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/security-guide",
-      "pin": "Learn git_commit_id 033104598fa925b1260d4d3d83012e0692c949a3, updated_at 2026-10-21",
-      "read": "2026-10-29",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -3173,8 +3306,8 @@
       "id": "avd-sso",
       "title": "Configure single sign-on for Azure Virtual Desktop using Microsoft Entra ID",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/configure-single-sign-on",
-      "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment",
@@ -3412,8 +3545,8 @@
       "id": "avd-whats-new",
       "title": "What's new in Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/whats-new",
-      "pin": "Learn git_commit_id 9f188d1eb9303ec2326038144e80606e4d67ed4f, updated_at 2026-10-23",
-      "read": "2026-10-29",
+      "pin": "Learn git_commit_id 99ba82db9673e24797a646339064d78a6be1a1e4, updated_at 2026-12-18",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -3510,8 +3643,8 @@
       "id": "azure-files-vdi",
       "title": "Azure Files guidance for virtual desktop workloads",
       "url": "https://learn.microsoft.com/azure/storage/files/virtual-desktop-workloads",
-      "pin": "Learn git_commit_id ac4bcb1eb41ca6e2ace58e626de7d186ea80bb00, updated_at 2026-10-26",
-      "read": "2026-10-29",
+      "pin": "Learn git_commit_id 9c6c6c67526a84f858d3cf311a5b498c5fce2247, updated_at 2026-12-16",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "benchmarks"
@@ -3537,9 +3670,9 @@
     {
       "id": "azure-government-avd",
       "title": "Deploy Azure Virtual Desktop in Azure Government",
-      "url": "https://learn.microsoft.com/azure/virtual-desktop/azure-gov-overview",
-      "pin": "Learn git_commit_id 8c4a129e0b31d47e95a0123b8f742651c0d98e41, updated_at 2026-10-15",
-      "read": "2026-11-09",
+      "url": "https://learn.microsoft.com/azure/azure-government/compare-azure-government-global-azure",
+      "pin": "Learn git_commit_id b766d7c19d1ddc44f442b02f0816e4b82a1131a6, updated_at 2026-11-25",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "collection",
@@ -4134,8 +4267,8 @@
       "id": "caf-resource-abbreviations",
       "title": "Abbreviation recommendations for Azure resources (Cloud Adoption Framework)",
       "url": "https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations",
-      "pin": "https://github.com/MicrosoftDocs/cloud-adoption-framework/blob/14d01c53b40e503f650ad504a2eba9a279a60fe7/docs/ready/azure-best-practices/resource-abbreviations.md",
-      "read": "2026-10-21",
+      "pin": "Learn git_commit_id ae6282a26e8e0bfa26d2991ce61ece10c280db77, updated_at 2026-12-01",
+      "read": "2026-12-21",
       "license": "CC-BY-4.0 (MicrosoftDocs/cloud-adoption-framework); link only, our wording",
       "areas": [
         "assessment"
@@ -4259,8 +4392,8 @@
       "id": "configure-rdp-shortpath",
       "title": "Configure RDP Shortpath for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/configure-rdp-shortpath",
-      "pin": "Learn git_commit_id c98b985e983759944496d809ce1e7f603b9093f6, updated_at 2026-10-16",
-      "read": "2026-10-21",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "collection",
@@ -5067,8 +5200,8 @@
       "id": "files-entra-kerberos",
       "title": "Microsoft Entra Kerberos authentication for Azure Files",
       "url": "https://learn.microsoft.com/azure/storage/files/storage-files-identity-auth-hybrid-identities-enable",
-      "pin": "Learn git_commit_id 0edc2293e31d70060489c0caa331c73379574a8a, updated_at 2026-09-22",
-      "read": "2026-10-21",
+      "pin": "Learn git_commit_id a8cb63811efc91b0376718adcc72740c70cfc558, updated_at 2026-11-26",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment",
@@ -5377,8 +5510,8 @@
       "id": "fslogix-bcdr",
       "title": "Business continuity and disaster recovery options for FSLogix",
       "url": "https://learn.microsoft.com/fslogix/concepts-container-recovery-business-continuity",
-      "pin": "Learn git_commit_id a61f79d84d87883c6088858f14e9627d6f5eddaa, updated_at 2026-03-30",
-      "read": "2026-10-20",
+      "pin": "Learn git_commit_id a9e5a868117ed60c66d79878bf434b707976518a, updated_at 2026-12-15",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -6907,8 +7040,8 @@
       "id": "rdp-multipath",
       "title": "Use RDP Multipath to improve connection reliability to Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/rdp-multipath",
-      "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment",
@@ -7054,8 +7187,8 @@
       "id": "rdp-shortpath",
       "title": "RDP Shortpath for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/rdp-shortpath",
-      "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -8310,9 +8443,9 @@
     {
       "id": "teams-vdi-gov",
       "title": "Microsoft Teams VDI optimization in US Government clouds (GCC High and DoD)",
-      "url": "https://learn.microsoft.com/microsoftteams/rooms/vdi-2",
-      "pin": "Learn git_commit_id 2c8301f9a472e518b604d923c715a840e291b650, updated_at 2026-10-19",
-      "read": "2026-11-09",
+      "url": "https://learn.microsoft.com/microsoftteams/vdi-2",
+      "pin": "Learn git_commit_id ef1eed0f05fa94d6c0e5eddeee2773df74c68722, updated_at 2026-12-21",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "collection",
@@ -9239,9 +9372,9 @@
     {
       "id": "win365-gov",
       "title": "Windows 365 Government overview and networking requirements",
-      "url": "https://learn.microsoft.com/windows-365/enterprise/windows-365-government-overview",
-      "pin": "Learn git_commit_id 9e4012b7c385a610d492f831b605e724a193c540, updated_at 2026-10-20",
-      "read": "2026-11-09",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/set-up-tenants-windows-365-gcc",
+      "pin": "Learn git_commit_id 4c7b203f6d6a8a7b51a186cfc079da1c62d93adf, updated_at 2025-01-17",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "collection",
@@ -9377,8 +9510,8 @@
       "id": "windows-app-get-started",
       "title": "Get started with Windows App to connect to devices and apps",
       "url": "https://learn.microsoft.com/windows-app/get-started-connect-devices-desktops-apps?pivots=azure-virtual-desktop",
-      "pin": "Learn git_commit_id 8ae87154de50be359c80866c1ba0de8abc4d4428, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "pin": "Learn git_commit_id 9ed42868e81a1979a301c45998d71f8c973b2ff7, updated_at 2026-12-18",
+      "read": "2026-12-21",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment",

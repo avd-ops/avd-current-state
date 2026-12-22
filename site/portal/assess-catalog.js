@@ -9,8 +9,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   return {
-    "method": 10,
-    "assessCommit": "b829c534b50197bed9a24eb11999e7a4bee5fa1f",
+    "method": 11,
+    "assessCommit": "c041ed8ff79412add3193fe94e7d4921878f146b",
     "landingZoneCommit": "ae6e80b574cccde570d0053d4c62b519d31052a8",
     "checks": {
       "asm-personal-start-vm-on-connect": {
@@ -1087,6 +1087,66 @@
           "kind": "lz-setting",
           "plane": "azure",
           "name": "hostpool-diagnostics"
+        }
+      },
+      "asm-kv-tenant-root-sp-clean": {
+        "title": "No service principals hold privileged Key Vault roles at Tenant Root scope",
+        "plane": "azure",
+        "pillar": "security",
+        "severity": "high",
+        "claims": [
+          "ref:avd-security-guide#tiered-admin",
+          "ref:mcsb-avd-baseline#PA-7"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
+        }
+      },
+      "asm-automation-local-auth-off": {
+        "title": "Azure Automation accounts disable local authentication",
+        "plane": "azure",
+        "pillar": "security",
+        "severity": "high",
+        "claims": [
+          "ref:mcsb-avd-baseline#IM-1",
+          "ref:avd-security-guide#tiered-admin"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
+        }
+      },
+      "asm-recovery-vault-immutable": {
+        "title": "Recovery Services vaults enable backup immutability",
+        "plane": "azure",
+        "pillar": "reliability",
+        "severity": "high",
+        "claims": [
+          "ref:azure-files-backup#vaulted-survives-source-loss",
+          "ref:mcsb-avd-baseline#BR-1"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
+        }
+      },
+      "asm-host-mi-no-broad-rbac": {
+        "title": "Session host managed identities do not hold broad privileged RBAC roles",
+        "plane": "azure",
+        "pillar": "security",
+        "severity": "high",
+        "claims": [
+          "ref:mcsb-avd-baseline#PA-7",
+          "ref:avd-security-guide#tiered-admin"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
         }
       }
     }
