@@ -19,7 +19,7 @@ $script:ConfidenceRank = @{
     'confirmed-extension' = 2
     'heuristic-tag'       = 1
 }
-$script:NonAvdBrokerVendors = @('citrix-daas', 'omnissa-horizon', 'parallels-ras', 'nerdio', 'login-enterprise', 'liquidware-profileunity', 'liquidware-stratusphere', 'liquidware-commandctrl', 'third-party-overlay')
+$script:NonAvdBrokerVendors = @('citrix-daas', 'omnissa-horizon', 'parallels-ras', 'microsoft-linux-broker', 'nerdio', 'login-enterprise', 'liquidware-profileunity', 'liquidware-stratusphere', 'liquidware-commandctrl', 'third-party-overlay')
 
 function Get-AnyTagKeys {
     # Returns tag KEYS only; tag values are never read or returned.
