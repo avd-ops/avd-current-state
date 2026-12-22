@@ -1079,6 +1079,28 @@ function Get-SubscriptionFact {
             $entry.sessionHosts.gpuRetiredSkus = [int]$gpuRetiredSkus
             $entry.sessionHosts.gpuMaxSessionOver25 = [int]$gpuMaxSessionOver25
             if ($hasExtData) { $entry.sessionHosts.gpuDriverMissing = [int]$gpuDriverMissing }
+            $vmRebuildFile = Join-Path $rebuild 'resources/microsoft.compute-virtualmachines.json'
+            if ($ds['role-assignments'].Count -gt 0 -and (Test-Path -LiteralPath $vmRebuildFile)) {
+                $broadRoles = @('Owner', 'Contributor', 'User Access Administrator', 'Key Vault Administrator')
+                $broadPids = @{}
+                foreach ($ra in $ds['role-assignments']) {
+                    $rn = "$(Get-Prop $ra 'RoleDefinitionName' '')"
+                    $oid = "$(Get-Prop $ra 'ObjectId' '')".ToLowerInvariant()
+                    $sc = "$(Get-Prop $ra 'Scope' '')"
+                    if ($oid -and $rn -in $broadRoles -and $sc -notmatch '/providers/Microsoft\.Compute/virtualMachines/') {
+                        $broadPids[$oid] = $true
+                    }
+                }
+                $miBroadCount = 0
+                foreach ($vm in $vms) {
+                    $vmId = "$(Get-Prop $vm 'Id' (Get-Prop $vm 'ResourceId' ''))".ToLowerInvariant()
+                    $vmRb = if ($vmId -and $rbById.ContainsKey($vmId)) { $rbById[$vmId] } else { $null }
+                    if ($null -eq $vmRb) { continue }
+                    $sysPid = "$(Get-PathValue $vmRb 'identity.principalId' '')".ToLowerInvariant()
+                    if ($sysPid -and $broadPids.ContainsKey($sysPid)) { $miBroadCount++ }
+                }
+                $entry.sessionHosts.managedIdentityBroadRbac = [int]$miBroadCount
+            }
         }
         $images = @{}
         foreach ($vm in $vms) {
@@ -1387,6 +1409,21 @@ function Get-SubscriptionFact {
             }
         }
     }
+    # DART 4582026: Azure Automation local auth, Recovery Services vault immutability, Bastion count, and Tenant-Root KV SP roles
+    $autoFile = Join-Path $rebuild 'resources/microsoft.automation-automationaccounts.json'
+    if (Test-Path -LiteralPath $autoFile) {
+        $autoRows = @(Read-JsonFile -Path $autoFile)
+        $autoLocalAuth = 0
+        foreach ($aa in $autoRows) {
+            Add-KnownName (Get-Prop $aa 'name')
+            Add-KnownName (Get-Prop $aa 'id')
+            if (-not (Test-True (Get-PathValue $aa 'properties.disableLocalAuth'))) {
+                $autoLocalAuth++
+            }
+        }
+        $monitoringFact.automationAccounts = [int]$autoRows.Count
+        $monitoringFact.automationLocalAuthEnabled = [int]$autoLocalAuth
+    }
     if ($canaryHpCount -gt 0) { $monitoringFact.canaryHostPoolCount = [int]$canaryHpCount }
     if ($ghostTrapCount -gt 0) { $monitoringFact.ghostTrapCount = [int]$ghostTrapCount }
 
@@ -1396,6 +1433,54 @@ function Get-SubscriptionFact {
         purgeProtection = @($ds['key-vaults'] | Where-Object { Test-True (Get-Prop $_ 'EnablePurgeProtection') }).Count
     }
     if ($canaryKvCount -gt 0) { $kvFact.canaryCount = [int]$canaryKvCount }
+    $tenantRootRaFile = Join-Path $rebuild 'rest/tenant-root-role-assignments.json'
+    if (Test-Path -LiteralPath $tenantRootRaFile) {
+        $trDocs = @(Read-JsonFile -Path $tenantRootRaFile)
+        $trDoc = if ($trDocs.Count -gt 0) { $trDocs[0] } else { $null }
+        if ($null -ne $trDoc -and "$(Get-Prop $trDoc 'status' '')" -eq 'ok') {
+            $kvSpCount = 0
+            foreach ($ra in @(Get-Prop $trDoc 'items' @())) {
+                $raScope = "$(Get-Prop $ra 'scope' (Get-PathValue $ra 'properties.scope' ''))".Trim()
+                $raPt = "$(Get-Prop $ra 'principalType' (Get-PathValue $ra 'properties.principalType' ''))"
+                $raRole = "$(Get-Prop $ra 'role' '')"
+                $raRoleDef = "$(Get-PathValue $ra 'properties.roleDefinitionId' '')"
+                $isKvRole = ($raRole -in @('Key Vault Administrator', 'Key Vault Secrets User')) -or
+                    ($raRoleDef -match '(?i)(00482a5a-887f-4fb3-b363-3b7fe8e74483|4633458b-17de-408a-b874-0445c86b69e6)$')
+                if ($raScope -eq '/' -and $raPt -eq 'ServicePrincipal' -and $isKvRole) {
+                    $kvSpCount++
+                }
+            }
+            $kvFact.tenantRootServicePrincipalRoles = [int]$kvSpCount
+        }
+    }
+
+    $rvFact = $null
+    $rvFile = Join-Path $rebuild 'resources/microsoft.recoveryservices-vaults.json'
+    if (Test-Path -LiteralPath $rvFile) {
+        $rvRows = @(Read-JsonFile -Path $rvFile)
+        $rvImm = 0
+        foreach ($rv in $rvRows) {
+            Add-KnownName (Get-Prop $rv 'name')
+            Add-KnownName (Get-Prop $rv 'id')
+            $immState = "$(Get-PathValue $rv 'properties.securitySettings.immutabilitySettings.state' '')".ToLowerInvariant()
+            if ($immState -in @('locked', 'unlocked')) { $rvImm++ }
+        }
+        $rvFact = [ordered]@{
+            total           = [int]$rvRows.Count
+            immutableVaults = [int]$rvImm
+        }
+    }
+
+    $bastionFile = Join-Path $rebuild 'resources/microsoft.network-bastionhosts.json'
+    $bastionCount = $null
+    if (Test-Path -LiteralPath $bastionFile) {
+        $bastionRows = @(Read-JsonFile -Path $bastionFile)
+        foreach ($bh in $bastionRows) {
+            Add-KnownName (Get-Prop $bh 'name')
+            Add-KnownName (Get-Prop $bh 'id')
+        }
+        $bastionCount = [int]$bastionRows.Count
+    }
 
     $result = [ordered]@{
         id              = Get-Pseudonym 'sub' $SubscriptionId
@@ -1433,6 +1518,8 @@ function Get-SubscriptionFact {
             objectTypes = Get-CountMap @($ds['role-assignments'] | ForEach-Object { Get-Prop $_ 'ObjectType' }) '^[A-Za-z]{2,40}$'
         }
     }
+    if ($null -ne $bastionCount) { $result.network.bastionHosts = [int]$bastionCount }
+    if ($null -ne $rvFact) { $result.recoveryVaults = $rvFact }
     if ($monitoringFact.Count -gt 0) { $result.monitoring = $monitoringFact }
     if ($hasAzureLocalData) {
         $result.azureLocal = [ordered]@{

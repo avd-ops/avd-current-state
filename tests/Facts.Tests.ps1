@@ -733,4 +733,86 @@ Describe 'avd_current_state_facts.ps1' {
       $sub.monitoring.PSObject.Properties['ghostTrapCount'] | Should -BeNullOrEmpty
     }
   }
+
+  It 'emits DART 4582026 C11 facts (bastion, automation local auth, recovery vaults, tenant-root KV SP) and validates C11/C34 schemas' {
+    $dir = Join-Path $TestDrive 'dart-pkg'
+    $pkg = Join-Path $dir 'avd-current-state-20261221T120000'
+    $subDir = Join-Path $pkg 'Contoso_Production'
+    Write-TestJson "$pkg/manifest.json" @{
+      PackageName         = 'avd-current-state-20261221T120000'
+      GeneratedUtc        = '2026-12-21T12:00:00Z'
+      Cloud               = 'commercial'
+      TenantId            = $script:tenant
+      Identity            = 'jane.doe@contoso.com'
+      SubscriptionDetails = @(@{ SubscriptionName = 'Contoso Production'; SubscriptionId = $script:subId; Status = 'Collected' })
+    }
+    Write-TestJson "$subDir/rebuild/resources/microsoft.network-bastionhosts.json" @(
+      @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-net/providers/Microsoft.Network/bastionHosts/bas-contoso"; name = 'bas-contoso' }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.automation-automationaccounts.json" @(
+      @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-ops/providers/Microsoft.Automation/automationAccounts/aa-contoso-safe"; name = 'aa-contoso-safe'; properties = @{ disableLocalAuth = $true } }
+      @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-ops/providers/Microsoft.Automation/automationAccounts/aa-contoso-open"; name = 'aa-contoso-open'; properties = @{ disableLocalAuth = $false } }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.recoveryservices-vaults.json" @(
+      @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-bcdr/providers/Microsoft.RecoveryServices/vaults/rsv-contoso-1"; name = 'rsv-contoso-1'; properties = @{ securitySettings = @{ immutabilitySettings = @{ state = 'Locked' } } } }
+      @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-bcdr/providers/Microsoft.RecoveryServices/vaults/rsv-contoso-2"; name = 'rsv-contoso-2'; properties = @{ securitySettings = @{ immutabilitySettings = @{ state = 'Disabled' } } } }
+    )
+    Write-TestJson "$subDir/rebuild/rest/tenant-root-role-assignments.json" @{
+      status = 'ok'
+      items  = @(
+        @{ scope = '/'; principalType = 'ServicePrincipal'; role = 'Key Vault Administrator' }
+        @{ scope = '/'; principalType = 'User'; role = 'Key Vault Secrets User' }
+        @{ scope = "/subscriptions/$($script:subId)"; principalType = 'ServicePrincipal'; role = 'Key Vault Secrets User' }
+      )
+    }
+    $out = Join-Path $TestDrive 'out-dart'
+    $r = Invoke-Facts -Packages $dir -Key $script:key -Out $out
+    $errs = $null
+    Test-Json -Json $r.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    foreach ($secretName in @('bas-contoso', 'aa-contoso-safe', 'aa-contoso-open', 'rsv-contoso-1', 'rsv-contoso-2')) {
+      $r.Text | Should -Not -Match ([regex]::Escape($secretName))
+    }
+    $sub = $r.Data.subscriptions[0]
+    $sub.network.bastionHosts | Should -Be 1
+    $sub.monitoring.automationAccounts | Should -Be 2
+    $sub.monitoring.automationLocalAuthEnabled | Should -Be 1
+    $sub.recoveryVaults.total | Should -Be 2
+    $sub.recoveryVaults.immutableVaults | Should -Be 1
+    $sub.keyVaults.tenantRootServicePrincipalRoles | Should -Be 1
+
+    $c34Path = Join-Path $out 'security-posture-dart.json'
+    $postureScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'Export-AvdSecurityPosture.ps1'
+    $c34Schema = Join-Path (Split-Path -Parent $PSScriptRoot) 'contracts/security-posture.schema.json'
+    $posture = & $postureScript -FactsPath $r.Path -OutputPath $c34Path
+    Test-Json -Json (Get-Content -Path $c34Path -Raw) -SchemaFile $c34Schema | Should -BeTrue
+    $posture.defensibleArchitecture.tenantRootKvSpClean | Should -BeFalse
+    $posture.defensibleArchitecture.automationLocalAuthClean | Should -BeFalse
+    $posture.defensibleArchitecture.tier0BackupImmutable | Should -BeFalse
+  }
+
+  It 'omits tenantRootServicePrincipalRoles when tenant-root role assignment read is unauthorized' {
+    $dir = Join-Path $TestDrive 'dart-unauth-pkg'
+    $pkg = Join-Path $dir 'avd-current-state-20261221T130000'
+    $subDir = Join-Path $pkg 'Contoso_Production'
+    Write-TestJson "$pkg/manifest.json" @{
+      PackageName         = 'avd-current-state-20261221T130000'
+      GeneratedUtc        = '2026-12-21T13:00:00Z'
+      Cloud               = 'commercial'
+      TenantId            = $script:tenant
+      Identity            = 'jane.doe@contoso.com'
+      SubscriptionDetails = @(@{ SubscriptionName = 'Contoso Production'; SubscriptionId = $script:subId; Status = 'Collected' })
+    }
+    Write-TestJson "$subDir/rebuild/rest/tenant-root-role-assignments.json" @{ status = 'unauthorized'; items = @() }
+    Write-TestJson "$subDir/rebuild/resources/microsoft.recoveryservices-vaults.json" @(
+      @{ id = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-bcdr/providers/Microsoft.RecoveryServices/vaults/rsv-contoso-ok"; name = 'rsv-contoso-ok'; properties = @{ securitySettings = @{ immutabilitySettings = @{ state = 'Unlocked' } } } }
+    )
+    $out = Join-Path $TestDrive 'out-dart-unauth'
+    $r = Invoke-Facts -Packages $dir -Key $script:key -Out $out
+    $errs = $null
+    Test-Json -Json $r.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    $sub = $r.Data.subscriptions[0]
+    $sub.keyVaults.PSObject.Properties['tenantRootServicePrincipalRoles'] | Should -BeNullOrEmpty
+    $sub.recoveryVaults.total | Should -Be 1
+    $sub.recoveryVaults.immutableVaults | Should -Be 1
+  }
 }
