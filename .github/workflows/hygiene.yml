@@ -12,7 +12,7 @@ permissions: {}
 
 jobs:
   hygiene:
-    uses: avd-ops/avd-ops/.github/workflows/reusable-hygiene.yml@d71de0ce129b77e33610b4c9f25d18b5c0371ada # main
+    uses: avd-ops/avd-ops/.github/workflows/reusable-hygiene.yml@e6d4e1bfd92bcc13c4594b743b046c3e22cfbcf2 # main
     permissions:
       contents: read
     with:
