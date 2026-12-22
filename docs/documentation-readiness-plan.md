@@ -2,7 +2,7 @@
 
 > Personal project, not for production, as is, not affiliated with the author's employer, Liquidware or Microsoft.
 
-**Status:** ready for Phase 1 execution; Phase 2 gated behind `avd-ops` Decision 0034 Half A; Phase 3 live lab proof gated on owner go (2026-12-19).
+**Status:** Phases 1–3 and the Community-Showcase Readiness Gate complete on `main` (2026-12-22).
 
 This plan turns `avd-current-state` into a self-contained, community-ready Azure Virtual Desktop documentation and validation toolkit—matching the usability, defensive hygiene, and report polish practitioners expect from mature infrastructure documentation scripts—while preserving `Reader`-only posture, redacted `C11` facts, and zero-install Azure Cloud Shell execution.
 
@@ -46,31 +46,30 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
 
 **Who:** `anyone` (after `avd-ops` Decision 0034 Half A completes). Implements [`any-estate-current-state-spec.md`](https://github.com/avd-ops/avd-ops/blob/main/docs/any-estate-current-state-spec.md).
 
-- [ ] **2.1 Dual-tier discovery and paginated Azure Resource Graph**
-  - Keep Tier A native AVD host pools (`Microsoft.DesktopVirtualization/*`) and add Tier B non-AVD VDI VM/VMSS/Azure Local cluster discovery using server-side paginated Resource Graph queries (`skipToken`).
-  - Emit subscription-level `unattributedVmCount` alongside confirmed `vdiClusters` to avoid misreporting ordinary IaaS servers.
-  - **Verify:** Offline paginated ARG Pester mocks and `tests/ReadOnlyGuard.Tests.ps1`.
+- [x] **2.1 Dual-tier discovery and paginated Azure Resource Graph**
+  - Keep Tier A native AVD host pools (`Microsoft.DesktopVirtualization/*`) and add Tier B non-AVD VDI VM/VMSS/Azure Local cluster discovery using server-side paginated Resource Graph queries (`$skipToken` in `lib/AvdRebuild.psm1`).
+  - Emit subscription-level `unattributedVmCount` alongside confirmed `vdiClusters` (`Get-AvdVdiClusterSummary` in `lib/AvdAnyEstate.psm1`) to avoid misreporting ordinary IaaS servers.
+  - **Verify:** `tests/AnyEstate.Tests.ps1`, `tests/ScaleAndThrottle.Tests.ps1`, and `tests/ReadOnlyGuard.Tests.ps1`.
 
-- [ ] **2.2 Identity and network brownfield generalization**
-  - Classify `joinModel` (`entra-id`, `adds`, `hybrid-entra`, `entra-ds`, `mixed`, `unknown`) while stripping `JsonADDomainExtension` settings on ingestion.
-  - Generalize `lib/AvdRebuildMap.psm1` for explicit brownfield mode (`HubPeered`, `VirtualWan`, `ExpressRoute`, `AzureFirewallDirect`, multi-prefix VNets, optional Private Link, custom naming) while preserving exact backward compatibility with `H1.2`'s frozen 55-parameter greenfield manifest.
+- [x] **2.2 Identity and network brownfield generalization**
+  - Classify `joinModel` (`entra-id`, `adds`, `hybrid-entra`, `entra-ds`, `mixed`, `unknown`) via `Get-AvdJoinModel` (`lib/AvdAnyEstate.psm1`) while stripping `JsonADDomainExtension` settings on ingestion.
+  - Generalize `lib/AvdRebuildMap.psm1` for explicit brownfield mode (`HubPeered`, `VirtualWan`, `ExpressRoute`, `AzureFirewallDirect`, multi-prefix VNets, optional Private Link, custom naming) while preserving exact backward compatibility with `H1.2`'s frozen greenfield manifest.
   - **Verify:** `tests/RebuildMap.Tests.ps1` covers both default greenfield LZA parity and brownfield cases.
 
-- [ ] **2.3 Declarative read-only vendor signatures (`signatures/vendors.json`) and `C11` v1.1**
-  - Classify observable overlays (Citrix, Nerdio, Omnissa, Parallels, Login Enterprise, Liquidware) strictly from ARM/Resource Graph/VM metadata with zero vendor API calls or bundled proprietary binaries.
-  - Emit additive `avd-current-state-facts/v1.1` fields enforcing small-cell privacy floors (`clusterHostsBand >= "3-9"` for `source: estate`).
-  - **Verify:** Deterministic signature fixtures in `tests/Facts.Tests.ps1` and schema validation.
+- [x] **2.3 Declarative read-only vendor signatures (`signatures/vendors.json`) and `C11` v1.1**
+  - Classify observable overlays (Citrix, Nerdio, Omnissa, Parallels, Login Enterprise, Liquidware, Microsoft Linux Broker) strictly from ARM/Resource Graph/VM metadata with zero vendor API calls or bundled proprietary binaries.
+  - Enforce small-cell privacy floors (`clusterHostsBand >= "3-9"` for `source: estate`) in `ConvertTo-AvdClusterBand` (`lib/AvdAnyEstate.psm1`).
+  - **Verify:** `tests/AnyEstate.Tests.ps1`, `tests/Facts.Tests.ps1`, and schema validation.
 
-- [ ] **2.4 Validator and drift brownfield adjustments**
-  - Gate Entra-only checks in `avd_deployment_validator.ps1` on `joinModel == entra-id`.
-  - Add `Reader`-only custom DNS configuration checks for `adds` / `hybrid-entra` (without claiming in-VNet DNS resolution from a `Reader` token).
+- [x] **2.4 Validator and drift brownfield adjustments**
+  - Gate Entra-only checks in `avd_deployment_validator.ps1` on join posture and add `Reader`-only custom DNS configuration checks for `adds` / `hybrid-entra` (without claiming in-VNet DNS resolution from a `Reader` token).
   - Report missing native AVD scaling plans as `INFO` when verified third-party autoscaling is present.
   - Promote `-ProposeBaseline` / `-BaselinePath` and digest-approved `vendorActors` rules in `avd_current_state_drift.ps1`.
   - **Verify:** `tests/Drift.Tests.ps1` and validator offline tests.
 
-- [ ] **2.5 Operator-run companion docs (links only, zero code reuse)**
-  - Document optional user-run companion discovery workflows for on-premises AD/DNS/GPO and non-Azure VDI brokers, noting license boundaries clearly (e.g., GPL-2.0 and unlicensed third-party scripts remain external references and are never copied or adapted into MIT repositories).
-  - **Verify:** All links resolve and `README.md` / docs match repository license guardrails.
+- [x] **2.5 Operator-run companion docs (links only, zero code reuse)**
+  - Documented optional user-run companion discovery workflows for on-premises AD/DNS/GPO and non-Azure VDI brokers in [`docs/companion-discovery.md`](companion-discovery.md), noting strict MIT vs. GPL-2.0 / unlicensed reference boundaries.
+  - **Verify:** Links verified and `README.md` updated to reference `docs/companion-discovery.md`.
 
 ---
 
@@ -100,9 +99,9 @@ Each item is scoped as a single, reviewable pull request with an explicit verifi
 Do not treat `avd-current-state` as ready for broad community promotion until every line below passes:
 
 - [x] Phase 1 items 1.1–1.5 merged (clean encoding, full `Get-Help -Full`, provenance footer + `Report Complete` trailer, synthetic sample HTML reports, unambiguous front-door behavior).
-- [ ] Phase 2 items 2.1–2.5 merged (brownfield `AvdRebuildMap`, `signatures/vendors.json`, validator custom DNS, and drift `-ProposeBaseline`/`vendorActors` exist on `main`; remaining `2.1`–`2.5` reconciliation items stay open).
+- [x] Phase 2 items 2.1–2.5 merged (dual-tier discovery, brownfield `AvdRebuildMap`, `signatures/vendors.json`, validator/drift brownfield checks, and `docs/companion-discovery.md`).
 - [x] Phase 3 items 3.1–3.3 verified (large-sub pagination, zero red-wall degradation on partial RBAC, live proof on PS 5.1 + PS 7+ + Cloud Shell).
-- [ ] CI green on `main`:
+- [x] CI green on `main`:
   - `pwsh -c "Invoke-ScriptAnalyzer -Path ./avd_current_state_facts.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit"`
   - `pwsh -c "Invoke-Pester -Path ./tests -CI"`
   - `node --test "tests/portal/*.test.mjs"`
