@@ -237,9 +237,10 @@ function Get-AvdStateEntra {
         subscribedSkus            = "$graphV1/subscribedSkus"
     }
     $optionalEndpoints = [ordered]@{
-        namedLocations  = "$graphV1/identity/conditionalAccess/namedLocations"
-        roleDefinitions = "$graphV1/roleManagement/directory/roleDefinitions"
-        roleAssignments = "$graphV1/roleManagement/directory/roleAssignments"
+        namedLocations                 = "$graphV1/identity/conditionalAccess/namedLocations"
+        authenticationStrengthPolicies = "$graphV1/policies/authenticationStrengthPolicies"
+        roleDefinitions                = "$graphV1/roleManagement/directory/roleDefinitions"
+        roleAssignments                = "$graphV1/roleManagement/directory/roleAssignments"
     }
     $data = [ordered]@{}
     foreach ($k in $endpoints.Keys) {
@@ -257,15 +258,16 @@ function Get-AvdStateEntra {
         $data[$optKey] = if ($optRead.Status -eq 'ok') { @($optRead.Items) } else { @() }
     }
     return @{
-        Status                    = 'collected'
-        Data                      = $data
-        groups                    = $data['groups']
-        conditionalAccessPolicies = $data['conditionalAccessPolicies']
-        namedLocations            = $data['namedLocations']
-        servicePrincipals         = $data['servicePrincipals']
-        subscribedSkus            = $data['subscribedSkus']
-        roleDefinitions           = $data['roleDefinitions']
-        roleAssignments           = $data['roleAssignments']
+        Status                         = 'collected'
+        Data                           = $data
+        groups                         = $data['groups']
+        conditionalAccessPolicies      = $data['conditionalAccessPolicies']
+        namedLocations                 = $data['namedLocations']
+        authenticationStrengthPolicies = $data['authenticationStrengthPolicies']
+        servicePrincipals              = $data['servicePrincipals']
+        subscribedSkus                 = $data['subscribedSkus']
+        roleDefinitions                = $data['roleDefinitions']
+        roleAssignments                = $data['roleAssignments']
     }
 }
 

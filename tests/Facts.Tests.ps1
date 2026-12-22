@@ -80,8 +80,10 @@ BeforeAll {
   }
 
   function Invoke-Facts {
-    param([string[]] $Packages, [string] $Key, [switch] $NewKey, [string] $Out)
-    $file = & $script:facts -PackagePath $Packages -KeyPath $Key -NewKey:$NewKey -OutputPath $Out 6>$null
+    param([string[]] $Packages, [string] $Key, [switch] $NewKey, [string] $Out, [string[]] $EmergencyAccessIds = @())
+    $params = @{ PackagePath = $Packages; KeyPath = $Key; NewKey = $NewKey; OutputPath = $Out }
+    if ($EmergencyAccessIds.Count -gt 0) { $params['EmergencyAccessIds'] = $EmergencyAccessIds }
+    $file = & $script:facts @params 6>$null
     [pscustomobject]@{ Path = $file; Text = Get-Content -LiteralPath $file -Raw; Data = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json }
   }
 }
@@ -814,5 +816,170 @@ Describe 'avd_current_state_facts.ps1' {
     $sub.keyVaults.PSObject.Properties['tenantRootServicePrincipalRoles'] | Should -BeNullOrEmpty
     $sub.recoveryVaults.total | Should -Be 1
     $sub.recoveryVaults.immutableVaults | Should -Be 1
+  }
+}
+
+Describe 'Entra Conditional Access hardening (issue #131)' {
+  BeforeAll {
+    function New-CaTestPackage {
+      param(
+        [string]$Name,
+        [array]$Policies,
+        [array]$AuthStrengths = @()
+      )
+      $dir = Join-Path $TestDrive $Name
+      $pkg = New-TestCollector $dir -Stamp '20261222T100000'
+      Write-TestJson "$pkg/entra/conditionalAccessPolicies.json" $Policies
+      if ($AuthStrengths.Count -gt 0) {
+        Write-TestJson "$pkg/entra/authenticationStrengthPolicies.json" $AuthStrengths
+      }
+      return $dir
+    }
+    $script:caKey = Join-Path $TestDrive 'ca-vault/facts.key'
+    $script:avdApp = '9cdead84-a844-4324-93f2-b2e6bb768d07'
+    $script:bgGuid = '99999999-aaaa-4bbb-8ccc-dddddddddddd'
+    $script:svcGuid = '88888888-aaaa-4bbb-8ccc-dddddddddddd'
+  }
+
+  It 'rejects single-factor authenticationStrength (inline and looked up) and unresolvable strength' {
+    $dirInline = New-CaTestPackage -Name 'ca-sf-inline' -Policies @(@{
+        id = 'ca-1'; displayName = 'CA-SF-Inline'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; authenticationStrength = @{ id = 'asp-sf'; requirementsSatisfied = 'none' } }
+      })
+    $r1 = Invoke-Facts -Packages $dirInline -Key $script:caKey -NewKey -Out (Join-Path $TestDrive 'out-ca-sf-inline')
+    $r1.Data.entra.caAvdRequiresMfa | Should -Be 'none'
+
+    $dirLookup = New-CaTestPackage -Name 'ca-sf-lookup' -Policies @(@{
+        id = 'ca-2'; displayName = 'CA-SF-Lookup'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; authenticationStrength = @{ id = 'asp-qr' } }
+      }) -AuthStrengths @(@{ id = 'asp-qr'; displayName = 'Contoso QR Single Factor'; requirementsSatisfied = 'none' })
+    $r2 = Invoke-Facts -Packages $dirLookup -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-sf-lookup')
+    $r2.Data.entra.caAvdRequiresMfa | Should -Be 'none'
+    $r2.Text | Should -Not -Match 'Contoso QR Single Factor'
+
+    $dirUnres = New-CaTestPackage -Name 'ca-sf-unres' -Policies @(@{
+        id = 'ca-3'; displayName = 'CA-SF-Unres'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; authenticationStrength = @{ id = 'asp-missing' } }
+      })
+    $r3 = Invoke-Facts -Packages $dirUnres -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-sf-unres')
+    $r3.Data.entra.caAvdRequiresMfa | Should -Be 'none'
+  }
+
+  It 'accepts MFA authenticationStrength (inline and looked up) on single-control OR grant' {
+    $dirMfaInline = New-CaTestPackage -Name 'ca-mfa-inline' -Policies @(@{
+        id = 'ca-4'; displayName = 'CA-MFA-Inline'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; authenticationStrength = @{ id = 'asp-mfa'; requirementsSatisfied = 'mfa' } }
+      })
+    $r1 = Invoke-Facts -Packages $dirMfaInline -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-mfa-inline')
+    $r1.Data.entra.caAvdRequiresMfa | Should -Be 'enforced'
+
+    $dirMfaLookup = New-CaTestPackage -Name 'ca-mfa-lookup' -Policies @(@{
+        id = 'ca-5'; displayName = 'CA-MFA-Lookup'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; authenticationStrength = @{ id = 'asp-phish' } }
+      }) -AuthStrengths @(@{ id = 'asp-phish'; displayName = 'Phishing-resistant MFA'; requirementsSatisfied = 'mfa' })
+    $r2 = Invoke-Facts -Packages $dirMfaLookup -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-mfa-lookup')
+    $r2.Data.entra.caAvdRequiresMfa | Should -Be 'enforced'
+  }
+
+  It 'handles grantControls.operator OR vs AND and block accurately' {
+    $dirOrBoth = New-CaTestPackage -Name 'ca-or-both' -Policies @(@{
+        id = 'ca-6'; displayName = 'CA-OR-Both'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; builtInControls = @('mfa', 'compliantDevice') }
+      })
+    $rOr = Invoke-Facts -Packages $dirOrBoth -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-or-both')
+    $rOr.Data.entra.caAvdRequiresMfa | Should -Be 'none'
+    $rOr.Data.entra.caAvdRequiresCompliantDevice | Should -Be 'none'
+
+    $dirOrDev = New-CaTestPackage -Name 'ca-or-dev' -Policies @(@{
+        id = 'ca-7'; displayName = 'CA-OR-Dev'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; builtInControls = @('compliantDevice', 'domainJoinedDevice') }
+      })
+    $rDev = Invoke-Facts -Packages $dirOrDev -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-or-dev')
+    $rDev.Data.entra.caAvdRequiresCompliantDevice | Should -Be 'none'
+
+    $dirOrSingle = New-CaTestPackage -Name 'ca-or-single' -Policies @(@{
+        id = 'ca-8'; displayName = 'CA-OR-Single'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; builtInControls = @('mfa') }
+      })
+    $rSingle = Invoke-Facts -Packages $dirOrSingle -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-or-single')
+    $rSingle.Data.entra.caAvdRequiresMfa | Should -Be 'enforced'
+
+    $dirAnd = New-CaTestPackage -Name 'ca-and' -Policies @(@{
+        id = 'ca-9'; displayName = 'CA-AND'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'AND'; builtInControls = @('mfa', 'compliantDevice') }
+      })
+    $rAnd = Invoke-Facts -Packages $dirAnd -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-and')
+    $rAnd.Data.entra.caAvdRequiresMfa | Should -Be 'enforced'
+    $rAnd.Data.entra.caAvdRequiresCompliantDevice | Should -Be 'enforced'
+
+    $dirBlock = New-CaTestPackage -Name 'ca-block' -Policies @(@{
+        id = 'ca-10'; displayName = 'CA-Block'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'OR'; builtInControls = @('block') }
+      })
+    $rBlk = Invoke-Facts -Packages $dirBlock -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-block')
+    $rBlk.Data.entra.caAvdRequiresMfa | Should -Be 'none'
+    $rBlk.Data.entra.caAvdRequiresCompliantDevice | Should -Be 'none'
+  }
+
+  It 'validates caAvdBreakGlassExcluded against sentinels, EmergencyAccessIds, disabled policies, and partial coverage' {
+    $dirSentinel = New-CaTestPackage -Name 'ca-bg-sentinel' -Policies @(@{
+        id = 'ca-11'; displayName = 'CA-Sentinel'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @('GuestsOrExternalUsers') } }
+        grantControls = @{ operator = 'AND'; builtInControls = @('mfa') }
+      })
+    (Invoke-Facts -Packages $dirSentinel -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-bg-sentinel')).Data.entra.caAvdBreakGlassExcluded | Should -BeFalse
+
+    $dirMismatch = New-CaTestPackage -Name 'ca-bg-mismatch' -Policies @(@{
+        id = 'ca-12'; displayName = 'CA-SvcOnly'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:svcGuid) } }
+        grantControls = @{ operator = 'AND'; builtInControls = @('mfa') }
+      })
+    $rMis = Invoke-Facts -Packages $dirMismatch -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-bg-mismatch') -EmergencyAccessIds @($script:bgGuid)
+    $rMis.Data.entra.caAvdBreakGlassExcluded | Should -BeFalse
+    $rMis.Text | Should -Not -Match ([regex]::Escape($script:bgGuid))
+    $rMis.Text | Should -Not -Match ([regex]::Escape($script:svcGuid))
+
+    $dirMatchWithDisabled = New-CaTestPackage -Name 'ca-bg-match' -Policies @(
+      @{
+        id = 'ca-13'; displayName = 'CA-Enabled'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'AND'; builtInControls = @('mfa') }
+      },
+      @{
+        id = 'ca-14'; displayName = 'CA-Disabled'; state = 'disabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @() } }
+        grantControls = @{ operator = 'AND'; builtInControls = @('mfa') }
+      }
+    )
+    $rMatch = Invoke-Facts -Packages $dirMatchWithDisabled -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-bg-match') -EmergencyAccessIds @($script:bgGuid)
+    $rMatch.Data.entra.caAvdBreakGlassExcluded | Should -BeTrue
+    $rMatch.Text | Should -Not -Match ([regex]::Escape($script:bgGuid))
+
+    $errs = $null
+    Test-Json -Json $rMatch.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+
+    $dirPartial = New-CaTestPackage -Name 'ca-bg-partial' -Policies @(
+      @{
+        id = 'ca-15'; displayName = 'CA-E1'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:bgGuid) } }
+        grantControls = @{ operator = 'AND'; builtInControls = @('mfa') }
+      },
+      @{
+        id = 'ca-16'; displayName = 'CA-E2'; state = 'enabled'
+        conditions = @{ applications = @{ includeApplications = @($script:avdApp) }; users = @{ excludeUsers = @($script:svcGuid) } }
+        grantControls = @{ operator = 'AND'; builtInControls = @('mfa') }
+      }
+    )
+    (Invoke-Facts -Packages $dirPartial -Key $script:caKey -Out (Join-Path $TestDrive 'out-ca-bg-partial') -EmergencyAccessIds @($script:bgGuid)).Data.entra.caAvdBreakGlassExcluded | Should -BeFalse
   }
 }
