@@ -70,7 +70,6 @@
   .phone-tab{padding:var(--space-2);border-radius:var(--radius-sm);color:var(--shell-muted)}
   .phone-tab.active{background:var(--accent-soft);color:var(--accent)}
   .after{max-width:var(--page);margin:0 auto;padding-top:24px;padding-left:max(var(--gutter),env(safe-area-inset-left,0px));padding-right:max(var(--gutter),env(safe-area-inset-right,0px))}
-  @media (min-width:64.01rem){.after{padding-left:calc(max(var(--gutter),env(safe-area-inset-left,0px)) + 14rem + var(--space-6))}}
   .credit{margin:0;padding:0 0 calc(24px + env(safe-area-inset-bottom,0px));font:600 .8rem var(--mono);letter-spacing:.04em;color:var(--fg)}
   .credit a{color:inherit}
   .portal footer.disclaimer{padding-bottom:10px}
@@ -97,13 +96,17 @@
       <li><button type="button" class="step" data-view="automation"><span class="n">3</span><span>Sandbox &amp; repo</span></button></li>
     </ol>
     <ol class="wz-progress" id="status-bar" aria-label="Status views">
-      <li class="phase now" data-steps="3">
-        <span class="phase-name">Views</span>
-        <div class="segs">
-          <button type="button" class="seg current" data-view="estate" aria-label="1. Estate status"></button>
-          <button type="button" class="seg" data-view="buddy" aria-label="2. avd-buddy preview"></button>
-          <button type="button" class="seg" data-view="automation" aria-label="3. Sandbox &amp; repo"></button>
-        </div>
+      <li class="phase now" data-steps="1">
+        <span class="phase-name">Estate status</span>
+        <div class="segs"><button type="button" class="seg current" data-view="estate" aria-label="1. Estate status"></button></div>
+      </li>
+      <li class="phase" data-steps="1">
+        <span class="phase-name">avd-buddy preview</span>
+        <div class="segs"><button type="button" class="seg" data-view="buddy" aria-label="2. avd-buddy preview"></button></div>
+      </li>
+      <li class="phase" data-steps="1">
+        <span class="phase-name">Sandbox &amp; repo</span>
+        <div class="segs"><button type="button" class="seg" data-view="automation" aria-label="3. Sandbox &amp; repo"></button></div>
       </li>
     </ol>
     <div class="toplinks wz-tools">
