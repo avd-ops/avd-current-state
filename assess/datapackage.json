@@ -2,10 +2,10 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "4.5.0",
-  "created": "2026-12-21T08:43:53-06:00",
+  "version": "4.6.0",
+  "created": "2026-12-22T09:40:18-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
-  "description": "Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.",
+  "description": "Personal project, not for production, as is; not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft.",
   "licenses": [
     {
       "name": "MIT",
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "b829c534b50197bed9a24eb11999e7a4bee5fa1f",
-    "tag": "v4.5.0",
+    "commit": "c041ed8ff79412add3193fe94e7d4921878f146b",
+    "tag": "v4.6.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -37,16 +37,49 @@
       "path": "NOTICE",
       "format": "txt",
       "mediatype": "text/plain",
-      "bytes": 1323,
-      "hash": "sha256:c077e3840eed8b8fb068fd51df85ad080d6da0b51524761c2dfa2dba1e63c7d7"
+      "bytes": 1346,
+      "hash": "sha256:b0d889ea1c2db6941d4ee2f34ac641e810b365055a1e37a0f555e8e19ce739d9"
     },
     {
       "name": "readme-md",
       "path": "README.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 15857,
-      "hash": "sha256:9449ef7e4df1a33be3f42a4a778f3015b054bd924284b059a3fa9bddd87c8950"
+      "bytes": 16116,
+      "hash": "sha256:5e9fc0e1bd0fe0d2fa690fee2d58264d0a7c4c3601d8cc18138b187034c084e0"
+    },
+    {
+      "name": "benchmark-corpus",
+      "path": "benchmarks/corpus.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 2101,
+      "hash": "sha256:87b2d0f40fb4d9413af9603c124d983e9b56f09b4d3b8e771be9819c7be2ea0f",
+      "schemaString": "avd-benchmark-corpus/v1",
+      "idPaths": [
+        "/profiles/*/id"
+      ]
+    },
+    {
+      "name": "deployment-landscape",
+      "path": "benchmarks/deployment-landscape.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 39762,
+      "hash": "sha256:764c715e318c1c0ec1509d32b494fce322b7a0ec780d6247d264d0ba3da2e10b",
+      "schemaString": "avd-deployment-landscape/v1",
+      "jsonSchema": "contracts/schemas/deployment-landscape.schema.json",
+      "idPaths": [
+        "/solutions/*/id"
+      ]
+    },
+    {
+      "name": "benchmarks-deployment-landscape-md",
+      "path": "benchmarks/deployment-landscape.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 20595,
+      "hash": "sha256:50b4e4a44e82fc41e545c150533c17876337d36679997b2d0073b92c002df8d5"
     },
     {
       "name": "contracts-readme-md",
@@ -293,14 +326,25 @@
       "path": "contracts/fact-register.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 95567,
-      "hash": "sha256:32b10c692133d70ea6236d67607844be390835936f2fa48eb92f3f0161b6494c",
+      "bytes": 99606,
+      "hash": "sha256:67b2c37310b68799cafbc308ee3c52891577cf6fb6a2ea9b26d59467dc75cceb",
       "schemaString": "avd-fact-register/v1",
       "jsonSchema": "contracts/schemas/fact-register.schema.json",
       "idPaths": [
         "/facts/*/id",
         "/decisions/*/id"
       ]
+    },
+    {
+      "name": "gpu-skus",
+      "path": "contracts/gpu-skus.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 3409,
+      "hash": "sha256:7b8612f12a1dc8a2339e0bcc36b416b407a7728cd57b5132dcb836d885def533",
+      "schemaString": "avd-gpu-skus/v1",
+      "jsonSchema": "contracts/schemas/gpu-skus.schema.json",
+      "idPaths": []
     },
     {
       "name": "run-use-cases",
@@ -383,8 +427,8 @@
       "path": "contracts/schemas/benchmark-result.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 12454,
-      "hash": "sha256:c2ab91041add6cf8e30eb04ca4f0b5979ffe9c626ab2dc507b63fa4e11c4745f"
+      "bytes": 13602,
+      "hash": "sha256:23884a49439ae932f98bcc839e469af5e4b9318bff9e7bc2d777421cac3de148"
     },
     {
       "name": "schema-check-catalog",
@@ -409,6 +453,14 @@
       "mediatype": "application/json",
       "bytes": 36082,
       "hash": "sha256:aeb17764ff14b88371e0edd5d39d4cd9685657a152220b97850e4d45204ba8f5"
+    },
+    {
+      "name": "schema-deployment-landscape",
+      "path": "contracts/schemas/deployment-landscape.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 5957,
+      "hash": "sha256:a6c6c61512acf6eff1c340001a39edb5e27268f316b0bbac33ff1b4fcb511f6f"
     },
     {
       "name": "schema-fact-register",
@@ -552,7 +604,7 @@
       "format": "json",
       "mediatype": "application/json",
       "bytes": 28449,
-      "hash": "sha256:c73e8a8ecb58082be651e0166e570ec2399b634e4e7b87834dffcab06d488fd9",
+      "hash": "sha256:3d92ae3e841ef0a7cc77fbb7d3248ecbd6519512ff3e517ed102244a7a86e610",
       "schemaString": "avd-assess-endpoints/v1",
       "jsonSchema": "contracts/schemas/assess-endpoints.schema.json",
       "idPaths": [
@@ -605,8 +657,8 @@
       "path": "gaps/checklist-mapping.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 11796,
-      "hash": "sha256:deac12634d780342c942aff7476fd8ca4d9d2c41833a86e3daebb3e747d145ec"
+      "bytes": 12104,
+      "hash": "sha256:8efc2ec6729c3f455d67e8b3f108e692312188309a29d14ef77a1dcc10c3fd20"
     },
     {
       "name": "gap-client-network",
@@ -989,8 +1041,8 @@
       "path": "index.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 468740,
-      "hash": "sha256:f2356063a8d9aa8697cba062d48682d6f5a24878b17c2cc4c5b843b2142e5797",
+      "bytes": 474734,
+      "hash": "sha256:58416ffc6c57e2b14fd72fccf2c8ad132673874246aefc595766f12d9702f450",
       "schemaString": "avd-assess-index/v1",
       "jsonSchema": "contracts/schemas/assess-index.schema.json",
       "idPaths": [
@@ -1001,12 +1053,20 @@
       ]
     },
     {
+      "name": "llms-txt",
+      "path": "llms.txt",
+      "format": "txt",
+      "mediatype": "text/plain",
+      "bytes": 3966,
+      "hash": "sha256:3ac4ce247a59a65d76177fbd5d84067d9251b7d673c975bc0ff08baeb210371a"
+    },
+    {
       "name": "map",
       "path": "map.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 305863,
-      "hash": "sha256:cb44ffc8a8bb5ee0090a669848c62a74fd0924b22c5ea0e6be5da241c31e90d6",
+      "bytes": 307604,
+      "hash": "sha256:e65ff002c2976baaffe228553b6469784dc5e3e7f3bdd26fe915c2ef65cc81e9",
       "schemaString": "avd-assess-map/v1",
       "jsonSchema": "contracts/schemas/assess-map.schema.json",
       "idPaths": [
@@ -1023,8 +1083,8 @@
       "path": "method.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 113324,
-      "hash": "sha256:1a8579618e654b28c680fff3ecb714d7565e1ceb5d4c316652e328667a7e9d47",
+      "bytes": 118596,
+      "hash": "sha256:921ad4ec3cc51dddcda85ce7727f88e5ef6ce7213ee537907b90fbdb3bdfc8b6",
       "schemaString": "avd-assess-method/v1",
       "jsonSchema": "contracts/schemas/assess-method.schema.json",
       "idPaths": [
@@ -1036,8 +1096,8 @@
       "path": "methods/assessment.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 4515,
-      "hash": "sha256:ab8f92aa64c18758854ffdcc151c864ab272390da257fdf74f9233a3cca5dc86"
+      "bytes": 4647,
+      "hash": "sha256:943c237a01dee4f405587829afafd7930674df5021fc2fd260f78e8abd238b74"
     },
     {
       "name": "method-baseline-profile",
@@ -1172,8 +1232,8 @@
       "path": "methods/targets-benchmarks.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 2791,
-      "hash": "sha256:fa7ba2223518eab75ce538bbd5b5d395267916d7d230d90d90e4d622283824cf"
+      "bytes": 3105,
+      "hash": "sha256:9202fd2cde9c3e55b425371a6aff819286b0b5948ed03ff366f341ed94a1761f"
     },
     {
       "name": "method-tune-rightsize",
@@ -1192,12 +1252,60 @@
       "hash": "sha256:5471933d810a933d5fccbf723c05b7480aaf50fbc30b3eb5fe475b567597d4f1"
     },
     {
+      "name": "recipe-readme",
+      "path": "recipes/README.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 1164,
+      "hash": "sha256:ebb6f33d7810998bc7d64f75f832657cfba3b77052d3ac3b490dd66c7d4a3519"
+    },
+    {
+      "name": "recipe-assess-estate-readiness",
+      "path": "recipes/assess-estate-readiness.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 1512,
+      "hash": "sha256:6432b68782d93056b1d5b1c56011e245838168a46cdcd1658ff43b0e5103c21a"
+    },
+    {
+      "name": "recipe-contribute-sot-or-observation",
+      "path": "recipes/contribute-sot-or-observation.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 1393,
+      "hash": "sha256:80f00e93fc9c1675ca5e7bdc2f793d3f102448eab89ed9661b201128435c3bfb"
+    },
+    {
+      "name": "recipe-review-security-posture",
+      "path": "recipes/review-security-posture.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 1370,
+      "hash": "sha256:fb8e3ab46f0000e1dbb2600f0c83e9eb8f0b1b334b31e4cca4fb6398149db2ab"
+    },
+    {
+      "name": "recipe-rightsize-host-pool",
+      "path": "recipes/rightsize-host-pool.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 1619,
+      "hash": "sha256:749372ccc527b1947a94cc14668f3b131244035692061f06080b042fab975a81"
+    },
+    {
+      "name": "recipe-triage-symptom-to-sot",
+      "path": "recipes/triage-symptom-to-sot.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 1459,
+      "hash": "sha256:a7cadfbab1e114071b70516135da2a45a516f958738bdf0c2f63ea47c677a9c1"
+    },
+    {
       "name": "security-review",
       "path": "security-review.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 84098,
-      "hash": "sha256:ca0a66b4901a568f8a3a50957bf6e315af3cc4cb4dfdde1a8bd45e30ee7518ea",
+      "bytes": 87109,
+      "hash": "sha256:66501cd8d218575a3391455b7f20dec8e631526e9547b1e7cac8299b8472e576",
       "schemaString": "avd-assess-security-review/v1",
       "jsonSchema": "contracts/schemas/assess-security-review.schema.json",
       "idPaths": [
@@ -1213,8 +1321,8 @@
       "path": "tests/public-ids.txt",
       "format": "txt",
       "mediatype": "text/plain",
-      "bytes": 542,
-      "hash": "sha256:398dff51c0a9605ebd232842840dd3933294d3ef05f5026b0193d2887a0413ee"
+      "bytes": 1501,
+      "hash": "sha256:3c09b12c2149ff6fed34aa697d0d0abe0995ea449c953634f6498951ec720685"
     },
     {
       "name": "tests-public-ipv4-txt",

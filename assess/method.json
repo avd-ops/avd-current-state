@@ -1,6 +1,6 @@
 {
   "schema": "avd-assess-method/v1",
-  "version": 10,
+  "version": 11,
   "factRegister": 1,
   "landingZoneCommit": "ae6e80b574cccde570d0053d4c62b519d31052a8",
   "collection": [
@@ -1675,6 +1675,69 @@
         "ref:azure-government-avd#fips-tls-baseline",
         "gap:security-scope",
         "gap:intake"
+      ]
+    },
+    {
+      "fact": "c11.keyVaults.tenantRootServicePrincipalRoles",
+      "from": "arm-rest",
+      "property": "properties.roleDefinitionId",
+      "claims": [
+        "ref:avd-security-guide#tiered-admin",
+        "gap:aof-defensible-architecture"
+      ]
+    },
+    {
+      "fact": "c11.monitoring.automationAccounts",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.automation/automationaccounts",
+      "property": "id",
+      "claims": [
+        "gap:aof-defensible-architecture"
+      ]
+    },
+    {
+      "fact": "c11.monitoring.automationLocalAuthEnabled",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.automation/automationaccounts",
+      "property": "properties.disableLocalAuth",
+      "claims": [
+        "ref:mcsb-avd-baseline#IM-1",
+        "gap:aof-defensible-architecture"
+      ]
+    },
+    {
+      "fact": "c11.recoveryVaults.total",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.recoveryservices/vaults",
+      "property": "id",
+      "claims": [
+        "ref:mcsb-avd-baseline#BR-1",
+        "gap:aof-defensible-architecture"
+      ]
+    },
+    {
+      "fact": "c11.recoveryVaults.immutableVaults",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.recoveryservices/vaults",
+      "property": "properties.securitySettings.immutabilitySettings.state",
+      "claims": [
+        "ref:azure-files-backup#vaulted-survives-source-loss",
+        "gap:aof-defensible-architecture"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.sessionHosts.managedIdentityBroadRbac",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.compute/virtualmachines",
+      "property": "identity.principalId",
+      "claims": [
+        "ref:mcsb-avd-baseline#PA-7",
+        "gap:aof-defensible-architecture"
       ]
     }
   ],
@@ -4034,6 +4097,140 @@
         "kind": "lz-setting",
         "plane": "azure",
         "name": "hostpool-diagnostics"
+      }
+    },
+    {
+      "id": "asm-kv-tenant-root-sp-clean",
+      "plane": "azure",
+      "title": "No service principals hold privileged Key Vault roles at Tenant Root scope",
+      "pillar": "security",
+      "severity": "high",
+      "claims": [
+        "ref:avd-security-guide#tiered-admin",
+        "ref:mcsb-avd-baseline#PA-7"
+      ],
+      "facts": [
+        "c11.keyVaults.tenantRootServicePrincipalRoles"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/keyVaults",
+        "expect": {
+          "tenantRootServicePrincipalRoles": {
+            "eq": 0
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [
+        "identity"
+      ],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
+      }
+    },
+    {
+      "id": "asm-automation-local-auth-off",
+      "plane": "azure",
+      "title": "Azure Automation accounts disable local authentication",
+      "pillar": "security",
+      "severity": "high",
+      "claims": [
+        "ref:mcsb-avd-baseline#IM-1",
+        "ref:avd-security-guide#tiered-admin"
+      ],
+      "facts": [
+        "c11.monitoring.automationAccounts",
+        "c11.monitoring.automationLocalAuthEnabled"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/monitoring",
+        "where": {
+          "automationAccounts": {
+            "min": 1
+          }
+        },
+        "expect": {
+          "automationLocalAuthEnabled": {
+            "eq": 0
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [
+        "identity"
+      ],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
+      }
+    },
+    {
+      "id": "asm-recovery-vault-immutable",
+      "plane": "azure",
+      "title": "Recovery Services vaults enable backup immutability",
+      "pillar": "reliability",
+      "severity": "high",
+      "claims": [
+        "ref:azure-files-backup#vaulted-survives-source-loss",
+        "ref:mcsb-avd-baseline#BR-1"
+      ],
+      "facts": [
+        "c11.recoveryVaults.total",
+        "c11.recoveryVaults.immutableVaults"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/recoveryVaults",
+        "where": {
+          "total": {
+            "min": 1
+          }
+        },
+        "expect": {
+          "immutableVaults": {
+            "min": 1
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
+      }
+    },
+    {
+      "id": "asm-host-mi-no-broad-rbac",
+      "plane": "azure",
+      "title": "Session host managed identities do not hold broad privileged RBAC roles",
+      "pillar": "security",
+      "severity": "high",
+      "claims": [
+        "ref:mcsb-avd-baseline#PA-7",
+        "ref:avd-security-guide#tiered-admin"
+      ],
+      "facts": [
+        "c11.hostPool.sessionHosts.managedIdentityBroadRbac"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/hostPools/*",
+        "expect": {
+          "sessionHosts/managedIdentityBroadRbac": {
+            "eq": 0
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [
+        "identity"
+      ],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
       }
     }
   ],
