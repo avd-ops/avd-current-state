@@ -1322,7 +1322,33 @@ function Get-AvdSiemRuntimeTelemetry {
     )
 }
 
+function ConvertTo-SafeLongPath {
+    <#
+    .SYNOPSIS
+        Adds the Windows extended-length path prefix (`\\?\` or `\\?\UNC\`) on Windows PowerShell 5.1
+        (.NET Framework 4.8) when a normalized path approaches or exceeds the 260-character MAX_PATH limit.
+        Avoids calling [System.IO.Path]::GetFullPath() on paths already >= 260 chars, which throws on .NET 4.8.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [switch]$Force
+    )
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
+    $isDesktop = ($PSVersionTable.PSEdition -eq 'Desktop')
+    if (-not $Force -and -not $isDesktop) { return $Path }
+    if ($Path.StartsWith('\\?\', [System.StringComparison]::Ordinal)) { return $Path }
+    $normalized = $Path -replace '/', '\'
+    if ($normalized.Length -lt 240) { return $Path }
+    if ($normalized -match '^\\\\') {
+        return "\\?\UNC\$($normalized.Substring(2))"
+    }
+    if ($normalized -match '^[A-Za-z]:\\') {
+        return "\\?\$normalized"
+    }
+    return $Path
+}
+
 Export-ModuleMember -Function Get-RebuildValue, Get-RebuildScope, Get-RebuildFileName, Get-RebuildQuery, Get-RebuildRestPath,
     ConvertTo-RebuildSafeObject, Get-RebuildSecretFinding, Get-RebuildRetryDelaySeconds, Invoke-RebuildGraphQuery, Invoke-RebuildRestRead, Get-RebuildEvidence, Get-RebuildDataset,
     Resolve-AvdPlanes, Test-AvdReadOnlyToken, Resolve-AvdCloudEnvironment, Resolve-AvdScopeUri, Get-AvdStateEntra, Get-AvdStateIntune, Get-AvdStateM365, Get-AvdStatePowerPlatform,
-    New-AvdRebuildBlueprint, Get-AvdSiemRuntimeTelemetry
+    New-AvdRebuildBlueprint, Get-AvdSiemRuntimeTelemetry, ConvertTo-SafeLongPath

@@ -603,3 +603,39 @@ Describe 'Near-Zero SIEM runtime collector helper' {
     ($warnLogs -join "`n") | Should -Not -Match 'deadbeef-1111'
   }
 }
+
+Describe 'ConvertTo-SafeLongPath' {
+  It 'leaves short paths unchanged and prefixes long drive and UNC paths when forced' {
+    $short = 'C:\short\file.json'
+    ConvertTo-SafeLongPath -Path $short -Force | Should -Be $short
+
+    $longDrive = 'C:\' + ('a' * 200) + '\microsoft.recoveryservices-vaults-replicationfabrics-replicationprotectioncontainers-replicationprotecteditems.json'
+    $longDrive.Length | Should -BeGreaterThan 260
+    ConvertTo-SafeLongPath -Path $longDrive -Force | Should -Be "\\?\$longDrive"
+
+    $longUnc = '\\server\share\' + ('b' * 240) + '\file.json'
+    $longUnc.Length | Should -BeGreaterThan 260
+    ConvertTo-SafeLongPath -Path $longUnc -Force | Should -Be ("\\?\UNC\server\share\" + ('b' * 240) + '\file.json')
+  }
+
+  It 'supports writing and reading a >265-char rebuild JSON path without throwing' {
+    $root = Join-Path ([System.IO.Path]::GetTempPath()) ('cs51lp_' + ('x' * 120))
+    $sub = Join-Path $root ('nested_' + ('y' * 60))
+    $file = Join-Path $sub 'microsoft.recoveryservices-vaults-replicationfabrics-replicationprotectioncontainers-replicationprotecteditems.json'
+    $file.Length | Should -BeGreaterThan 265
+    try {
+      $safeSub = ConvertTo-SafeLongPath -Path $sub
+      $safeFile = ConvertTo-SafeLongPath -Path $file
+      [void][System.IO.Directory]::CreateDirectory($safeSub)
+      [System.IO.File]::WriteAllText($safeFile, '{"ok":true}', [System.Text.Encoding]::UTF8)
+      [System.IO.File]::Exists($safeFile) | Should -BeTrue
+      ([System.IO.File]::ReadAllText($safeFile) | ConvertFrom-Json).ok | Should -BeTrue
+    } finally {
+      $safeFile = ConvertTo-SafeLongPath -Path $file
+      $safeSub  = ConvertTo-SafeLongPath -Path $sub
+      if ([System.IO.File]::Exists($safeFile)) { [System.IO.File]::Delete($safeFile) }
+      if ([System.IO.Directory]::Exists($safeSub)) { [System.IO.Directory]::Delete($safeSub) }
+      if ([System.IO.Directory]::Exists($root)) { [System.IO.Directory]::Delete($root, $true) }
+    }
+  }
+}
