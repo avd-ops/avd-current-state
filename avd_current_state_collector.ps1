@@ -393,6 +393,40 @@ function Read-RebuildEvidence {
         $writtenSiem = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'siem-runtime.json')) -Data $siemRuntime -Label 'siem-runtime'
         $script:RebuildRest['siem-runtime'] = if ($null -ne $writtenSiem) { @($writtenSiem) } else { @() }
     }
+
+    # -- DART 4582026: Tenant-root (/) role assignments (read-only GET; degrades cleanly on 401/403) --
+    $tenantRootRaRecord = [ordered]@{ status = 'unauthorized'; items = @() }
+    try {
+        $trResp = & $rest '/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&%24filter=atScope()'
+        $trCode = if ($null -ne $trResp -and $trResp.ContainsKey('StatusCode')) { [int]$trResp.StatusCode } else { 0 }
+        if ($trCode -eq 200 -and $trResp.Content) {
+            $trBody = $trResp.Content | ConvertFrom-Json -ErrorAction Stop
+            $trItems = @()
+            foreach ($ra in @(Get-PropValue $trBody 'value' @())) {
+                $props = Get-PropValue $ra 'properties' $null
+                if ($null -eq $props) { continue }
+                $raScope = "$(Get-PropValue $props 'scope' '')".Trim()
+                if ($raScope -ne '/') { continue }
+                $raPrincipalType = "$(Get-PropValue $props 'principalType' '')"
+                $raRoleDefId = "$(Get-PropValue $props 'roleDefinitionId' '')"
+                $raRole = if ($raRoleDefId -match '(?i)00482a5a-887f-4fb3-b363-3b7fe8e74483$') { 'Key Vault Administrator' }
+                    elseif ($raRoleDefId -match '(?i)4633458b-17de-408a-b874-0445c86b69e6$') { 'Key Vault Secrets User' }
+                    else { 'other' }
+                $trItems += [ordered]@{
+                    scope         = $raScope
+                    principalType = $raPrincipalType
+                    role          = $raRole
+                }
+            }
+            $tenantRootRaRecord = [ordered]@{ status = 'ok'; items = @($trItems) }
+        } else {
+            Write-Log "  Tenant-root role assignments read returned HTTP $trCode; omitting tenantRootServicePrincipalRoles (will report unknown)." -Level WARN
+        }
+    } catch {
+        Write-Log "  Tenant-root role assignments read unavailable: $($_.Exception.Message); omitting tenantRootServicePrincipalRoles." -Level WARN
+    }
+    $writtenTr = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'tenant-root-role-assignments.json')) -Data $tenantRootRaRecord -Label 'tenant-root-role-assignments'
+    $script:RebuildRest['tenant-root-role-assignments'] = if ($null -ne $writtenTr) { $writtenTr } else { $tenantRootRaRecord }
     return $rows
 }
 

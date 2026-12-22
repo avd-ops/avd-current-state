@@ -236,6 +236,9 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         ($passReport.checks | Where-Object { $_.id -eq 'sec-dart-automation-local-auth' }).status | Should -Be 'pass'
         ($passReport.checks | Where-Object { $_.id -eq 'sec-dart-bastion-inventory' }).status | Should -Be 'pass'
         ($passReport.checks | Where-Object { $_.id -eq 'sec-dart-recovery-vault-immutability' }).status | Should -Be 'pass'
+        $passReport.defensibleArchitecture.tenantRootKvSpClean | Should -BeTrue
+        $passReport.defensibleArchitecture.automationLocalAuthClean | Should -BeTrue
+        $passReport.defensibleArchitecture.tier0BackupImmutable | Should -BeTrue
 
         # Fail and warn paths
         $failReport = & $scriptPath -Facts @{
@@ -256,6 +259,9 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         ($failReport.checks | Where-Object { $_.id -eq 'sec-dart-automation-local-auth' }).status | Should -Be 'fail'
         ($failReport.checks | Where-Object { $_.id -eq 'sec-dart-bastion-inventory' }).status | Should -Be 'warn'
         ($failReport.checks | Where-Object { $_.id -eq 'sec-dart-recovery-vault-immutability' }).status | Should -Be 'fail'
+        $failReport.defensibleArchitecture.tenantRootKvSpClean | Should -BeFalse
+        $failReport.defensibleArchitecture.automationLocalAuthClean | Should -BeFalse
+        $failReport.defensibleArchitecture.tier0BackupImmutable | Should -BeFalse
 
         # Warn on zero recovery vaults and unknown on omitted sibling fields
         $mixedReport = & $scriptPath -Facts @{
@@ -273,6 +279,9 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-automation-local-auth' }).status | Should -Be 'unknown'
         ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-bastion-inventory' }).status | Should -Be 'unknown'
         ($mixedReport.checks | Where-Object { $_.id -eq 'sec-dart-recovery-vault-immutability' }).status | Should -Be 'warn'
+        $mixedReport.defensibleArchitecture.tenantRootKvSpClean | Should -BeNullOrEmpty
+        $mixedReport.defensibleArchitecture.automationLocalAuthClean | Should -BeNullOrEmpty
+        $mixedReport.defensibleArchitecture.tier0BackupImmutable | Should -BeNullOrEmpty
     }
 
     It 'handles SIEM telemetry with zero storage accounts without StrictMode Count errors' {

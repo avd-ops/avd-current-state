@@ -622,6 +622,37 @@ $warnCount = @($checks | Where-Object { $_.status -eq 'warn' }).Count
 $failCount = @($checks | Where-Object { $_.status -eq 'fail' }).Count
 $unknownCount = @($checks | Where-Object { $_.status -eq 'unknown' }).Count
 
+$checkMap = @{}
+foreach ($chk in $checks) { $checkMap[$chk.id] = $chk.status }
+function ConvertTo-DefensibleBool {
+    param([string]$CheckId)
+    if (-not $checkMap.ContainsKey($CheckId)) { return $null }
+    switch ($checkMap[$CheckId]) {
+        'pass' { return $true }
+        'fail' { return $false }
+        default { return $null }
+    }
+}
+$aofCheckIds = @(
+    'sec-host-egress-default-deny', 'sec-host-east-west-isolation', 'sec-host-mi-least-privilege',
+    'sec-canary-deception', 'sec-preauthorized-containment', 'sec-siem-overquota-paging',
+    'sec-dart-tenant-root-kv-sp', 'sec-dart-automation-local-auth', 'sec-dart-recovery-vault-immutability'
+)
+$defensibleSummary = $null
+if (@($aofCheckIds | Where-Object { $checkMap.ContainsKey($_) }).Count -gt 0) {
+    $defensibleSummary = [ordered]@{
+        egressRestricted              = ConvertTo-DefensibleBool 'sec-host-egress-default-deny'
+        eastWestIsolated              = ConvertTo-DefensibleBool 'sec-host-east-west-isolation'
+        hostMiLeastPrivilege          = ConvertTo-DefensibleBool 'sec-host-mi-least-privilege'
+        canaryDeployed                = ConvertTo-DefensibleBool 'sec-canary-deception'
+        preauthorizedContainmentReady = ConvertTo-DefensibleBool 'sec-preauthorized-containment'
+        overQuotaPagingReady          = ConvertTo-DefensibleBool 'sec-siem-overquota-paging'
+        tenantRootKvSpClean           = ConvertTo-DefensibleBool 'sec-dart-tenant-root-kv-sp'
+        automationLocalAuthClean      = ConvertTo-DefensibleBool 'sec-dart-automation-local-auth'
+        tier0BackupImmutable          = ConvertTo-DefensibleBool 'sec-dart-recovery-vault-immutability'
+    }
+}
+
 $report = [ordered]@{
     schema    = 'avd-security-posture/v1'
     checkedAt = (Get-Date).ToUniversalTime().ToString('o')
@@ -637,6 +668,9 @@ $report = [ordered]@{
 }
 if ($null -ne $nearZeroSiemSummary) {
     $report.nearZeroSiem = $nearZeroSiemSummary
+}
+if ($null -ne $defensibleSummary) {
+    $report.defensibleArchitecture = $defensibleSummary
 }
 
 if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
