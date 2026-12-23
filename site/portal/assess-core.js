@@ -24,6 +24,10 @@
   const PLANE_SCOPES = ['in-scope', 'out-of-scope', 'not-decided'];
   const CLOUDS = ['commercial', 'usgov'];
   const COMPLIANCE_PROFILES = ['none', 'cmmc-l2', 'fedramp-high', 'il4', 'il5'];
+  const LICENSE_TIERS = ['floor', 'e5', 'e7', 'unknown'];
+  const LICENSE_SKUS = ['m365-f1', 'm365-f3', 'm365-business-premium', 'm365-e3', 'm365-e5', 'm365-e7', 'windows-enterprise-or-vda', 'rds-cal-sa', 'per-user-access', 'mixed', 'unknown'];
+  const INFRA_POSTURES = ['near-zero', 'enterprise', 'undecided'];
+  const THIRD_PARTY_SUBSTITUTES = ['siem', 'edr', 'dlp', 'identity-governance', 'alert-paging', 'none'];
   const HUBS = ['none', 'azure-hub', 'vwan', 'other'];
   const IDENTITY = ['entra-only', 'hybrid-ad', 'entra-ds', 'undecided'];
   const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -484,6 +488,19 @@
     if (cloud && !CLOUDS.includes(cloud)) err('cloud', 'Pick a valid cloud environment (commercial or usgov).');
     const complianceProfile = String(ans.complianceProfile || '').trim();
     if (complianceProfile && !COMPLIANCE_PROFILES.includes(complianceProfile)) err('complianceProfile', 'Pick a valid compliance profile.');
+    const licenseTier = String(ans.licenseTier || '').trim();
+    if (licenseTier && !LICENSE_TIERS.includes(licenseTier)) err('licenseTier', 'Pick a valid license tier.');
+    const licenseSku = String(ans.licenseSku || '').trim();
+    if (licenseSku && !LICENSE_SKUS.includes(licenseSku)) err('licenseSku', 'Pick a valid license SKU.');
+    const infraPosture = String(ans.infraPosture || '').trim();
+    if (infraPosture && !INFRA_POSTURES.includes(infraPosture)) err('infraPosture', 'Pick a valid infrastructure posture.');
+    let thirdPartySubstitutes = null;
+    if (Array.isArray(ans.thirdPartySubstitutes) && ans.thirdPartySubstitutes.length) {
+      const uniqSubs = [...new Set(ans.thirdPartySubstitutes)];
+      if (uniqSubs.some((s) => !THIRD_PARTY_SUBSTITUTES.includes(s))) err('thirdPartySubstitutes', 'Third-party substitutes must use the closed contract codes.');
+      else if (uniqSubs.length > 1 && uniqSubs.includes('none')) err('thirdPartySubstitutes', 'none stands alone in thirdPartySubstitutes.');
+      else thirdPartySubstitutes = uniqSubs;
+    }
     let reportedSymptoms = null;
     if (Array.isArray(ans.reportedSymptoms) && ans.reportedSymptoms.length) {
       const uniq = [...new Set(ans.reportedSymptoms)];
@@ -552,6 +569,10 @@
     if (userSentiment) intake.userSentiment = userSentiment;
     if (m365PlaneScope) intake.m365PlaneScope = m365PlaneScope;
     if (powerPlatformPlaneScope) intake.powerPlatformPlaneScope = powerPlatformPlaneScope;
+    if (licenseTier) intake.licenseTier = licenseTier;
+    if (licenseSku) intake.licenseSku = licenseSku;
+    if (infraPosture) intake.infraPosture = infraPosture;
+    if (thirdPartySubstitutes) intake.thirdPartySubstitutes = thirdPartySubstitutes;
     return {
       errors,
       intake
@@ -651,6 +672,7 @@
     const methodVersion = doc.method && Number.isInteger(doc.method.version) ? doc.method.version : 0;
     const out = { estate: doc.estate, generatedUtc: doc.generatedUtc, methodVersion, results, counts };
     if (doc.planes && typeof doc.planes === 'object') out.planes = doc.planes;
+    if (doc.designTrack && typeof doc.designTrack === 'object') out.designTrack = doc.designTrack;
     return { assessment: out, error: '' };
   }
 
