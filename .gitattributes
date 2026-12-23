@@ -18,3 +18,5 @@ site/assets/fonts/* -text
 
 # Fixtures are compared byte for byte with generated strings.
 tests/portal/fixtures/* -text
+# Vendored interrogation pack is verified byte for byte via SHA-256 before JSON.parse().
+site/interrogate/interrogation-pack.* -text
