@@ -465,7 +465,7 @@ function Add-KnownNamesFrom {
 # region Facts
 
 function Get-SubscriptionFact {
-    param([string]$Directory, [string]$SubscriptionId, [string]$CollectedUtc, [object[]]$ManagedDevices = $null)
+    param([string]$Directory, [string]$SubscriptionId, [string]$CollectedUtc, [object[]]$ManagedDevices = $null, [hashtable]$AzureLocalAccumulator = $null)
 
     $ds = @{}
     foreach ($n in @('resource-groups', 'arm-resources', 'virtual-networks', 'subnets', 'nsgs', 'nsg-rules',
@@ -1548,14 +1548,13 @@ function Get-SubscriptionFact {
     if ($null -ne $bastionCount) { $result.network.bastionHosts = [int]$bastionCount }
     if ($null -ne $rvFact) { $result.recoveryVaults = $rvFact }
     if ($monitoringFact.Count -gt 0) { $result.monitoring = $monitoringFact }
-    if ($hasAzureLocalData) {
-        $result.azureLocal = [ordered]@{
-            clusters                       = [int]@($hciClusters).Count
-            clustersRegistered23h2Plus     = [int]$hciClusters23h2Plus
-            customLocations                = [int]@($customLocations).Count
-            vmInstances                    = [int]@($hciVmInstances).Count
-            connectedMachineAgentConnected = [int]$arcConnectedMachines
-        }
+    if ($hasAzureLocalData -and $null -ne $AzureLocalAccumulator) {
+        $AzureLocalAccumulator.present = $true
+        $AzureLocalAccumulator.clusters += [int]@($hciClusters).Count
+        $AzureLocalAccumulator.clustersRegistered23h2Plus += [int]$hciClusters23h2Plus
+        $AzureLocalAccumulator.customLocations += [int]@($customLocations).Count
+        $AzureLocalAccumulator.vmInstances += [int]@($hciVmInstances).Count
+        $AzureLocalAccumulator.connectedMachineAgentConnected += [int]$arcConnectedMachines
     }
     $nsgRebuildFile = Join-Path $rebuild 'resources/microsoft.network-networksecuritygroups.json'
     if ($ds['nsg-rules'].Count -gt 0 -or (Test-Path -LiteralPath $nsgRebuildFile)) {
@@ -2219,13 +2218,21 @@ try {
     $subscriptions = @()
     $targetsBySub = @{}
     $groupRoleAssignments = 0
+    $azureLocalTotals = @{
+        present                        = $false
+        clusters                       = 0
+        clustersRegistered23h2Plus     = 0
+        customLocations                = 0
+        vmInstances                    = 0
+        connectedMachineAgentConnected = 0
+    }
     foreach ($id in ($latestSub.Keys | Sort-Object)) {
         $p = $latestSub[$id].Package
         $subName = "$(Get-Prop $latestSub[$id].Subscription 'SubscriptionName' '')"
         # Same folder naming as the collector's Sanitize-FolderName
         $folder = Join-Path $p.Directory ($subName -replace '[^\w\-\.\s]', '_' -replace '\s+', '_')
         if (-not (Test-Path -LiteralPath $folder)) { Write-FactsLog "A subscription folder is missing from $($p.Name); skipped." -Level WARN; continue }
-        $facts = Get-SubscriptionFact -Directory $folder -SubscriptionId $id -CollectedUtc $p.GeneratedUtc -ManagedDevices $managedDevices
+        $facts = Get-SubscriptionFact -Directory $folder -SubscriptionId $id -CollectedUtc $p.GeneratedUtc -ManagedDevices $managedDevices -AzureLocalAccumulator $azureLocalTotals
         foreach ($ra in @(Read-Dataset -Directory $folder -Name 'role-assignments')) {
             if ("$(Get-Prop $ra 'RoleDefinitionName' '')" -eq 'Desktop Virtualization User' -and "$(Get-Prop $ra 'ObjectType' '')" -eq 'Group') { $groupRoleAssignments++ }
         }
@@ -2317,6 +2324,15 @@ try {
         if ($null -ne $ppFact) { $snapshot.powerPlatform = $ppFact }
         $insightsFact = Get-InsightsFact -PackageDir $latestCollectorPkg.Directory
         if ($null -ne $insightsFact) { $snapshot.insights = $insightsFact }
+    }
+    if ($azureLocalTotals.present) {
+        $snapshot.azureLocal = [ordered]@{
+            clusters                       = [int]$azureLocalTotals.clusters
+            clustersRegistered23h2Plus     = [int]$azureLocalTotals.clustersRegistered23h2Plus
+            customLocations                = [int]$azureLocalTotals.customLocations
+            vmInstances                    = [int]$azureLocalTotals.vmInstances
+            connectedMachineAgentConnected = [int]$azureLocalTotals.connectedMachineAgentConnected
+        }
     }
     $snapshot.validations = $validations
     $snapshot.redactedValues = $script:RedactedValues
