@@ -303,4 +303,104 @@ Describe 'Export-AvdSecurityPosture.ps1 (C34 from C11)' {
         ($report.checks | Where-Object { $_.id -eq 'sec-siem-cold-lake-isolation' }).status | Should -Be 'unknown'
         ($report.checks | Where-Object { $_.id -eq 'sec-canary-deception' }).status | Should -Be 'pass'
     }
+
+    It 'omits Plane B Staff AI checks by default and evaluates pass, fail, warn, and unknown when opted in' {
+        $scriptPath = Join-Path $repoRoot 'Export-AvdSecurityPosture.ps1'
+        $schemaPath = Join-Path $repoRoot 'contracts/security-posture.schema.json'
+
+        # Default invocation emits zero sec-staff-ai-* checks
+        $baseFacts = @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(@{ hostPools = @() })
+        }
+        $baseReport = & $scriptPath -Facts $baseFacts
+        @($baseReport.checks | Where-Object { $_.id -like 'sec-staff-ai-*' }).Count | Should -Be 0
+
+        # Opt-in with no Graph signal and no redirection emits 5 unknown checks (never false-pass)
+        $unknownReport = & $scriptPath -Facts $baseFacts -IncludeStaffAiPosture
+        $unknownJson = $unknownReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $unknownJson -SchemaFile $schemaPath | Should -BeTrue
+        $unknownAi = @($unknownReport.checks | Where-Object { $_.id -like 'sec-staff-ai-*' })
+        $unknownAi.Count | Should -Be 5
+        @($unknownAi | Where-Object { $_.status -ne 'unknown' }).Count | Should -Be 0
+
+        # Full compliant Plane B posture emits 5 pass checks
+        $compliantFacts = @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    hostPools = @(
+                        @{
+                            redirection = @{ drives = 'off'; usb = 'off'; comPorts = 'off'; printers = 'off'; clipboard = 'on' }
+                        }
+                    )
+                }
+            )
+        }
+        $compliantGraph = @{
+            directionalClipboardServerToClientDisabled = $true
+            screenCaptureProtectionEnabled             = $true
+            edgeBrowserSigninForced                    = $true
+            edgeRestrictSigninPatternSet               = $true
+            edgeDnsOverHttpsOff                        = $true
+            edgeExtensionBlocklistAll                  = $true
+            edgeConsumerAiUrlBlocklistSet              = $true
+            trv2PolicyConfigured                       = $true
+            trv2ConsumerMsaBlocked                     = $true
+            purviewCopilotDlpEnabled                   = $true
+            purviewEdgeInlineDlpEnabled                = $true
+        }
+        $passReport = & $scriptPath -Facts $compliantFacts -IncludeStaffAiPosture -StaffAiGraphPosture $compliantGraph
+        $passJson = $passReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $passJson -SchemaFile $schemaPath | Should -BeTrue
+        $passAi = @($passReport.checks | Where-Object { $_.id -like 'sec-staff-ai-*' })
+        $passAi.Count | Should -Be 5
+        @($passAi | Where-Object { $_.status -ne 'pass' }).Count | Should -Be 0
+
+        # Fail branches (printers on, SCP false, Edge signin false, TRv2 not configured)
+        $failFacts = @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    hostPools = @(
+                        @{
+                            redirection = @{ drives = 'off'; usb = 'off'; comPorts = 'off'; printers = 'on'; clipboard = 'off' }
+                        }
+                    )
+                }
+            )
+        }
+        $failGraph = @{
+            screenCaptureProtectionEnabled = $false
+            edgeBrowserSigninForced        = $false
+            edgeRestrictSigninPatternSet   = $true
+            trv2PolicyConfigured           = $false
+            purviewCopilotDlpEnabled       = $true
+            purviewEdgeInlineDlpEnabled    = $false
+        }
+        $failReport = & $scriptPath -Facts $failFacts -StaffAiGraphPosture $failGraph
+        $failJson = $failReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $failJson -SchemaFile $schemaPath | Should -BeTrue
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-staff-ai-rdp-exfil-lockdown' }).status | Should -Be 'fail'
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-staff-ai-screen-capture-protection' }).status | Should -Be 'fail'
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-staff-ai-edge-work-profile-lock' }).status | Should -Be 'fail'
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-staff-ai-tenant-restrictions-v2' }).status | Should -Be 'fail'
+        ($failReport.checks | Where-Object { $_.id -eq 'sec-staff-ai-purview-copilot-dlp' }).status | Should -Be 'warn'
+
+        # Warn branches (bidirectional clipboard, partial Edge, TRv2 MSA unconfirmed)
+        $warnGraph = @{
+            directionalClipboardServerToClientDisabled = $false
+            edgeBrowserSigninForced                    = $true
+            edgeRestrictSigninPatternSet               = $true
+            edgeDnsOverHttpsOff                        = $false
+            trv2PolicyConfigured                       = $true
+            trv2ConsumerMsaBlocked                     = $false
+        }
+        $warnReport = & $scriptPath -Facts $compliantFacts -IncludeStaffAiPosture -StaffAiGraphPosture $warnGraph
+        $warnJson = $warnReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $warnJson -SchemaFile $schemaPath | Should -BeTrue
+        ($warnReport.checks | Where-Object { $_.id -eq 'sec-staff-ai-rdp-exfil-lockdown' }).status | Should -Be 'warn'
+        ($warnReport.checks | Where-Object { $_.id -eq 'sec-staff-ai-edge-work-profile-lock' }).status | Should -Be 'warn'
+        ($warnReport.checks | Where-Object { $_.id -eq 'sec-staff-ai-tenant-restrictions-v2' }).status | Should -Be 'warn'
+    }
 }

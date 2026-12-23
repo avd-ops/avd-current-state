@@ -18,6 +18,12 @@ In-memory avd-current-state-facts/v1 hashtable or object to evaluate.
 
 .PARAMETER OutputPath
 Optional output path where the redacted C34 JSON report is written.
+
+.PARAMETER IncludeStaffAiPosture
+Optional switch to evaluate and emit the five Plane B Staff AI Governance posture checks (Decision 0057). Omitted by default to preserve existing summary counts.
+
+.PARAMETER StaffAiGraphPosture
+Optional read-only Graph, Intune, Entra, or Purview posture object or hashtable for Plane B Staff AI checks. Passing this object enables Plane B evaluation; omitted or null fields report unknown (never false-pass).
 #>
 [CmdletBinding()]
 param(
@@ -27,7 +33,11 @@ param(
     [Parameter(ParameterSetName = 'Object', Mandatory)]
     [object]$Facts,
 
-    [string]$OutputPath = ''
+    [string]$OutputPath = '',
+
+    [switch]$IncludeStaffAiPosture,
+
+    [object]$StaffAiGraphPosture = $null
 )
 
 Set-StrictMode -Version Latest
@@ -614,6 +624,106 @@ if ($hasTenantRootKvSpField -or $hasAutomationAccountsField -or $hasAutomationLo
         else {
             $checks += (Format-PostureItem -Id 'sec-dart-recovery-vault-immutability' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'gap:aof-defensible-architecture' -Message 'One or more Recovery Services vaults lack immutability.' -RemediationHint 'Enable immutability on Recovery Services vaults protecting Tier 0 cloud assets per DART 4582026.')
         }
+    }
+}
+
+# 9. Optional Plane B Staff AI Governance posture checks (Decision 0057)
+if ($IncludeStaffAiPosture.IsPresent -or $null -ne $StaffAiGraphPosture) {
+    $dirClipOff = Get-FactProp -Obj $StaffAiGraphPosture -Name 'directionalClipboardServerToClientDisabled'
+
+    # 9.1 RDP exfiltration redirection lockdown (drives, usb, comPorts, printers, clipboard)
+    $staffAiRedObjects = @()
+    foreach ($hp in $hostPools) {
+        $red = Get-FactProp -Obj $hp -Name 'redirection'
+        if ($null -ne $red) { $staffAiRedObjects += $red }
+    }
+    if ($staffAiRedObjects.Count -eq 0) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-rdp-exfil-lockdown' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'ref:avd-clipboard-direction#directional-clipboard-policy' -Message 'No host pool redirection properties present in C11 facts.')
+    }
+    else {
+        $hasExfilOn = $false
+        $hasExfilGap = $false
+        foreach ($red in $staffAiRedObjects) {
+            foreach ($propName in @('drives', 'usb', 'comPorts', 'printers')) {
+                $val = Get-FactProp -Obj $red -Name $propName
+                if ($val -eq 'on') { $hasExfilOn = $true }
+                elseif ($null -eq $val -or $val -eq 'default') { $hasExfilGap = $true }
+            }
+            $clipVal = Get-FactProp -Obj $red -Name 'clipboard'
+            if ($clipVal -eq 'on' -and $dirClipOff -ne $true) { $hasExfilGap = $true }
+            elseif (($clipVal -eq 'default' -or $null -eq $clipVal) -and $dirClipOff -ne $true) { $hasExfilGap = $true }
+        }
+        if ($hasExfilOn) {
+            $checks += (Format-PostureItem -Id 'sec-staff-ai-rdp-exfil-lockdown' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'ref:avd-clipboard-direction#directional-clipboard-policy' -Message 'Drive, USB, COM port, or printer redirection is enabled on one or more host pools.' -RemediationHint 'Disable drive, USB, COM port, and printer redirection and set directional clipboard server-to-client disabled (SCClipLevel = 0) or redirectclipboard:i:0.')
+        }
+        elseif ($hasExfilGap) {
+            $checks += (Format-PostureItem -Id 'sec-staff-ai-rdp-exfil-lockdown' -AssessCheckId '' -Pillar 'security-posture' -Status 'warn' -ClaimRef 'ref:avd-clipboard-direction#directional-clipboard-policy' -Message 'One or more exfiltration redirection controls rely on default/unset values or bidirectional clipboard.' -RemediationHint 'Disable drive, USB, COM port, and printer redirection and set directional clipboard server-to-client disabled (SCClipLevel = 0) or redirectclipboard:i:0.')
+        }
+        else {
+            $checks += (Format-PostureItem -Id 'sec-staff-ai-rdp-exfil-lockdown' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'ref:avd-clipboard-direction#directional-clipboard-policy' -Message 'Drive, USB, COM port, and printer redirection are disabled and clipboard egress is restricted.')
+        }
+    }
+
+    # 9.2 Screen Capture Protection
+    $scpEnabled = Get-FactProp -Obj $StaffAiGraphPosture -Name 'screenCaptureProtectionEnabled'
+    if ($null -eq $scpEnabled) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-screen-capture-protection' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'ref:screen-capture-protection#host-policy' -Message 'No read-only Intune or host policy signal for Screen Capture Protection (fEnableScreenCaptureProtection) was supplied.')
+    }
+    elseif ([bool]$scpEnabled -eq $true) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-screen-capture-protection' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'ref:screen-capture-protection#host-policy' -Message 'Screen Capture Protection (fEnableScreenCaptureProtection) is enabled on session hosts.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-screen-capture-protection' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'ref:screen-capture-protection#host-policy' -Message 'Screen Capture Protection is disabled on one or more session hosts.' -RemediationHint 'Enable fEnableScreenCaptureProtection on AVD session hosts and verify Teams VDI 2.0 screen-sharing compatibility.')
+    }
+
+    # 9.3 Edge for Business work-profile lock
+    $edgeSignin = Get-FactProp -Obj $StaffAiGraphPosture -Name 'edgeBrowserSigninForced'
+    $edgePattern = Get-FactProp -Obj $StaffAiGraphPosture -Name 'edgeRestrictSigninPatternSet'
+    $edgeDohOff = Get-FactProp -Obj $StaffAiGraphPosture -Name 'edgeDnsOverHttpsOff'
+    $edgeExtBlock = Get-FactProp -Obj $StaffAiGraphPosture -Name 'edgeExtensionBlocklistAll'
+    $edgeUrlBlock = Get-FactProp -Obj $StaffAiGraphPosture -Name 'edgeConsumerAiUrlBlocklistSet'
+    $edgeAll = @($edgeSignin, $edgePattern, $edgeDohOff, $edgeExtBlock, $edgeUrlBlock)
+    $edgePresent = @($edgeAll | Where-Object { $null -ne $_ }).Count
+    if ($edgePresent -eq 0) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-edge-work-profile-lock' -AssessCheckId '' -Pillar 'security-posture' -Status 'unknown' -ClaimRef 'ref:m365-copilot-edp#edp-commercial-protection' -Message 'Read-only Graph DeviceManagementConfiguration.Read.All signal for Edge for Business hardening is absent (cant-tell).')
+    }
+    elseif ($edgeSignin -eq $true -and $edgePattern -eq $true -and $edgeDohOff -eq $true -and $edgeExtBlock -eq $true -and $edgeUrlBlock -eq $true) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-edge-work-profile-lock' -AssessCheckId '' -Pillar 'security-posture' -Status 'pass' -ClaimRef 'ref:m365-copilot-edp#edp-commercial-protection' -Message 'Edge for Business enforces work-account sign-in, tenant pattern lock, DoH off, extension blocklist, and consumer-AI URLBlocklist.')
+    }
+    elseif ($edgeSignin -eq $false -or $edgePattern -eq $false) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-edge-work-profile-lock' -AssessCheckId '' -Pillar 'security-posture' -Status 'fail' -ClaimRef 'ref:m365-copilot-edp#edp-commercial-protection' -Message 'Edge for Business does not enforce work-account sign-in and tenant account restriction.' -RemediationHint 'Configure Edge BrowserSignin = 2 (Forced) and RestrictSigninToPattern for your verified tenant domain(s).')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-edge-work-profile-lock' -AssessCheckId '' -Pillar 'security-posture' -Status 'warn' -ClaimRef 'ref:m365-copilot-edp#edp-commercial-protection' -Message 'Edge for Business hardening is incomplete.' -RemediationHint 'Configure DnsOverHttpsMode = off, ExtensionInstallBlocklist = ["*"], and consumer-AI URLBlocklist in Edge for Business.')
+    }
+
+    # 9.4 Windows Tenant Restrictions v2 (TRv2)
+    $trv2Configured = Get-FactProp -Obj $StaffAiGraphPosture -Name 'trv2PolicyConfigured'
+    $trv2MsaBlocked = Get-FactProp -Obj $StaffAiGraphPosture -Name 'trv2ConsumerMsaBlocked'
+    if ($null -eq $trv2Configured -and $null -eq $trv2MsaBlocked) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-tenant-restrictions-v2' -AssessCheckId '' -Pillar 'identity' -Status 'unknown' -ClaimRef 'ref:entra-tenant-restrictions-v2#block-consumer-msa' -Message 'Read-only Graph signal for Windows Tenant Restrictions v2 policy assignment is absent (cant-tell).')
+    }
+    elseif ($trv2Configured -eq $true -and $trv2MsaBlocked -eq $true) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-tenant-restrictions-v2' -AssessCheckId '' -Pillar 'identity' -Status 'pass' -ClaimRef 'ref:entra-tenant-restrictions-v2#block-consumer-msa' -Message 'Client-side Windows Tenant Restrictions v2 is configured and blocks the consumer MSA tenant.')
+    }
+    elseif ($trv2Configured -eq $false) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-tenant-restrictions-v2' -AssessCheckId '' -Pillar 'identity' -Status 'fail' -ClaimRef 'ref:entra-tenant-restrictions-v2#block-consumer-msa' -Message 'Client-side Windows Tenant Restrictions v2 is not configured.' -RemediationHint 'Deploy Windows TRv2 Cloud Policy Details (TenantRestrictions.admx) and block the consumer MSA tenant in cross-tenant access policy.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-tenant-restrictions-v2' -AssessCheckId '' -Pillar 'identity' -Status 'warn' -ClaimRef 'ref:entra-tenant-restrictions-v2#block-consumer-msa' -Message 'Windows Tenant Restrictions v2 consumer MSA tenant block is not confirmed.' -RemediationHint 'Verify the consumer MSA tenant block in your Entra cross-tenant access partner policy referenced by TRv2.')
+    }
+
+    # 9.5 Optional Tier 1 Purview M365 Copilot DLP and Edge inline DLP
+    $purviewCopilotDlp = Get-FactProp -Obj $StaffAiGraphPosture -Name 'purviewCopilotDlpEnabled'
+    $purviewEdgeDlp = Get-FactProp -Obj $StaffAiGraphPosture -Name 'purviewEdgeInlineDlpEnabled'
+    if ($null -eq $purviewCopilotDlp -and $null -eq $purviewEdgeDlp) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-purview-copilot-dlp' -AssessCheckId '' -Pillar 'governance' -Status 'unknown' -ClaimRef 'ref:purview-m365-copilot-dlp#copilot-dlp-location' -Message 'Optional Tier 1 Purview Copilot DLP and Edge inline DLP signals are absent (cant-tell). Note: AVD Endpoint DLP cannot monitor browser clipboard or uploads (ref:purview-edge-inline-dlp#unmanaged-app-scope-limits).')
+    }
+    elseif ($purviewCopilotDlp -eq $true -and $purviewEdgeDlp -eq $true) {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-purview-copilot-dlp' -AssessCheckId '' -Pillar 'governance' -Status 'pass' -ClaimRef 'ref:purview-m365-copilot-dlp#copilot-dlp-location' -Message 'Purview Microsoft 365 Copilot DLP location and Edge inline DLP are enabled.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-staff-ai-purview-copilot-dlp' -AssessCheckId '' -Pillar 'governance' -Status 'warn' -ClaimRef 'ref:purview-m365-copilot-dlp#copilot-dlp-location' -Message 'Tier 1 Purview DLP coverage is partial.' -RemediationHint 'Enable both the M365 Copilot DLP location and Edge for Business inline DLP, and retain hostname blocking for non-listed services such as claude.ai.')
     }
 }
 
