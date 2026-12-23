@@ -204,6 +204,29 @@
       "description": "Fact intake.userLicense (optional). Which license covers the users, deciding whether per-user access pricing applies (avd-assess gaps/finops-scope.md).",
       "enum": ["m365-or-windows-enterprise", "rds-cal", "per-user-access", "unknown"]
     },
+    "licenseTier": {
+      "description": "Fact intake.licenseTier (optional). Per-user entitlement axis for two-axis design-track assessment (avd-assess methods/design-tracks.md, gap:design-tracks).",
+      "enum": ["floor", "e5", "e7", "unknown"]
+    },
+    "licenseSku": {
+      "description": "Fact intake.licenseSku (optional). Primary AVD user license SKU for F1/F3/E5/E7 eligibility and desktop-app trap checks (avd-assess methods/design-tracks.md, gap:design-tracks).",
+      "enum": ["m365-f1", "m365-f3", "m365-business-premium", "m365-e3", "m365-e5", "m365-e7", "windows-enterprise-or-vda", "rds-cal-sa", "per-user-access", "mixed", "unknown"]
+    },
+    "infraPosture": {
+      "description": "Fact intake.infraPosture (optional). Standing Azure infrastructure posture axis for two-axis design-track assessment (avd-assess methods/design-tracks.md, gap:design-tracks).",
+      "enum": ["near-zero", "enterprise", "undecided"]
+    },
+    "thirdPartySubstitutes": {
+      "description": "Fact intake.thirdPartySubstitutes (optional). Control categories fulfilled by a declared third-party substitute, excluded from the EAR_E5 denominator (avd-assess methods/design-tracks.md, gap:design-tracks). none stands alone.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["siem", "edr", "dlp", "identity-governance", "alert-paging", "none"] },
+      "anyOf": [
+        { "maxItems": 1 },
+        { "items": { "not": { "const": "none" } } }
+      ]
+    },
     "computeCommitments": {
       "description": "Fact intake.computeCommitments (optional). Whether the organization holds VM reservations or a compute savings plan covering the estate (avd-assess gaps/finops-scope.md).",
       "enum": ["reservation", "savings-plan", "both", "none", "unknown"]

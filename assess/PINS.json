@@ -1,13 +1,13 @@
 {
     "description": "Byte-identical copies of avd-assess's method (contract C20: method.json and index.json) and its PowerShell bundle verifier, from release `release` (docs/distribution-spec.md there, section 9). The assess run (lib/AvdAssess.psm1) reads only these copies; nothing is fetched at run time, so the copies here are the only source and the run never needs the network or assess.avd-ops.dev. Each must match the file at commit; `manifest` is the SHA-256 of the release's datapackage.json, vendored beside them, which pins every file in the release (tests/Assess.Tests.ps1 checks the hashes and runs the verifier). Update the files, datapackage.json, commit, release, manifest and the hashes in one PR, after checking the release's attestation.",
     "source": "https://github.com/avd-ops/avd-assess",
-    "commit": "c041ed8ff79412add3193fe94e7d4921878f146b",
-    "release": "v4.6.0",
-    "manifest": "510a4cf90dfa83e67e6bfb65df4b8c5e728b58c7f9f742a7b7592050e3f310cb",
+    "commit": "8102cb1ebf359127fdbc94644c780f85049fb5f9",
+    "release": "v5.0.0",
+    "manifest": "13ab9fc9cc8c06f2fbd69fe70a6732e355ec0044e66eead5555fdbb419ed1be4",
     "files": {
         "method.json": "921ad4ec3cc51dddcda85ce7727f88e5ef6ce7213ee537907b90fbdb3bdfc8b6",
-        "index.json": "58416ffc6c57e2b14fd72fccf2c8ad132673874246aefc595766f12d9702f450",
-        "endpoints.json": "3d92ae3e841ef0a7cc77fbb7d3248ecbd6519512ff3e517ed102244a7a86e610",
-        "AvdAssessBundle.psm1": "d266101e6a2d431bfa23961a84e58e6e59472b47750f2ccf585fa965bd23b3e6"
+        "index.json": "f575090ce4b674dd2ee3cc321ffce1f0831ad0bfdecd78ce1e0d926c161d8a45",
+        "endpoints.json": "863be8e0cb41941e01e64bd0ecf1b314036550b725f052961e2917cc32b40f38",
+        "AvdAssessBundle.psm1": "f691994d190cfdc3c6a3b2cdb0a4731f34dcc03b1446706080fc12dd11821116"
     }
 }

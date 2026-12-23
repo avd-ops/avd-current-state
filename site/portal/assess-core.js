@@ -630,12 +630,12 @@
     return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
 
-  // The parts of an avd-assessment/v1 report the review needs, or why the text isn't one. C21 holds no names,
+  // The parts of an avd-assessment/v1 or avd-assessment/v2 report the review needs, or why the text isn't one. C21 holds no names,
   // so the page may keep this summary.
   function parseAssessment(text) {
     let doc;
     try { doc = JSON.parse(String(text || '')); } catch (e) { return { assessment: null, error: 'This isn\'t JSON. Load the Assessment Report JSON (assessment.json) that -Assess wrote.' }; }
-    if (!doc || doc.schema !== 'avd-assessment/v1') return { assessment: null, error: 'This isn\'t an avd-assessment/v1 report (its schema field says otherwise).' };
+    if (!doc || !['avd-assessment/v1', 'avd-assessment/v2'].includes(doc.schema)) return { assessment: null, error: 'This isn\'t an avd-assessment/v1 or avd-assessment/v2 report (its schema field says otherwise).' };
     if (!ESTATE_RE.test(doc.estate || '') || !UTC_RE.test(doc.generatedUtc || '') || !Array.isArray(doc.results)) return { assessment: null, error: 'The report is missing its estate, its generatedUtc or its results.' };
     const results = [];
     for (const r of doc.results) {

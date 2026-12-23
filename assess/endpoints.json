@@ -4,7 +4,7 @@
   "cloud": "azure-public",
   "readAt": {
     "avd-required-fqdn": "87ceba2db60d405d1c325de2b4b41ca0ac857904",
-    "avd-fabric-ips": "9df01472230d01bf9bb36b02e508abd74e4dc029",
+    "avd-fabric-ips": "87ceba2db60d405d1c325de2b4b41ca0ac857904",
     "avd-url-check-tool": "c0f1884420aae53e640ac0be2683cc30b519e621",
     "rdp-shortpath": "87ceba2db60d405d1c325de2b4b41ca0ac857904"
   },
@@ -39,7 +39,7 @@
       "source": {
         "claim": "ref:avd-fabric-ips#two-platform-ips",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/azurecommunicationips",
-        "pin": "Learn git_commit_id 9df01472230d01bf9bb36b02e508abd74e4dc029, updated_at 2026-05-25"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     }
   ],
@@ -768,7 +768,7 @@
       "source": {
         "claim": "ref:avd-fabric-ips#two-platform-ips",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/azurecommunicationips",
-        "pin": "Learn git_commit_id 9df01472230d01bf9bb36b02e508abd74e4dc029, updated_at 2026-05-25"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     },
     {
@@ -784,7 +784,7 @@
       "source": {
         "claim": "ref:avd-fabric-ips#two-platform-ips",
         "url": "https://learn.microsoft.com/azure/virtual-desktop/azurecommunicationips",
-        "pin": "Learn git_commit_id 9df01472230d01bf9bb36b02e508abd74e4dc029, updated_at 2026-05-25"
+        "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17"
       }
     }
   ],
