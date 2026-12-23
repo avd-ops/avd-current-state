@@ -1,4 +1,4 @@
-/* Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    assess-core.js: the assessment portal's engine (docs/assessment-portal-spec.md). Pure functions, no DOM and no
    network: it reads the AVDCS-STATE lines the scripts print, builds the self-contained Cloud Shell blocks, and
    turns the discovery answers into intake.json (contract C19, avd-intake/v1, in avd-assess contracts/) and the

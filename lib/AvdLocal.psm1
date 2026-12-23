@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 #
 # Pure functions for the on-box local collector and log bundle (docs/local-collector-spec.md and
 # avd-linecheck docs/spec.md section 17). Written for Windows PowerShell 5.1 and PowerShell 7 in

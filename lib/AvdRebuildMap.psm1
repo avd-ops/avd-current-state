@@ -3,7 +3,7 @@
     avd-landing-zone parameter with a status, a value and the evidence it came from.
 
     Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer, with Liquidware or with Microsoft.
+    see LICENSE). Not affiliated with the author's employer or with Microsoft.
 
     Pure functions over what the collector saved: the Resource Graph rows keyed by type, the REST reads
     keyed by name, the role assignments dataset and the pinned parameter list (rebuild/lz-parameters.json).

@@ -2,7 +2,7 @@
     Lightweight daily summary collector for avd-current-state.
 
     Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer, with Liquidware or with Microsoft.
+    see LICENSE). Not affiliated with the author's employer or with Microsoft.
 
     Pure functions over Graph and ARM REST invokers so they test offline. Compatible with Windows
     PowerShell 5.1 and PowerShell 7.

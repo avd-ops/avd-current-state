@@ -19,7 +19,7 @@
       - One reader for the family: each private repo that runs reads gets its own federated credential
         on the same app (Entra allows 20). Writes never use it.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer, with Liquidware or with Microsoft.
+    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
 
     MODES
     ------------------------------------------------------------------

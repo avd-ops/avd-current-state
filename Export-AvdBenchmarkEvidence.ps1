@@ -11,7 +11,7 @@
     baseline thresholds (RTT < 150ms, session input delay < 150ms), and runs a strict leak scan before
     writing the Contract C25 JSON file.
 
-    Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+    Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 #>
 
 [CmdletBinding()]

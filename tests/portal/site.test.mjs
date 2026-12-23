@@ -20,7 +20,7 @@ test('the notice comes before the step list, and each script carries it', () => 
   assert.match(top, /without warranty of any kind/);
   assert.match(top, /Not affiliated with, endorsed by or supported by the author's employer/);
   assert.match(read('site/index.html'), /Personal project, not for production\./);
-  for (const f of scripts) assert.match(read(f).split('\n')[0], /Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft\./, f);
+  for (const f of scripts) assert.match(read(f).split('\n')[0], /Personal project, not for production, as is; not affiliated with the author's employer or Microsoft\./, f);
 });
 
 test('the avd-ops design system is vendored at one version and nothing else is loaded', () => {

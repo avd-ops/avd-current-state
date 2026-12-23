@@ -3,7 +3,7 @@
     look for Mermaid diagrams, both built from the pinned design system copy in site/assets/.
 
     Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer, with Liquidware or with Microsoft.
+    see LICENSE). Not affiliated with the author's employer or with Microsoft.
 
     An HTML report is one file: the design system's stylesheets, its fonts and the mark are inlined, it has
     no script, and its Content-Security-Policy allows nothing from the network, so it opens offline from
@@ -223,7 +223,7 @@ function ConvertTo-AvdcsReportHtml {
     $docTitle = (ConvertTo-AvdcsHtmlText ($title -replace '\*', '')) + ' | avd-current-state'
     $lines = @(
         '<!doctype html>'
-        '<!-- avd-current-state report in the avd-ops look (design system ' + $Asset.Version + '). Personal project, not for production, as is; not affiliated with the author''s employer, Liquidware or Microsoft. -->'
+        '<!-- avd-current-state report in the avd-ops look (design system ' + $Asset.Version + '). Personal project, not for production, as is; not affiliated with the author''s employer or Microsoft. -->'
         '<html lang="en">'
         '<head>'
         '<meta charset="utf-8">'
@@ -239,7 +239,7 @@ function ConvertTo-AvdcsReportHtml {
         '<body class="shell report">'
         '<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="' + $Asset.MarkUri + '" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">Deploy quietly</span></span></a><span class="what">avd-current-state</span></div></header>'
         '<details class="notice"><summary><strong class="long">Personal project. Research and learning only. Not for production. No warranty.</strong><strong class="short">Research project, not for production.</strong><span class="more">Read the notice</span></summary>'
-        '<div class="full"><ul><li>Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer, Liquidware or Microsoft.</li>'
+        '<div class="full"><ul><li>Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.</li>'
         '<li>This report is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.</li>'
         '<li>Provided "as is", without warranty of any kind, under the MIT License. You use it at your own risk.</li>'
         '<li>It holds what the run read from your subscription. Share it only where that subscription''s details may go.</li></ul></div></details>'

@@ -3,7 +3,7 @@
 # to your private storage container.
 #
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License).
-# Not affiliated with the author's employer, with Liquidware or with Microsoft.
+# Not affiliated with the author's employer or with Microsoft.
 #
 # What it produces on every run:
 #   1. Runs avd_current_state_collector.ps1 as avd-ops-reader (federated OIDC, no secret).

@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer, with Liquidware or with Microsoft.
+    see LICENSE). Not affiliated with the author's employer or with Microsoft.
 
     Read-only tool: makes zero Azure or network calls.
       -Plan    Reads a proposed drift baseline (-BaselinePath from avd_current_state_drift.ps1 -ProposeBaseline)

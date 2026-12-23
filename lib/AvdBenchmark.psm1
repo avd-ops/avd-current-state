@@ -1,6 +1,6 @@
 # Pure, offline-testable functions for Tier 2 observational AVD Insights benchmark export (Contract C25,
 # avd-benchmark-result/v2) and C11 summary Insights fact calculation (avd-ops docs/benchmark-platform-spec.md).
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 
 Set-StrictMode -Version Latest
 

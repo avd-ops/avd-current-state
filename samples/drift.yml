@@ -3,7 +3,7 @@
 # holds resource names and values.
 #
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License).
-# Not affiliated with the author's employer, with Liquidware or with Microsoft.
+# Not affiliated with the author's employer or with Microsoft.
 #
 # To use it, in the private repository:
 #   1. Copy this file to .github/workflows/drift.yml and set AVD_CURRENT_STATE_COMMIT to a commit you reviewed.

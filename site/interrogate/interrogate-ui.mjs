@@ -1,4 +1,4 @@
-/* Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    interrogate-ui.mjs: hardened browser UI for the zero-LLM deterministic design interrogation engine
    (avd-ops ADR 0062 Phase 3). Uses textContent and programmatic DOM nodes only, volatile in-memory
    state only, and verifies fetched pack bytes with WebCrypto SHA-256 before JSON.parse(). */

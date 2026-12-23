@@ -2,7 +2,7 @@
 # avd-ops-reader, with nobody signed in (docs/reader-identity.md). Copy it to .github/workflows/ there.
 #
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License).
-# Not affiliated with the author's employer, with Liquidware or with Microsoft.
+# Not affiliated with the author's employer or with Microsoft.
 #
 # Before the first run (the setup script prints these too):
 #   - Repository variables AVD_READER_CLIENT_ID, AVD_TENANT_ID, AVD_SUBSCRIPTION_ID, and AVD_OUTPUT_ACCOUNT and

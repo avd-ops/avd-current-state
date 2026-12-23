@@ -1,4 +1,4 @@
-/* Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    portal.js: the assessment portal's page wiring (docs/assessment-portal-spec.md). The logic lives in
    assess-core.js; this file reads the form, shows results and keeps progress in this browser's local storage.
    It makes no network request: downloads are local blob URLs. */

@@ -1,6 +1,6 @@
 # The optional reader: avd-ops-reader
 
-Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 
 `avd-ops-reader` is an optional, read-only identity for running avd-current-state with nobody signed in: a weekly collection from GitHub Actions in your private repo, before and after a change, or drift between snapshots. Nothing needs it. Without it, the collector, validator and facts script work exactly as before, with your own sign-in.
 
