@@ -1,7 +1,7 @@
 {
   "description": "Byte-identical copy of avd-assess's C22 schema (contracts/schemas/check-catalog.schema.json there). It must match the file at commit (tests/Drift.Tests.ps1 checks the hash); catalog.json must pass it. Update the file, commit and hash in one PR.",
   "source": "https://github.com/avd-ops/avd-assess",
-  "commit": "c041ed8ff79412add3193fe94e7d4921878f146b",
+  "commit": "8102cb1ebf359127fdbc94644c780f85049fb5f9",
   "files": {
     "check-catalog.schema.json": "7d04ba2eeb4333104ca3ba45f5a8548407c3ca5fa7af47ae73a3dda411c0ccb4"
   }

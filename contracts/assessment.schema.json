@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://assess.avd-ops.dev/schemas/avd-assessment/v1.json",
-  "title": "avd-assessment/v1: one estate assessed with a pinned avd-assess method (assessment.json)",
+  "$id": "https://assess.avd-ops.dev/schemas/avd-assessment/v2.json",
+  "title": "avd-assessment/v2: one estate assessed with a pinned avd-assess method (assessment.json)",
   "description": "Contract C21, written by avd-current-state's -Assess from a C11 snapshot, an optional C19 intake and the pinned method (C20). One row per check with its outcome and the pseudonyms and fact IDs it used, the pillar scores with their coverage, and each C14 decision's readiness. It holds no names, IDs or free text and passes the same guard as C11. Filed in the estate vault beside its snapshot.",
   "type": "object",
   "required": ["schema", "estate", "generatedUtc", "producer", "method", "inputs", "results", "pillars", "decisions"],
@@ -21,7 +21,7 @@
         "checks": { "type": "integer", "minimum": 0 },
         "assessed": { "type": "integer", "minimum": 0 },
         "score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-        "coverage": { "type": "number", "minimum": 0, "maximum": 1 },
+        "coverage": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "null when no check in the plane is applicable" },
         "pass": { "type": "integer", "minimum": 0 },
         "warn": { "type": "integer", "minimum": 0 },
         "gap": { "type": "integer", "minimum": 0 },
@@ -32,7 +32,7 @@
   },
   "properties": {
     "$schema": { "type": "string" },
-    "schema": { "const": "avd-assessment/v1" },
+    "schema": { "const": "avd-assessment/v2" },
     "estate": { "type": "string", "pattern": "^est-[0-9a-f]{8}$" },
     "generatedUtc": { "$ref": "#/$defs/utc" },
     "producer": {
@@ -81,7 +81,7 @@
           "check": { "type": "string", "pattern": "^asm-[a-z0-9-]{3,60}$" },
           "plane": { "$ref": "#/$defs/plane" },
           "outcome": { "$ref": "#/$defs/outcome" },
-          "reason": { "enum": ["unsupported-in-cloud", "not-in-scope", "no-subjects", "azure-local-host"] },
+          "reason": { "enum": ["unsupported-in-cloud", "not-in-scope", "no-subjects", "azure-local-host", "not-applicable-track", "substituted-third-party"] },
           "facts": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/factId" }, "description": "The check's facts that the inputs actually had" },
           "subjects": {
             "type": "array",
@@ -111,7 +111,7 @@
           "assessed": { "type": "integer", "minimum": 0, "description": "Checks whose outcome isn't unknown or not-applicable" },
           "notApplicable": { "type": "integer", "minimum": 0 },
           "score": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "null when nothing in the pillar could be assessed" },
-          "coverage": { "type": "number", "minimum": 0, "maximum": 1 }
+          "coverage": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "null when no check in the pillar is applicable" }
         }
       }
     },
@@ -138,6 +138,41 @@
           "decision": { "type": "string", "pattern": "^[a-z][A-Za-z.]{1,40}$" },
           "readiness": { "enum": ["decidable", "decidable-with-intake", "needs-measurement"] },
           "status": { "enum": ["supported", "needs-intake", "needs-measurement", "missing-facts"] }
+        }
+      }
+    },
+    "designTrack": {
+      "type": "object",
+      "description": "Optional two-axis design-track classification, EAR_E5 shelfware metric, FOR overhead metric, and triggered licensing/boundary traps (methods/design-tracks.md, gap:design-tracks).",
+      "additionalProperties": false,
+      "properties": {
+        "quadrant": { "enum": ["q1-pure-near-zero", "q2-e5-near-zero", "q3-cost-risk-inversion", "q4-full-enterprise-e5", "unclassified"] },
+        "licenseTier": { "enum": ["floor", "e5", "e7", "unknown"] },
+        "infraPosture": { "enum": ["near-zero", "enterprise", "undecided"] },
+        "earE5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "active": { "type": "integer", "minimum": 0 },
+            "applicable": { "type": "integer", "minimum": 0 },
+            "notApplicable": { "type": "integer", "minimum": 0 },
+            "standing": { "enum": ["prior", "candidate", "gold"] }
+          }
+        },
+        "fixedOverheadRatio": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ratio": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "idleMonthlyUsd": { "type": ["number", "null"], "minimum": 0 },
+            "standing": { "enum": ["prior", "candidate", "gold"] }
+          }
+        },
+        "trapsTriggered": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,50}$" }
         }
       }
     }

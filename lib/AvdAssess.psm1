@@ -363,7 +363,7 @@ function Get-AvdAssessScore {
             checks   = [int]$g.Count
             assessed = [int]$assessed
             score    = if ($weight) { [Math]::Round($passed / $weight, 3) } else { $null }
-            coverage = if ($denom -gt 0) { [Math]::Round($assessed / $denom, 3) } else { 0 }
+            coverage = if ($denom -gt 0) { [Math]::Round($assessed / $denom, 3) } else { $null }
         }
     }
 }
@@ -403,7 +403,7 @@ function Get-AvdAssessPlaneScore {
             checks        = [int]$group.Count
             assessed      = [int]$assessed
             score         = if ($weight) { [Math]::Round($passed / $weight, 3) } else { $null }
-            coverage      = if ($denom -gt 0) { [Math]::Round($assessed / $denom, 3) } else { 0 }
+            coverage      = if ($denom -gt 0) { [Math]::Round($assessed / $denom, 3) } else { $null }
             pass          = [int]$pass
             warn          = [int]$warn
             gap           = [int]$gap
@@ -500,7 +500,7 @@ function Get-AvdAssessment {
     $inputs.intake = if ($null -ne $Intake) { [ordered]@{ answeredOn = $answeredOn; sha256 = $IntakeSha256.ToLowerInvariant() } } else { $null }
 
     [ordered]@{
-        schema       = 'avd-assessment/v1'
+        schema       = 'avd-assessment/v2'
         estate       = $estate
         generatedUtc = $GeneratedUtc
         producer     = [ordered]@{ name = $ProducerName; version = $ProducerVersion }
@@ -543,8 +543,8 @@ function Compare-AvdAssessment {
         [Parameter(Mandatory = $true)][object]$Candidate
     )
     foreach ($pair in @(@('Reference', $Reference), @('Candidate', $Candidate))) {
-        if ("$(Get-AssessProp $pair[1] 'schema')" -ne 'avd-assessment/v1') {
-            throw "$($pair[0]) report isn't avd-assessment/v1."
+        if ("$(Get-AssessProp $pair[1] 'schema')" -notin @('avd-assessment/v1', 'avd-assessment/v2')) {
+            throw "$($pair[0]) report isn't avd-assessment/v1 or avd-assessment/v2."
         }
     }
 

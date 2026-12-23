@@ -376,8 +376,8 @@ function ConvertTo-AvdcsStatusMarkdown {
         throw 'The snapshot has no estate pseudonym.'
     }
     if ($null -ne $Assessment) {
-        if ("$(Get-AvdcsStatusProp $Assessment 'schema')" -ne 'avd-assessment/v1') {
-            throw "The assessment isn't avd-assessment/v1."
+        if ("$(Get-AvdcsStatusProp $Assessment 'schema')" -notin @('avd-assessment/v1', 'avd-assessment/v2')) {
+            throw "The assessment isn't avd-assessment/v1 or avd-assessment/v2."
         }
         if ("$(Get-AvdcsStatusProp $Assessment 'estate')" -cne $estate) {
             throw "The assessment is for another estate than the snapshot ($estate)."
