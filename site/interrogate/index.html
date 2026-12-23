@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';">
+<title>Deterministic Design Interrogation</title>
+<meta name="description" content="Zero-LLM deterministic AVD design interrogation workbench (ADR 0062). Verifies the rule pack via WebCrypto SHA-256 before parsing. Volatile in-memory state only.">
+<link rel="icon" href="../assets/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/avd-ops.css">
+<link rel="stylesheet" href="../assets/avd-ops-portal.css">
+<link rel="stylesheet" href="../assets/avd-ops-shell.css">
+<link rel="modulepreload" href="interrogation-pack-pin.mjs" integrity="sha384-lCrE6O6a/hjLBXz3Rhqv2TJIfgD9Eh/ipNnLWiyl0IunVZxY6USoBXOQ2SNImVq0">
+<link rel="modulepreload" href="interrogate-core.mjs" integrity="sha384-s+jh+vIeRyWdwGXnzg4QeDEsaLT4qbaKHqS7xzkPt3Uej5hCSWRH1vybhCr0oyu/">
+<script src="../assets/theme.js" integrity="sha384-kW6r/mEL/CXegMIkORXtyivdPziClUfON6lgutaB1iHYXe0KrGO6h5WPO51lwLAE"></script>
+<style>
+  .shell main{padding-block:0}
+  .portal header.bar .iconbtn,.portal header.bar .iconbtn:hover:not(:disabled){padding:0;background:transparent;color:var(--shell-fg);border-color:var(--shell-line)}
+  .portal header.bar .iconbtn:hover:not(:disabled){background:var(--shell-hover)}
+  .ig-wrap{max-width:var(--page);margin:0 auto;padding:24px max(var(--gutter),env(safe-area-inset-left,0px))}
+  .ig-card{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);padding:var(--space-4);margin-top:var(--space-3)}
+  .q-card{border-left:3px solid var(--accent);padding-left:var(--space-3)}
+  .actions{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin-top:var(--space-3)}
+  .good{color:var(--good)}
+  .poor{color:var(--bad)}
+  .credit{margin:0;padding:0 0 calc(24px + env(safe-area-inset-bottom,0px));font:600 .8rem var(--mono);letter-spacing:.04em;color:var(--fg)}
+  .credit a{color:inherit}
+</style>
+</head>
+<body class="portal shell">
+<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
+<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="../portal/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="../status/">Status</a></nav>
+<details class="notice" id="disclaimer"><summary><strong class="long">Personal project. Not for production. No warranty.</strong><strong class="short">Not for production</strong></summary>
+<div class="full"><ul><li><strong>Personal project, not for production.</strong> Provided as is, without warranty of any kind (<a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>).</li>
+<li>Not affiliated with, endorsed by or supported by the author's employer, and not an official Microsoft product.</li>
+<li>Not a certification, a compliance attestation or a security audit.</li></ul></div></details>
+<div class="tools"><button class="iconbtn theme" type="button" aria-label="Switch theme"><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.8v2.2M10 16v2.2M1.8 10H4M16 10h2.2M4.2 4.2l1.6 1.6M14.2 14.2l1.6 1.6M4.2 15.8l1.6-1.6M14.2 5.8l1.6-1.6"/></svg><svg class="moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9Z"/></svg></button></div></div></header>
+<main class="ig-wrap">
+  <h1>Deterministic Design Interrogation</h1>
+  <p class="purpose">Zero-LLM Dynamic CSP intake alignment (ADR 0062). State stays strictly in volatile memory.</p>
+  <p id="pack-status" class="muted" role="status">Initializing pack integrity verification...</p>
+
+  <section class="ig-card" aria-labelledby="preflight-title">
+    <h2 id="preflight-title">Step 0: External bootstrap preflight</h2>
+    <p class="muted">Assert target cloud and isolation class before loading any C11 file or starting the interview. Browser LLM pre-fill is always disabled.</p>
+    <div class="row">
+      <label class="field"><span>Cloud</span>
+        <select id="pf-cloud"><option value="">Choose one</option><option value="commercial">Commercial</option><option value="usgov">Azure US Gov</option><option value="secret">Secret / IL6 (unsupported)</option></select></label>
+      <label class="field"><span>Isolation class</span>
+        <select id="pf-isolation"><option value="">Choose one</option><option value="standard">Standard</option><option value="regulated-itar-cui">Regulated ITAR/CUI</option><option value="sovereign-usgov">Sovereign US Gov</option><option value="cleanroom">Cleanroom</option><option value="sovereign-enclave">Sovereign enclave (unsupported)</option></select></label>
+    </div>
+    <div class="actions"><button type="button" id="preflight-confirm">Confirm preflight</button><span id="preflight-status" class="muted" role="status"></span></div>
+  </section>
+
+  <div id="workspace" class="hidden">
+    <section class="ig-card" aria-labelledby="preload-title">
+      <h2 id="preload-title">Step 1: Preload immutable C11 snapshot (optional)</h2>
+      <div class="row">
+        <label class="filedrop"><input type="file" id="c11-file" accept=".json,application/json"><span class="what">Load C11 facts JSON</span><span class="hint">Read locally into immutable observed-c11 slots.</span></label>
+        <label class="field"><span>Cohort user count (exact, local only)</span><input type="number" id="cohort-users" min="1" value="50"></label>
+      </div>
+      <p id="c11-error" class="muted" role="alert"></p>
+      <div id="preload-summary"></div>
+    </section>
+
+    <section class="ig-card" aria-labelledby="interview-title">
+      <h2 id="interview-title">Step 2: Active behavioral interview</h2>
+      <div id="question-host"></div>
+      <div id="summary-host"></div>
+    </section>
+
+    <section class="ig-card" aria-labelledby="export-title">
+      <h2 id="export-title">Step 3: Export redacted artifacts</h2>
+      <p class="muted">Small cohorts (&lt;10 users) are suppressed from exported bundles. Downloads are generated locally in memory.</p>
+      <div class="actions">
+        <button type="button" id="build-bundle">Build redacted bundle</button>
+        <button type="button" class="secondary" id="download-bundle" disabled>Download interrogation-bundle.json</button>
+        <button type="button" class="secondary" id="download-intake" disabled>Download intake.json</button>
+        <button type="button" class="secondary" id="download-md" disabled>Download decision-register.md</button>
+      </div>
+      <p id="export-status" class="muted" role="status"></p>
+    </section>
+  </div>
+
+  <footer class="disclaimer">Personal project, not for production. Provided as is, without warranty of any kind, under the <a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>. Not affiliated with, endorsed by or supported by the author's employer, Liquidware or Microsoft.</footer>
+  <p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p>
+</main>
+<script type="module" src="interrogate-ui.mjs" integrity="sha384-a6OueSFF3lL/w9HNn9KP4IhiyAygud5BhhXbeLjHvKPLyp8INR0JIlpoJaswi4pr"></script>
+</body>
+</html>
