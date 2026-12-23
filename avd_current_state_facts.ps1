@@ -70,6 +70,12 @@
     excludes at least one listed ID instead of treating arbitrary exclusions as break-glass.
     Every supplied ID is registered for redaction and never emitted in the snapshot.
 
+.PARAMETER EstateIndexRoot
+    Optional path to a redacted C36 Estate RAG index directory. When supplied, writes a separate
+    avd-narrative-<timestamp>.json sidecar (trust: data-not-instructions) beside the C11/C21 outputs.
+    Fails open across absent, stale, corrupt, incompatible-v2, timed-out, and degraded states.
+    Canonical C11 and C21 outputs never depend on this parameter.
+
 .EXAMPLE
     .\avd_current_state_facts.ps1 -PackagePath .\avd-current-state-20261015T091500, .\avd-validation-20261016T100000.zip -KeyPath ..\avd-brain\.brain\facts.key -NewKey
 
@@ -88,7 +94,8 @@ param(
     [switch]$Assess,
     [string]$IntakePath,
     [switch]$StatusReport,
-    [string[]]$EmergencyAccessIds = @()
+    [string[]]$EmergencyAccessIds = @(),
+    [string]$EstateIndexRoot
 )
 
 Set-StrictMode -Version Latest
@@ -2399,6 +2406,17 @@ try {
             $statusHtmlFile = Join-Path (Split-Path -Parent $outFile) "avd-status-$stamp.html"
             [System.IO.File]::WriteAllText($statusHtmlFile, ($statusHtml + "`n"), (New-Object System.Text.UTF8Encoding $false))
             Write-FactsLog "Status dashboard HTML: $statusHtmlFile"
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($EstateIndexRoot)) {
+        $ragMod = Join-Path $PSScriptRoot 'lib/AvdEstateRag.psm1'
+        if (Test-Path -LiteralPath $ragMod) {
+            Import-Module $ragMod -Force
+            $ragContext = Get-AvdEstateRagContext -IndexRoot $EstateIndexRoot -Operation 'check_index'
+            $narrativeFile = Write-AvdEstateNarrativeSidecar -OutputPath (Split-Path -Parent $outFile) -Stamp $stamp -Estate $snapshot.estate -Context $ragContext
+            Write-FactsLog "Narrative sidecar ($($ragContext.state)): $narrativeFile"
+        } else {
+            Write-FactsLog 'Skipping narrative sidecar: lib/AvdEstateRag.psm1 not found (fail-open).' -Level WARN
         }
     }
     # The assessment portal's state line (docs/assessment-portal-spec.md, section 3): the estate pseudonym
