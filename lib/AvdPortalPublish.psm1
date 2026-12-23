@@ -5,7 +5,7 @@
     checks them offline.
 
     Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer, with Liquidware or with Microsoft.
+    see LICENSE). Not affiliated with the author's employer or with Microsoft.
 #>
 
 Set-StrictMode -Version Latest
@@ -143,7 +143,7 @@ function Get-AvdcsPortalConfigScript {
     if ($PortalUrl -notmatch '^https://[A-Za-z0-9.-]+(:\d+)?/[A-Za-z0-9._/-]*$') { throw "The portal URL '$PortalUrl' is not an https URL." }
     $cfg = [ordered]@{ repoUrl = $RepoUrl.TrimEnd('/'); ref = $Ref; portalUrl = $PortalUrl; hosting = $Hosting }
     $json = $cfg | ConvertTo-Json -Compress
-    "/* Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.`n   Written by avd_portal_publish.ps1 for this copy of the assessment portal. */`nwindow.AVDCS_PORTAL_CONFIG = $json;`n"
+    "/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.`n   Written by avd_portal_publish.ps1 for this copy of the assessment portal. */`nwindow.AVDCS_PORTAL_CONFIG = $json;`n"
 }
 
 function Get-AvdcsStaticWebAppConfig {

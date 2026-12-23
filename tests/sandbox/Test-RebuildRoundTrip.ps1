@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer, with Liquidware or with Microsoft.
+    see LICENSE). Not affiliated with the author's employer or with Microsoft.
 
     Prints one line per parameter: name, status and match or NO MATCH. It never prints a value, so the
     output can be pasted into a chat or an issue. Exits 0 when every parameter resolves (found, derived,

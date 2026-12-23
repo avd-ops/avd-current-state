@@ -1,6 +1,6 @@
 # Documentation and Brownfield Readiness Plan (`avd-current-state`)
 
-> Personal project, not for production, as is, not affiliated with the author's employer, Liquidware or Microsoft.
+> Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.
 
 **Status:** Phases 1–3 and the Community-Showcase Readiness Gate complete on `main` (2026-12-22).
 

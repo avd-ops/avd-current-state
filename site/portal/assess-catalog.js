@@ -1,4 +1,4 @@
-/* Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    assess-catalog.js: what the Plan stage needs from the pinned avd-assess method (assess/method.json, contract C20):
    each check's title, plane, pillar, severity, claims and remediation hint, and the method's version and landing zone
    commit. Copied here because the page makes no network request and Pages publishes only site/;

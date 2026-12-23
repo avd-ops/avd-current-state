@@ -1,6 +1,5 @@
 #requires -Version 5.1
-# Personal project, not for production, as is, not affiliated with the author's employer,
-# Liquidware, ServiceNow or Microsoft.
+# Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
     Phase 0 read-only AVD Insights correlation KQL pack, KQL input validation,

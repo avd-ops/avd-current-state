@@ -1,4 +1,4 @@
-/* Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    interrogate-core.mjs: pure zero-dependency ES module for the zero-LLM deterministic AVD design
    interrogation engine (avd-ops ADR 0062 Phase 3). Runs identically in browsers and Node.js 22+.
    No DOM, no network calls, no persistent browser storage, strict RFC 8785 (JCS) parity with
@@ -1022,6 +1022,6 @@ export function renderDecisionRegisterMarkdown(bundle) {
       lines.push(`- ${c.cohortId}: MUS [${(c.mus || []).join(', ')}]`);
     }
   }
-  lines.push('', 'Personal project, not for production, as is; not affiliated with the author\'s employer, Liquidware or Microsoft.');
+  lines.push('', 'Personal project, not for production, as is; not affiliated with the author\'s employer or Microsoft.');
   return lines.join('\n') + '\n';
 }

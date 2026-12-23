@@ -1,4 +1,4 @@
-/* Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    interrogation-pack-pin.mjs: build-pinned external SHA-256 digest for the vendored avd-assess
    interrogation-pack.json snapshot (avd-ops ADR 0062). Verified via WebCrypto before JSON.parse(). */
 

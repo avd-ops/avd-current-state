@@ -1,6 +1,6 @@
 # Operator-Run Companion Discovery
 
-> Personal project, not for production, as is, not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft.
+> Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.
 
 `avd-current-state` collects Azure, Entra ID, Intune, Microsoft 365, and Power Platform posture strictly through read-only APIs (`Reader`-level Azure permissions and optional read-only Microsoft Graph scopes). Several parts of a brownfield virtual desktop estate sit outside those control-plane APIs — most commonly on-premises Active Directory Domain Services (AD DS), DNS zones, Group Policy Objects (GPOs), and the internal control planes of non-Azure VDI brokers.
 

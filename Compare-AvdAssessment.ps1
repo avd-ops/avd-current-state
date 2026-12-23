@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer, with Liquidware or with Microsoft.
+    see LICENSE). Not affiliated with the author's employer or with Microsoft.
 
     Offline, read-only tool. Reads two avd-assessment/v1 or avd-assessment/v2 JSON files, compares method metadata,
     pillar scores and coverage, plane coverage and scores, and every per-check outcome, and prints

@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
     Assembles the standalone single-file local collector (avd_current_state_local.ps1) for signed releases.
@@ -51,7 +51,7 @@ $body = $body -replace '\$script:EmbeddedEndpointsJson\s*=\s*\$null', ("`$script
 $body = $body -replace '(?m)^Set-StrictMode\s+-Version\s+Latest\r?\n?', ''
 
 $header = @'
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 # Assembled standalone local collector (docs/local-collector-spec.md section 4a).
 [CmdletBinding()]
 param(

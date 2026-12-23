@@ -281,7 +281,7 @@ test('Gate 13: browser CSP, _headers frame-ancestors, exact SRI sha384 hashes, b
       assert.doesNotMatch(styleBlock, /#[0-9a-fA-F]{3,6}\b|:root|@font-face/, `${f}: use avd-ops tokens only`);
     }
     if (f.endsWith('.mjs')) {
-      assert.match(src.split('\n')[0], /Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft\./, f);
+      assert.match(src.split('\n')[0], /Personal project, not for production, as is; not affiliated with the author's employer or Microsoft\./, f);
     }
   }
   assert.doesNotMatch(read('site/interrogate/interrogate-core.mjs'), /\bfetch\s*\(/, 'interrogate-core.mjs must never call fetch');
