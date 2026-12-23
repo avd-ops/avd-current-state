@@ -1207,6 +1207,9 @@ function ConvertFrom-AvdInsightsTelemetry {
         }
         $resolvedRunRef = "$RunRecordRef".Trim()
         if ($resolvedRunRef -notmatch '^[a-z0-9-]+@[0-9a-f]{40}#[A-Za-z0-9_-]+$') {
+            if ($resolvedRunRef -ne '') {
+                Write-Warning "RunRecordRef '$resolvedRunRef' does not match Contract C25 pattern (<repo>@<40-hex>#<run-id>); falling back to default."
+            }
             $resolvedRunRef = "avd-current-state@$resolvedCommit#observational-$dateCompact"
         }
         $resolvedRawSha = "$RawArtifactSha256".Trim().ToLowerInvariant()
