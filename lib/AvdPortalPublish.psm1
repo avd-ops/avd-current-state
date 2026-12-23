@@ -189,12 +189,13 @@ function Get-AvdcsPortalContentType {
     [OutputType([string])]
     param([Parameter(Mandatory)][string] $Path)
     $types = @{
-        '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'
-        '.json' = 'application/json; charset=utf-8'; '.md' = 'text/markdown; charset=utf-8'; '.txt' = 'text/plain; charset=utf-8'
+        '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.mjs' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'
+        '.json' = 'application/json; charset=utf-8'; '.md' = 'text/markdown; charset=utf-8'; '.txt' = 'text/plain; charset=utf-8'; '.sha256' = 'text/plain; charset=utf-8'
         '.svg' = 'image/svg+xml'; '.png' = 'image/png'; '.ico' = 'image/x-icon'; '.woff2' = 'font/woff2'
     }
     $ext = [IO.Path]::GetExtension($Path).ToLower()
-    if ($types.ContainsKey($ext)) { $types[$ext] } elseif ([IO.Path]::GetFileName($Path) -eq 'LICENSE') { 'text/plain; charset=utf-8' } else { 'application/octet-stream' }
+    $name = [IO.Path]::GetFileName($Path)
+    if ($types.ContainsKey($ext)) { $types[$ext] } elseif ($name -eq 'LICENSE' -or $name -eq '_headers') { 'text/plain; charset=utf-8' } else { 'application/octet-stream' }
 }
 
 function Get-AvdcsPortalRemoveVerdict {
