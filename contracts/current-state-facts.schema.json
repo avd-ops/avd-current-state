@@ -243,7 +243,8 @@
                     "cloudDeviceExtensionFailed": { "$ref": "#/$defs/count", "description": "Arc-backed session hosts where Microsoft.AzureVirtualDesktop.CloudDeviceExtension is not Succeeded" },
                     "gpuMaxSessionOver25": { "$ref": "#/$defs/count", "description": "NVIDIA GPU hosts in a pooled host pool whose maxSessionLimit exceeds 25 concurrent users" },
                     "managedIdentityBroadRbac": { "$ref": "#/$defs/count", "description": "Session host VMs whose managed identity holds Owner, Contributor, User Access Administrator, Role Based Access Control Administrator, any subscription- or management-group-scoped role assignment, or data-plane secret/write roles (Key Vault Secrets User/Officer/Administrator, Storage Blob Data Contributor/Owner, Virtual Machine Contributor) reachable via IMDS; excludes zero-RBAC DCR/DCE monitoring identities" },
-                    "wdacOrAppLockerEnforced": { "$ref": "#/$defs/count", "description": "Session host VMs with App Control for Business (WDAC) or AppLocker enforcement verified" }
+                    "wdacOrAppLockerEnforced": { "$ref": "#/$defs/count", "description": "Session host VMs with App Control for Business (WDAC) or AppLocker enforcement verified" },
+                    "vmSkuMixed": { "$ref": "#/$defs/flag", "description": "True when session hosts in this host pool run more than one VM SKU size or family" }
                   }
                 },
                 "vmSizes": { "$ref": "#/$defs/countMap" },
@@ -444,7 +445,8 @@
         "caAvdBreakGlassExcluded": { "type": "boolean" },
         "kerberosStoragePrincipalsReady": { "$ref": "#/$defs/count" },
         "skuAvdEligibleAvailable": { "$ref": "#/$defs/count" },
-        "skuWin365Available": { "$ref": "#/$defs/count" }
+        "skuWin365Available": { "$ref": "#/$defs/count" },
+        "subscribedSkus": { "$ref": "#/$defs/countMap", "description": "Entra subscribed SKU family counts by SKU part number for license capability derivation (ADR 0061)" }
       }
     },
     "intune": {
@@ -565,6 +567,20 @@
               }
             }
           }
+        }
+      }
+    },
+    "isolationEdges": {
+      "type": "array",
+      "description": "Optional cross-scope resource sharing edges used to verify isolation-boundary integrity for cleanroom and regulated scopes (ADR 0061).",
+      "items": {
+        "type": "object",
+        "required": ["scopeId", "sharedWithScopeId", "surface"],
+        "additionalProperties": false,
+        "properties": {
+          "scopeId": { "type": "string", "pattern": "^(sub|hp)-[0-9a-f]{8}$" },
+          "sharedWithScopeId": { "type": "string", "pattern": "^(sub|hp)-[0-9a-f]{8}$" },
+          "surface": { "enum": ["peering", "storage", "gallery", "log-analytics", "private-dns", "ca-exclusion", "subscription"] }
         }
       }
     },

@@ -215,6 +215,60 @@ function Test-AssessIntakeOnly {
     return ($facts.Count -gt 0 -and @($facts | Where-Object { "$_" -notlike 'intake.*' }).Count -eq 0)
 }
 
+function Test-AssessWaiverActive {
+    # Returns $true when intake.waivers carries an unexpired closed-enum waiver for the check on $EvaluationDate.
+    param([object]$Intake, [string]$CheckId, [string]$EvaluationDate)
+    if ($null -eq $Intake -or -not $CheckId -or -not $EvaluationDate) { return $false }
+    $waivers = @(Get-AssessProp $Intake 'waivers' | Where-Object { $null -ne $_ })
+    if (-not $waivers.Count) { return $false }
+    $ci = [System.Globalization.CultureInfo]::InvariantCulture
+    $evalDt = [datetime]::ParseExact($EvaluationDate, 'yyyy-MM-dd', $ci)
+    foreach ($w in $waivers) {
+        if ("$(Get-AssessProp $w 'checkId')" -ne $CheckId) { continue }
+        $approvedRaw = Get-AssessDateText (Get-AssessProp $w 'approvedOn') 'yyyy-MM-dd'
+        $expiryDays = Get-AssessProp $w 'expiryDays'
+        if ($approvedRaw -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' -or -not (Test-AssessNumber $expiryDays)) { continue }
+        $approvedDt = [datetime]::ParseExact($approvedRaw, 'yyyy-MM-dd', $ci)
+        if ($approvedDt.AddDays([int]$expiryDays) -ge $evalDt) { return $true }
+    }
+    return $false
+}
+
+function Test-AssessNearZeroAlternate {
+    # Checks whether C11/C19 telemetry corroborates Near-Zero compensating controls for exemptible checks.
+    param([object]$Snapshot, [object]$Intake, [string]$CheckId)
+    $subs = @(Get-AssessProp $Snapshot 'subscriptions' | Where-Object { $null -ne $_ })
+    if ($CheckId -eq 'asm-files-private-endpoint') {
+        foreach ($sub in $subs) {
+            $net = Get-AssessProp $sub 'network'
+            if ($true -eq (Get-AssessProp $net 'sessionHostEgressRestricted')) { return $true }
+            $subnets = Get-AssessProp $net 'subnets'
+            $subnetsNsg = Get-AssessProp $net 'subnetsWithNsg'
+            $hasNsgCoverage = (Test-AssessNumber $subnets) -and (Test-AssessNumber $subnetsNsg) -and ([int]$subnets -gt 0) -and ([int]$subnetsNsg -ge [int]$subnets)
+            $hasSharedKeyOff = (@(Get-AssessProp $sub 'storageAccounts' | Where-Object { $false -eq (Get-AssessProp $_ 'sharedKeyAccess') }).Count -gt 0)
+            if ($hasNsgCoverage -and $hasSharedKeyOff) { return $true }
+        }
+        return $false
+    }
+    if ($CheckId -eq 'asm-defender-servers') {
+        $hostAgents = @(if ($null -ne $Intake) { Get-AssessProp $Intake 'hostAgents' | Where-Object { $_ } | ForEach-Object { "$_" } })
+        if ($hostAgents -contains 'defender-endpoint' -or $hostAgents -contains 'third-party-edr') { return $true }
+        $totalHosts = 0; $edrMissing = 0; $sawEdr = $false
+        foreach ($sub in $subs) {
+            foreach ($hp in @(Get-AssessProp $sub 'hostPools' | Where-Object { $null -ne $_ })) {
+                $sh = Get-AssessProp $hp 'sessionHosts'
+                $t = Get-AssessProp $sh 'total'
+                $em = Get-AssessProp $sh 'edrMissing'
+                if (Test-AssessNumber $t) { $totalHosts += [int]$t }
+                if (Test-AssessNumber $em) { $sawEdr = $true; $edrMissing += [int]$em }
+            }
+        }
+        if ($sawEdr -and $totalHosts -gt 0 -and $edrMissing -eq 0) { return $true }
+        return $false
+    }
+    return $false
+}
+
 function Invoke-AvdAssessCheck {
     <#
     .SYNOPSIS
@@ -232,7 +286,8 @@ function Invoke-AvdAssessCheck {
         [Parameter(Mandatory = $true)][object]$Check,
         [Parameter(Mandatory = $true)][object]$Snapshot,
         [object]$Intake,
-        [object]$Register
+        [object]$Register,
+        [string]$EvaluationDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
     )
     $rule = Get-AssessProp $Check 'rule'
     $onFail = "$(Get-AssessProp $rule 'onFail')"
@@ -268,19 +323,32 @@ function Invoke-AvdAssessCheck {
         return $row
     }
 
-    $infraPosture = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'infraPosture')" } else { '' }
-    $licenseSku = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'licenseSku')" } else { '' }
-    $m365Snap = Get-AssessProp $Snapshot 'm365'
-    $trackInapplicable = (
-        ($infraPosture -eq 'near-zero' -and $checkId -eq 'asm-defender-servers') -or
-        ($infraPosture -eq 'near-zero' -and $checkId -eq 'asm-files-private-endpoint' -and $targetCloud -ne 'usgov' -and $targetProfile -notin @('itar-cui', 'itar_cui', 'cmmc-l2')) -or
-        ($licenseSku -eq 'm365-f3' -and $checkId -eq 'asm-m365-shared-computer-activation' -and $true -ne (Get-AssessProp $m365Snap 'm365AppsSharedComputerActivation'))
-    )
-    if ($trackInapplicable) {
+    if (Test-AssessWaiverActive -Intake $Intake -CheckId $checkId -EvaluationDate $EvaluationDate) {
         $row = [ordered]@{ check = $checkId }
         if ($plane) { $row.plane = $plane }
         $row.outcome = 'not-applicable'
-        $row.reason = 'not-applicable-track'
+        $row.reason = 'waived'
+        $row.facts = [string[]]@()
+        $row.subjects = @()
+        return $row
+    }
+
+    $infraPosture = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'infraPosture')" } else { '' }
+    $licenseSku = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'licenseSku')" } else { '' }
+    $m365Snap = Get-AssessProp $Snapshot 'm365'
+    $naReason = $null
+    if ($infraPosture -eq 'near-zero' -and $checkId -eq 'asm-defender-servers') {
+        $naReason = if (Test-AssessNearZeroAlternate -Snapshot $Snapshot -Intake $Intake -CheckId $checkId) { 'satisfied-by-alternate' } else { 'not-applicable-declared' }
+    } elseif ($infraPosture -eq 'near-zero' -and $checkId -eq 'asm-files-private-endpoint' -and $targetCloud -ne 'usgov' -and $targetProfile -notin @('itar-cui', 'itar_cui', 'cmmc-l2')) {
+        $naReason = if (Test-AssessNearZeroAlternate -Snapshot $Snapshot -Intake $Intake -CheckId $checkId) { 'satisfied-by-alternate' } else { 'not-applicable-declared' }
+    } elseif ($licenseSku -eq 'm365-f3' -and $checkId -eq 'asm-m365-shared-computer-activation' -and $true -ne (Get-AssessProp $m365Snap 'm365AppsSharedComputerActivation')) {
+        $naReason = 'not-applicable-structural'
+    }
+    if ($naReason) {
+        $row = [ordered]@{ check = $checkId }
+        if ($plane) { $row.plane = $plane }
+        $row.outcome = 'not-applicable'
+        $row.reason = $naReason
         $row.facts = [string[]]@()
         $row.subjects = @()
         return $row
@@ -708,8 +776,8 @@ function Get-AvdDesignTrack {
             )
         }
 
+        $observed = 0
         $active = 0
-        $applicable = 0
         $notApplicable = 0
         $explicitSentinel = Get-AssessStep $E5ControlState 'sentinel-e5-data-grant'
 
@@ -752,13 +820,15 @@ function Get-AvdDesignTrack {
             }
 
             if ($state -is [bool]) {
-                $applicable++
+                $observed++
                 if ($state) { $active++ }
             }
         }
 
-        $earScore = if ($applicable -gt 0) { [Math]::Round($active / [double]$applicable, 3) } else { $null }
-        if ($applicable -gt 0 -and $earScore -lt 0.80) { & $addTrap 'e5-shelfware' }
+        $applicable = $controls.Count - $notApplicable
+        $coverage = if ($applicable -gt 0) { [Math]::Round($observed / [double]$applicable, 3) } else { $null }
+        $earScore = if ($applicable -gt 0 -and $observed -gt 0) { [Math]::Round($active / [double]$applicable, 3) } else { $null }
+        if ($applicable -gt 0 -and $null -ne $coverage -and $coverage -ge 0.70 -and $earScore -lt 0.80) { & $addTrap 'e5-shelfware' }
         $result.earE5 = [ordered]@{
             score         = $earScore
             active        = [int]$active
@@ -831,6 +901,472 @@ function Get-AvdDesignTrack {
     return $result
 }
 
+function Test-AssessConstraintPredicate {
+    # Evaluates one predicate ({ field, op, value }) matching avd-assess/tests/check_constraints.py.
+    # Returns $true, $false, or $null when the fact is absent or incompatible.
+    param([object]$Predicate, [object]$Facts)
+    $field = "$(Get-AssessProp $Predicate 'field')"
+    $op = "$(Get-AssessProp $Predicate 'op')"
+    $expected = Get-AssessProp $Predicate 'value'
+    $step = Get-AssessStep $Facts $field
+    if (-not $step.Found) { return $null }
+    $actual = $step.Value
+    switch ($op) {
+        'eq' { return [bool](Test-AssessEqual $actual $expected) }
+        'ne' { return -not [bool](Test-AssessEqual $actual $expected) }
+        'in' {
+            foreach ($item in @($expected)) {
+                if (Test-AssessEqual $actual $item) { return $true }
+            }
+            return $false
+        }
+        { $_ -in @('gt', 'gte', 'lt', 'lte') } {
+            if ($actual -is [bool] -or $expected -is [bool] -or -not (Test-AssessNumber $actual) -or -not (Test-AssessNumber $expected)) { return $null }
+            $a = [double]$actual
+            $b = [double]$expected
+            switch ($op) {
+                'gt' { return ($a -gt $b) }
+                'gte' { return ($a -ge $b) }
+                'lt' { return ($a -lt $b) }
+                'lte' { return ($a -le $b) }
+            }
+        }
+        default { throw "Unknown constraint operator '$op'." }
+    }
+}
+
+function Invoke-AvdConstraintTable {
+    <#
+    .SYNOPSIS
+        Generic data-driven evaluator for avd-assess constraints.yaml rule tables (ADR 0061).
+    .DESCRIPTION
+        Pure function: returns defaultOutcome when all predicates match, 'allowed' when any predicate
+        is false, and 'unresolved' when no predicate is false and at least one fact is missing.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object]$ConstraintRules,
+        [Parameter(Mandatory = $true)][object]$Facts,
+        [Parameter(Mandatory = $true)][string]$ScopeId,
+        [string]$ScopeFilter
+    )
+    $rules = if ($null -ne (Get-AssessProp $ConstraintRules 'rules')) {
+        @(Get-AssessProp $ConstraintRules 'rules')
+    } else {
+        @($ConstraintRules)
+    }
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($rule in $rules) {
+        if ($null -eq $rule) { continue }
+        $rScope = "$(Get-AssessProp $rule 'scope')"
+        if ($ScopeFilter -and $rScope -ne $ScopeFilter) { continue }
+        $hasUnknown = $false
+        $blockedFalse = $false
+        foreach ($pred in @(Get-AssessProp $rule 'when')) {
+            $res = Test-AssessConstraintPredicate -Predicate $pred -Facts $Facts
+            if ($false -eq $res) { $blockedFalse = $true; break }
+            if ($null -eq $res) { $hasUnknown = $true }
+        }
+        $outcome = if ($blockedFalse) { 'allowed' } elseif ($hasUnknown) { 'unresolved' } else { "$(Get-AssessProp $rule 'defaultOutcome')" }
+        $resolutions = [string[]]@(Get-AssessProp $rule 'resolutions' | Where-Object { $_ } | ForEach-Object { "$_" })
+        $out.Add([ordered]@{
+            ruleId      = "$(Get-AssessProp $rule 'id')"
+            scopeId     = $ScopeId
+            class       = "$(Get-AssessProp $rule 'class')"
+            outcome     = $outcome
+            waivable    = [bool](Get-AssessProp $rule 'waivable')
+            resolutions = $resolutions
+        })
+    }
+    return $out.ToArray()
+}
+
+function Get-AssessSubscribedLicenseTier {
+    # Derives highest license tier from C11 entra.subscribedSkus when intake omits licenseTier/licenseSku.
+    param([object]$Entra)
+    $skus = Get-AssessProp $Entra 'subscribedSkus'
+    if ($null -eq $skus) { return 'unknown' }
+    $tier = 'unknown'
+    foreach ($entry in @(Get-AssessEntryList $skus)) {
+        if (-not (Test-AssessNumber $entry.Value) -or [int]$entry.Value -le 0) { continue }
+        $k = "$($entry.Key)".ToUpperInvariant()
+        if ($k -match 'E7|FRONTIER') { return 'e7' }
+        if ($k -match 'E5') { $tier = 'e5' }
+        elseif ($tier -eq 'unknown' -and $k -match 'E3|F3|SPB|BUSINESS_PREMIUM') { $tier = 'floor' }
+    }
+    return $tier
+}
+
+function Get-AssessPresetLabel {
+    param([string]$LicenseTier, [string]$InfraPosture)
+    if ($LicenseTier -eq 'floor' -and $InfraPosture -eq 'near-zero') { return 'q1-pure-near-zero' }
+    if ($LicenseTier -in @('e5', 'e7') -and $InfraPosture -eq 'near-zero') { return 'q2-e5-near-zero' }
+    if ($LicenseTier -eq 'floor' -and $InfraPosture -eq 'enterprise') { return 'q3-cost-risk-inversion' }
+    if ($LicenseTier -in @('e5', 'e7') -and $InfraPosture -eq 'enterprise') { return 'q4-full-enterprise-e5' }
+    return 'unclassified'
+}
+
+function Get-AssessStringSha256 {
+    param([string]$Text)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash($bytes)
+    } finally {
+        $sha.Dispose()
+    }
+    return ('sha256:' + ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant())
+}
+
+function Get-AvdScopedDesignAnalysis {
+    <#
+    .SYNOPSIS
+        Evaluates three observable scopes (est-*, sub-*, hp-*), coverage-bounded EAR_E5, per-landing-zone
+        FOR, flat constraints.yaml rule evaluations, and deterministic trackFingerprint (ADR 0061).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][object]$Snapshot,
+        [object]$Intake,
+        [object]$DesignConstraints,
+        [object]$E5ControlState,
+        [object]$StandingCost,
+        [string]$EvaluationDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+    )
+    $estateId = "$(Get-AssessProp $Snapshot 'estate')"
+    $entra = Get-AssessProp $Snapshot 'entra'
+    $m365 = Get-AssessProp $Snapshot 'm365'
+    $subs = @(Get-AssessProp $Snapshot 'subscriptions' | Where-Object { $null -ne $_ })
+
+    $declByScope = @{}
+    foreach ($decl in @(if ($null -ne $Intake) { Get-AssessProp $Intake 'scopeDeclarations' | Where-Object { $null -ne $_ } })) {
+        $sid = "$(Get-AssessProp $decl 'scopeId')"
+        if ($sid) { $declByScope[$sid] = $decl }
+    }
+
+    $baseIsolation = if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'isolationClass')") { "$(Get-AssessProp $Intake 'isolationClass')" } else { 'standard' }
+    $baseAvailability = if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'availabilityClass')") { "$(Get-AssessProp $Intake 'availabilityClass')" } else { $null }
+    $baseLegacyAuth = if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'legacyAuthRequired')") { "$(Get-AssessProp $Intake 'legacyAuthRequired')" } else { $null }
+    $baseInfraPosture = if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'infraPosture')") { "$(Get-AssessProp $Intake 'infraPosture')" } else { 'undecided' }
+    $baseLicenseSku = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'licenseSku')" } else { '' }
+    $baseLicenseTier = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'licenseTier')" } else { '' }
+    if (-not $baseLicenseTier -or $baseLicenseTier -eq 'unknown') {
+        $baseLicenseTier = switch ($baseLicenseSku) {
+            'm365-e5' { 'e5' }
+            'm365-e7' { 'e7' }
+            { $_ -in @('m365-f1', 'm365-f3', 'm365-business-premium', 'm365-e3', 'windows-enterprise-or-vda', 'rds-cal-sa', 'per-user-access') } { 'floor' }
+            default { Get-AssessSubscribedLicenseTier -Entra $entra }
+        }
+    }
+    $baseSubs = @(if ($null -ne $Intake) { Get-AssessProp $Intake 'thirdPartySubstitutes' | Where-Object { $_ -and "$_" -ne 'none' } | ForEach-Object { "$_" } })
+    $hostAgents = @(if ($null -ne $Intake) { Get-AssessProp $Intake 'hostAgents' | Where-Object { $_ } | ForEach-Object { "$_" } })
+    $identityLane = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'identityConstraints')" } else { '' }
+
+    $getScopeVal = {
+        param([string]$ScopeId, [string]$Field, [string]$Fallback)
+        if ($declByScope.ContainsKey($ScopeId)) {
+            $v = "$(Get-AssessProp $declByScope[$ScopeId] $Field)"
+            if ($v) { return $v }
+        }
+        return $Fallback
+    }
+
+    $scopes = New-Object System.Collections.Generic.List[object]
+    $subScopes = New-Object System.Collections.Generic.List[object]
+    $hpScopes = New-Object System.Collections.Generic.List[object]
+    $isoByScope = @{}
+    $isoByScope[$estateId] = $baseIsolation
+    $subPresetSet = New-Object System.Collections.Generic.List[string]
+    $anyProvisional = $false
+    $constraintResults = New-Object System.Collections.Generic.List[object]
+
+    $estTier = & $getScopeVal $estateId 'licenseTier' $baseLicenseTier
+    $estSku = & $getScopeVal $estateId 'licenseSku' $baseLicenseSku
+    $estIso = & $getScopeVal $estateId 'isolationClass' $baseIsolation
+
+    # Per-subscription landing zone scopes (FOR computed strictly per sub-*).
+    foreach ($sub in $subs) {
+        $subId = "$(Get-AssessProp $sub 'id')"
+        if (-not $subId) { continue }
+        $subIso = & $getScopeVal $subId 'isolationClass' $baseIsolation
+        $subAvail = & $getScopeVal $subId 'availabilityClass' $baseAvailability
+        $subPosture = & $getScopeVal $subId 'infraPosture' $baseInfraPosture
+        $subTier = & $getScopeVal $subId 'licenseTier' $estTier
+        $isoByScope[$subId] = $subIso
+        $subPreset = Get-AssessPresetLabel -LicenseTier $subTier -InfraPosture $subPosture
+        if ($subPreset -ne 'unclassified' -and -not $subPresetSet.Contains($subPreset)) {
+            $subPresetSet.Add($subPreset)
+        }
+
+        $subObj = [ordered]@{
+            scopeId        = $subId
+            scopeKind      = 'sub'
+            presetLabel    = $subPreset
+            isolationClass = $subIso
+        }
+        if ($subAvail) { $subObj.availabilityClass = $subAvail }
+
+        $subStanding = 0.0
+        $subHasTelemetry = $false
+        $subHostCount = 0
+        foreach ($hp in @(Get-AssessProp $sub 'hostPools' | Where-Object { $null -ne $_ })) {
+            $ht = Get-AssessProp (Get-AssessProp $hp 'sessionHosts') 'total'
+            if (Test-AssessNumber $ht) { $subHostCount += [int]$ht }
+        }
+        $subStorage = @(Get-AssessProp $sub 'storageAccounts' | Where-Object { $null -ne $_ })
+        $subDef = Get-AssessProp $sub 'defenderPlans'
+        $subNet = Get-AssessProp $sub 'network'
+        $subLa = Get-AssessProp $sub 'logAnalytics'
+        if ($null -ne $subDef -or $null -ne $subNet -or $subStorage.Count -gt 0 -or $null -ne $subLa) {
+            $subHasTelemetry = $true
+        }
+        if ($null -ne $subDef) {
+            foreach ($entry in @(Get-AssessEntryList $subDef)) {
+                if ("$($entry.Value)" -ieq 'Standard') {
+                    if ($entry.Key -ieq 'VirtualMachines') { $subStanding += (15.00 * [Math]::Max(1, $subHostCount)) }
+                    else { $subStanding += (10.00 * [Math]::Max(1, $subStorage.Count)) }
+                }
+            }
+        }
+        $peNet = 0
+        if ($null -ne $subNet) {
+            $peRaw = Get-AssessProp $subNet 'privateEndpoints'
+            if (Test-AssessNumber $peRaw) { $peNet = [int]$peRaw }
+            elseif ($null -ne $peRaw) {
+                foreach ($entry in @(Get-AssessEntryList $peRaw)) {
+                    if (Test-AssessNumber $entry.Value) { $peNet += [int]$entry.Value }
+                }
+            }
+            $bastion = Get-AssessProp $subNet 'bastionHosts'
+            if ((Test-AssessNumber $bastion) -and [int]$bastion -gt 0) { $subStanding += (138.70 * [int]$bastion) }
+            $dr = Get-AssessProp $subNet 'defaultRoutes'
+            if ($null -ne $dr -and -not (Test-AssessNumber $dr)) {
+                foreach ($entry in @(Get-AssessEntryList $dr)) {
+                    if ($entry.Key -ieq 'VirtualAppliance' -and (Test-AssessNumber $entry.Value) -and [int]$entry.Value -gt 0) {
+                        $subStanding += 912.50
+                    }
+                }
+            }
+        }
+        $peStore = @($subStorage | Where-Object { $true -eq (Get-AssessProp $_ 'privateEndpoint') }).Count
+        $subPe = [Math]::Max($peNet, $peStore)
+        if ($subPe -gt 0) { $subStanding += (7.30 * $subPe) }
+
+        $idleUsd = if ($subHasTelemetry) { [Math]::Round($subStanding, 2) } else { $null }
+        $forRatio = $null
+        if ($null -ne $StandingCost) {
+            $scS = Get-AssessProp $StandingCost 'standingMonthlyUsd'
+            $scA = Get-AssessProp $StandingCost 'activeMonthlyUsd'
+            $scI = Get-AssessProp $StandingCost 'idleMonthlyUsd'
+            if (Test-AssessNumber $scI) { $idleUsd = [Math]::Round([double]$scI, 2) }
+            if ((Test-AssessNumber $scS) -and (Test-AssessNumber $scA)) {
+                $tot = [double]$scS + [double]$scA
+                $forRatio = if ($tot -gt 0) { [Math]::Round([double]$scS / $tot, 4) } else { 0.0 }
+            }
+        } elseif ($null -ne $idleUsd -and $idleUsd -eq 0.0) {
+            $forRatio = 0.0
+        }
+        if ($null -ne $forRatio) {
+            if ($forRatio -lt 0.0) { $forRatio = 0.0 }
+            if ($forRatio -gt 1.0) { $forRatio = 1.0 }
+        }
+        if ($subPosture -eq 'near-zero' -or $subHasTelemetry -or $null -ne $StandingCost) {
+            $subObj.fixedOverheadRatio = [ordered]@{
+                ratio          = $forRatio
+                idleMonthlyUsd = $idleUsd
+                standing       = 'prior'
+            }
+        }
+        $subScopes.Add($subObj)
+
+        # Host pool scopes under this subscription
+        foreach ($hp in @(Get-AssessProp $sub 'hostPools' | Where-Object { $null -ne $_ })) {
+            $hpId = "$(Get-AssessProp $hp 'id')"
+            if (-not $hpId) { continue }
+            $hpIso = & $getScopeVal $hpId 'isolationClass' $subIso
+            $hpAvail = & $getScopeVal $hpId 'availabilityClass' $subAvail
+            $hpLegacy = & $getScopeVal $hpId 'legacyAuthRequired' $baseLegacyAuth
+            $hpSku = & $getScopeVal $hpId 'licenseSku' $estSku
+            $isoByScope[$hpId] = $hpIso
+
+            $hpObj = [ordered]@{
+                scopeId        = $hpId
+                scopeKind      = 'hp'
+                isolationClass = $hpIso
+            }
+            if ($hpAvail) { $hpObj.availabilityClass = $hpAvail }
+            $hpScopes.Add($hpObj)
+
+            if ($null -ne $DesignConstraints) {
+                $hpSh = Get-AssessProp $hp 'sessionHosts'
+                $gpuHosts = Get-AssessProp $hpSh 'gpuHosts'
+                $gpuVendor = if ((Test-AssessNumber $gpuHosts) -and [int]$gpuHosts -gt 0) { 'nvidia' } else { 'none' }
+                $hpFacts = @{
+                    hostPlacement        = "$(Get-AssessProp $hp 'hostPlacement')"
+                    poolType             = "$(Get-AssessProp $hp 'type')".ToLowerInvariant()
+                    maxSessionLimit      = Get-AssessProp $hp 'maxSessionLimit'
+                    gpuVendor            = $gpuVendor
+                    identityLane         = $identityLane
+                    legacyAuthRequired   = $hpLegacy
+                    licenseSku           = $hpSku
+                    desktopOfficeDeployed = if ($null -ne $m365 -and $null -ne (Get-AssessProp $m365 'm365AppsSharedComputerActivation')) { [bool](Get-AssessProp $m365 'm365AppsSharedComputerActivation') } else { $null }
+                    hostAgent            = if ($hostAgents -contains 'sse-ztna-client') { 'sse-ztna-client' } elseif ($hostAgents.Count -gt 0) { $hostAgents[0] } else { $null }
+                }
+                if (-not $hpFacts.hostPlacement) { $hpFacts.hostPlacement = $null }
+                if (-not $hpFacts.identityLane) { $hpFacts.identityLane = $null }
+                if (-not $hpFacts.licenseSku) { $hpFacts.licenseSku = $null }
+                if (-not $hpFacts.legacyAuthRequired) { $hpFacts.legacyAuthRequired = $null }
+                foreach ($cr in @(Invoke-AvdConstraintTable -ConstraintRules $DesignConstraints -Facts $hpFacts -ScopeId $hpId -ScopeFilter 'hp')) {
+                    $constraintResults.Add($cr)
+                }
+            }
+        }
+
+        if ($null -ne $DesignConstraints) {
+            $laSent = if ($null -ne $subLa) { Get-AssessProp $subLa 'sentinelEnabled' } else { $null }
+            $laLake = if ($null -ne $subLa) { Get-AssessProp $subLa 'sentinelDataLakeAttached' } else { $null }
+            $laUc = if ($null -ne $subLa) { Get-AssessProp $subLa 'uncappedWorkspaces' } else { $null }
+            $misuse = ($true -eq $laLake) -or ($false -eq $laSent -and $subTier -in @('e5', 'e7') -and (Test-AssessNumber $laUc) -and [int]$laUc -gt 0)
+            $subFacts = @{
+                isolationClass              = $subIso
+                licenseTier                 = $subTier
+                infraPosture                = $subPosture
+                availabilityClass           = $subAvail
+                cloudOnlyServiceEnabled     = if ($true -eq $laLake) { $true } else { $null }
+                sentinelGrantMisuseDetected = if ($null -ne $subLa) { [bool]$misuse } else { $null }
+            }
+            foreach ($cr in @(Invoke-AvdConstraintTable -ConstraintRules $DesignConstraints -Facts $subFacts -ScopeId $subId -ScopeFilter 'sub')) {
+                $constraintResults.Add($cr)
+            }
+        }
+    }
+
+    # Tenant / Identity scope (est-*) with coverage-bounded EAR_E5
+    $estPreset = if ($subPresetSet.Count -gt 1) { 'mixed' } elseif ($subPresetSet.Count -eq 1) { $subPresetSet[0] } else { Get-AssessPresetLabel -LicenseTier $estTier -InfraPosture $baseInfraPosture }
+    $estObj = [ordered]@{
+        scopeId        = $estateId
+        scopeKind      = 'est'
+        presetLabel    = $estPreset
+        isolationClass = $estIso
+    }
+    if ($estTier -in @('e5', 'e7')) {
+        $controls = @(
+            @{ id = 'entra-p2-risk-ca'; plane = 'entra'; substituteCategory = $null }
+            @{ id = 'entra-p2-pim'; plane = 'entra'; substituteCategory = 'identity-governance' }
+            @{ id = 'mde-p2-vdi'; plane = 'intune'; substituteCategory = 'edr' }
+            @{ id = 'mdca-mde-integration'; plane = 'm365'; substituteCategory = $null }
+            @{ id = 'purview-dlp-dspm-ai'; plane = 'm365'; substituteCategory = 'dlp' }
+            @{ id = 'security-copilot-governance'; plane = 'm365'; substituteCategory = $null }
+            @{ id = 'sentinel-e5-data-grant'; plane = 'azure'; substituteCategory = 'siem' }
+        )
+        if ($estTier -eq 'e7') {
+            $controls += @(
+                @{ id = 'm365-copilot-sam'; plane = 'm365'; substituteCategory = $null }
+                @{ id = 'entra-suite-id-governance'; plane = 'entra'; substituteCategory = 'identity-governance' }
+                @{ id = 'agent-365-governance'; plane = 'm365'; substituteCategory = $null }
+            )
+        }
+        $observed = 0; $active = 0; $notApplicable = 0
+        $explicitSent = Get-AssessStep $E5ControlState 'sentinel-e5-data-grant'
+        foreach ($ctrl in $controls) {
+            if ($ctrl.substituteCategory -and ($baseSubs -contains $ctrl.substituteCategory)) { $notApplicable++; continue }
+            if ($ctrl.id -eq 'sentinel-e5-data-grant' -and $baseInfraPosture -eq 'near-zero' -and -not $explicitSent.Found) { $notApplicable++; continue }
+            if ($ctrl.plane -eq 'm365' -and "$(Get-AssessProp $Intake 'm365PlaneScope')" -eq 'not-used') { $notApplicable++; continue }
+            $override = Get-AssessStep $E5ControlState $ctrl.id
+            if ($override.Found -and $override.Value -is [bool]) {
+                $observed++
+                if ($override.Value) { $active++ }
+            }
+        }
+        $applicable = $controls.Count - $notApplicable
+        $coverage = if ($applicable -gt 0) { [Math]::Round($observed / [double]$applicable, 3) } else { $null }
+        $score = if ($applicable -gt 0 -and $observed -gt 0) { [Math]::Round($active / [double]$applicable, 3) } else { $null }
+        $insufficient = ($applicable -lt 4)
+        $isProv = ($null -ne $coverage -and $coverage -lt 0.70)
+        if ($isProv) { $anyProvisional = $true }
+        $estObj.earE5 = [ordered]@{
+            score         = $score
+            coverage      = $coverage
+            active        = [int]$active
+            applicable    = [int]$applicable
+            notApplicable = [int]$notApplicable
+            insufficient  = [bool]$insufficient
+            provisional   = [bool]$isProv
+            standing      = 'prior'
+        }
+    }
+    $scopes.Add($estObj)
+    foreach ($s in $subScopes) { $scopes.Add($s) }
+    foreach ($h in $hpScopes) { $scopes.Add($h) }
+
+    if ($null -ne $DesignConstraints) {
+        $userLicense = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'userLicense')" } else { '' }
+        $hasAddon = ($userLicense -in @('rds-cal', 'per-user-access'))
+        $estFacts = @{
+            licenseSku            = if ($estSku) { $estSku } else { $null }
+            hasWindowsClientAddOn = if ($estSku -eq 'm365-f1') { [bool]$hasAddon } else { $false }
+        }
+        foreach ($cr in @(Invoke-AvdConstraintTable -ConstraintRules $DesignConstraints -Facts $estFacts -ScopeId $estateId -ScopeFilter 'est')) {
+            $constraintResults.Add($cr)
+        }
+
+        # Cross-scope isolationEdges integrity check
+        $edges = @(Get-AssessProp $Snapshot 'isolationEdges' | Where-Object { $null -ne $_ })
+        $sharedByCleanroom = @{}
+        foreach ($edge in $edges) {
+            $a = "$(Get-AssessProp $edge 'scopeId')"
+            $b = "$(Get-AssessProp $edge 'sharedWithScopeId')"
+            $aIso = if ($isoByScope.ContainsKey($a)) { $isoByScope[$a] } else { 'standard' }
+            $bIso = if ($isoByScope.ContainsKey($b)) { $isoByScope[$b] } else { 'standard' }
+            if ($aIso -eq 'cleanroom' -and $bIso -ne 'cleanroom') { $sharedByCleanroom[$a] = $true }
+            if ($bIso -eq 'cleanroom' -and $aIso -ne 'cleanroom') { $sharedByCleanroom[$b] = $true }
+        }
+        foreach ($sid in @($isoByScope.Keys | Sort-Object)) {
+            if ($isoByScope[$sid] -eq 'cleanroom' -and $sid -ne $estateId) {
+                $xFacts = @{
+                    isolationClass             = 'cleanroom'
+                    sharesBoundaryWithStandard = [bool]$sharedByCleanroom.ContainsKey($sid)
+                }
+                foreach ($cr in @(Invoke-AvdConstraintTable -ConstraintRules $DesignConstraints -Facts $xFacts -ScopeId $sid -ScopeFilter 'cross-scope')) {
+                    $constraintResults.Add($cr)
+                }
+            }
+        }
+    }
+
+    # Deterministic trackFingerprint over sorted resolved scope vectors + active unexpired waivers.
+    $fpScopes = @($scopes | Sort-Object { $_.scopeId } | ForEach-Object {
+        [ordered]@{
+            scopeId           = $_.scopeId
+            scopeKind         = $_.scopeKind
+            presetLabel       = if ($_.Contains('presetLabel')) { $_.presetLabel } else { '' }
+            isolationClass    = if ($_.Contains('isolationClass')) { $_.isolationClass } else { '' }
+            availabilityClass = if ($_.Contains('availabilityClass')) { $_.availabilityClass } else { '' }
+        }
+    })
+    $fpWaivers = @(if ($null -ne $Intake) {
+        Get-AssessProp $Intake 'waivers' | Where-Object { $null -ne $_ } | Where-Object {
+            Test-AssessWaiverActive -Intake $Intake -CheckId "$(Get-AssessProp $_ 'checkId')" -EvaluationDate $EvaluationDate
+        } | Sort-Object { "$(Get-AssessProp $_ 'checkId')|$(Get-AssessProp $_ 'scopeId')" } | ForEach-Object {
+            [ordered]@{
+                checkId      = "$(Get-AssessProp $_ 'checkId')"
+                scopeId      = "$(Get-AssessProp $_ 'scopeId')"
+                reasonCode   = "$(Get-AssessProp $_ 'reasonCode')"
+                evidenceHash = "$(Get-AssessProp $_ 'evidenceHash')"
+            }
+        }
+    })
+    $fpPayload = ([ordered]@{ scopes = $fpScopes; waivers = $fpWaivers }) | ConvertTo-Json -Depth 8 -Compress
+    $fingerprint = Get-AssessStringSha256 -Text $fpPayload
+
+    return [ordered]@{
+        designScopes      = $scopes.ToArray()
+        constraintResults = $constraintResults.ToArray()
+        trackFingerprint  = $fingerprint
+        provisional       = [bool]$anyProvisional
+    }
+}
+
 function Get-AvdAssessment {
     <#
     .SYNOPSIS
@@ -851,6 +1387,7 @@ function Get-AvdAssessment {
         [Parameter(Mandatory = $true)][string]$SnapshotSha256,
         [object]$Intake,
         [string]$IntakeSha256,
+        [object]$DesignConstraints,
         [object]$E5ControlState,
         [object]$StandingCost,
         [Parameter(Mandatory = $true)][string]$ProducerName,
@@ -870,7 +1407,8 @@ function Get-AvdAssessment {
     if ($null -ne $Intake -and -not $IntakeSha256) { throw 'An intake needs its SHA-256.' }
     if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'estate')" -ne $estate) { throw "The intake is for another estate than the snapshot ($estate)." }
 
-    $results = @(foreach ($c in @(Get-AssessProp $Method 'checks')) { Invoke-AvdAssessCheck -Check $c -Snapshot $Snapshot -Intake $Intake -Register $Register })
+    $evalDate = $GeneratedUtc.Substring(0, 10)
+    $results = @(foreach ($c in @(Get-AssessProp $Method 'checks')) { Invoke-AvdAssessCheck -Check $c -Snapshot $Snapshot -Intake $Intake -Register $Register -EvaluationDate $evalDate })
     foreach ($r in $results) {
         foreach ($s in $r.subjects) {
             if ("$($s.id)" -cnotmatch $script:SubjectId) { throw "Refusing the report: a subject of $($r.check) has no pseudonym. Report the check ID, never the value." }
@@ -903,11 +1441,23 @@ function Get-AvdAssessment {
             $null -ne (Get-AssessProp $Intake 'licenseTier') -or
             $null -ne (Get-AssessProp $Intake 'licenseSku') -or
             $null -ne (Get-AssessProp $Intake 'infraPosture') -or
-            $null -ne (Get-AssessProp $Intake 'thirdPartySubstitutes')
+            $null -ne (Get-AssessProp $Intake 'thirdPartySubstitutes') -or
+            $null -ne (Get-AssessProp $Intake 'isolationClass') -or
+            $null -ne (Get-AssessProp $Intake 'availabilityClass') -or
+            $null -ne (Get-AssessProp $Intake 'legacyAuthRequired') -or
+            $null -ne (Get-AssessProp $Intake 'scopeDeclarations') -or
+            $null -ne (Get-AssessProp $Intake 'waivers')
         ))
     )
     if ($hasDesignTrackInput) {
         $report.designTrack = Get-AvdDesignTrack -Snapshot $Snapshot -Intake $Intake -E5ControlState $E5ControlState -StandingCost $StandingCost
+        $scoped = Get-AvdScopedDesignAnalysis -Snapshot $Snapshot -Intake $Intake -DesignConstraints $DesignConstraints -E5ControlState $E5ControlState -StandingCost $StandingCost -EvaluationDate $evalDate
+        $report.designScopes = $scoped.designScopes
+        $report.trackFingerprint = $scoped.trackFingerprint
+        $report.provisional = $scoped.provisional
+        if ($null -ne $DesignConstraints) {
+            $report.constraintResults = $scoped.constraintResults
+        }
     }
     return $report
 }
@@ -1088,4 +1638,4 @@ function Compare-AvdAssessment {
     }
 }
 
-Export-ModuleMember -Function Invoke-AvdAssessCheck, Get-AvdAssessScore, Get-AvdAssessPlaneScore, Get-AvdAssessDecision, Get-AvdDesignTrack, Get-AvdAssessment, Compare-AvdAssessment
+Export-ModuleMember -Function Invoke-AvdAssessCheck, Get-AvdAssessScore, Get-AvdAssessPlaneScore, Get-AvdAssessDecision, Get-AvdDesignTrack, Invoke-AvdConstraintTable, Get-AvdScopedDesignAnalysis, Get-AvdAssessment, Compare-AvdAssessment

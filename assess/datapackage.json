@@ -2,8 +2,8 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "5.0.0",
-  "created": "2026-12-22T19:21:24-06:00",
+  "version": "5.1.0",
+  "created": "2026-12-22T23:11:48-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft.",
   "licenses": [
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "8102cb1ebf359127fdbc94644c780f85049fb5f9",
-    "tag": "v5.0.0",
+    "commit": "f6be4221dbf7ec4bcbacae2c18d26cfacdb47452",
+    "tag": "v5.1.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -418,8 +418,8 @@
       "path": "contracts/fact-register.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 100614,
-      "hash": "sha256:846a82047d54ccd63c628c1459ddd3af86a15cf4716066de202022f9e3103ad0",
+      "bytes": 102748,
+      "hash": "sha256:e2acf588468472eb3a8717bd408b43c0f3b0c510dbda7bbcbea8e9621cafa884",
       "schemaString": "avd-fact-register/v1",
       "jsonSchema": "contracts/schemas/fact-register.schema.json",
       "idPaths": [
@@ -479,8 +479,8 @@
       "path": "contracts/schemas/assess-map.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 9711,
-      "hash": "sha256:174dea4f4e8818b0d866c0d89f9f9b827cf0b9402d744f75cf6140217b98fe13"
+      "bytes": 11565,
+      "hash": "sha256:15ca0d802d488480ba3c67dd3b7e55e9d93c0ad4ef93d3effc0754eb9c99f144"
     },
     {
       "name": "schema-assess-method",
@@ -519,8 +519,8 @@
       "path": "contracts/schemas/assessment.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 9112,
-      "hash": "sha256:d53f7753a448756f51e15319da6edc8a87bd212e7e64fd549c65f20005e09b4d"
+      "bytes": 12434,
+      "hash": "sha256:6b296d842ad31f6c38609c631ce66f290e309d292292609b7c023dffc491fcf7"
     },
     {
       "name": "schema-benchmark-result",
@@ -559,8 +559,8 @@
       "path": "contracts/schemas/current-state-facts.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 36082,
-      "hash": "sha256:aeb17764ff14b88371e0edd5d39d4cd9685657a152220b97850e4d45204ba8f5"
+      "bytes": 37122,
+      "hash": "sha256:c1aa74844de2139e055357f30e19c6a841f15a6494732cf750636b22a67695b8"
     },
     {
       "name": "schema-deployment-landscape",
@@ -639,8 +639,8 @@
       "path": "contracts/schemas/intake.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 16318,
-      "hash": "sha256:0a85501d2042e428cfdbeec912273960a2005f6ab94a29b6adcc5a1142a2f4a9"
+      "bytes": 19904,
+      "hash": "sha256:a55339a00aff958d5bdcb80e3994d6ba5a7989e9d709dd3060424d89b7389845"
     },
     {
       "name": "schema-measured-usage",
@@ -879,8 +879,8 @@
       "path": "gaps/design-tracks.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 5010,
-      "hash": "sha256:1955cb67666997a953469aafc4469f8e3a0f7be0f8c366f24403291aa2141db4"
+      "bytes": 4993,
+      "hash": "sha256:2d7cf63798655e0c01461c1f68bcca4bec8592162b5d64759fd63f1a4ce786ea"
     },
     {
       "name": "gap-desktop-devops-scope",
@@ -1223,8 +1223,8 @@
       "path": "index.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 514798,
-      "hash": "sha256:f575090ce4b674dd2ee3cc321ffce1f0831ad0bfdecd78ce1e0d926c161d8a45",
+      "bytes": 521160,
+      "hash": "sha256:c54c0a375ee8567120328cedd8cb1d2739038465bdb37c15d5a93d5522ad8f8d",
       "schemaString": "avd-assess-index/v1",
       "jsonSchema": "contracts/schemas/assess-index.schema.json",
       "idPaths": [
@@ -1247,8 +1247,8 @@
       "path": "map.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 327285,
-      "hash": "sha256:2edc5c38db907ffddbe1168417968e371bdd6b91a95fe1b9d651b2cd8a23e9cf",
+      "bytes": 340678,
+      "hash": "sha256:d4a2cfef9b8abb1c84d12c83884edd9027e2a38d39a43c69fa17f573116b41f9",
       "schemaString": "avd-assess-map/v1",
       "jsonSchema": "contracts/schemas/assess-map.schema.json",
       "idPaths": [
@@ -1261,7 +1261,8 @@
         "/designTracks/quadrants/*/id",
         "/designTracks/traps/*/id",
         "/designTracks/priors/*/id",
-        "/designTracks/e5Controls/*/id"
+        "/designTracks/e5Controls/*/id",
+        "/designConstraints/rules/*/id"
       ]
     },
     {
@@ -1306,8 +1307,8 @@
       "path": "methods/design-tracks.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 4647,
-      "hash": "sha256:61713bbee323cabb56b00787d56646e5cefecf78e51808567dc3493f254784cc"
+      "bytes": 6553,
+      "hash": "sha256:9d007ce37b21c73d6109575222baa9bf3742cf7b37b7aa40375671a02d6baa8a"
     },
     {
       "name": "method-desktop-devops",

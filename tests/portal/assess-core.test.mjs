@@ -587,3 +587,58 @@ test('supports optional C19 design-track intake fields and passes through C21 de
   assert.equal(parsed.error, '');
   assert.deepEqual(parsed.assessment.designTrack, v2.designTrack);
 });
+
+test('supports ADR 0061 C19 intent/waivers and passes through C21 scoped fields', () => {
+  const valid = core.buildIntake({
+    ...answers,
+    isolationClass: 'cleanroom',
+    availabilityClass: 'standard-business',
+    legacyAuthRequired: 'entra-kerberos-only',
+    waivers: [{
+      checkId: 'asm-files-private-endpoint',
+      scopeId: 'sub-1a2b3c4d',
+      reasonCode: 'third-party-equivalent',
+      compensatingControlClass: 'service-endpoints-default-deny',
+      approverRole: 'security-architect',
+      expiryDays: 90,
+      approvedOn: '2026-12-22',
+      evidenceHash: 'sha256:' + 'a'.repeat(64)
+    }]
+  });
+  assert.deepEqual(valid.errors, []);
+  assert.equal(valid.intake.isolationClass, 'cleanroom');
+  assert.equal(valid.intake.waivers.length, 1);
+
+  const badWaiver = core.buildIntake({
+    ...answers,
+    isolationClass: 'airgap-freeform',
+    waivers: [{
+      checkId: 'asm-files-private-endpoint',
+      scopeId: 'sub-1a2b3c4d',
+      reasonCode: 'accepted-risk',
+      approverRole: 'risk-owner',
+      expiryDays: 45,
+      approvedOn: '2026-12-22',
+      evidenceHash: 'not-a-hash'
+    }]
+  });
+  assert.equal(badWaiver.intake, null);
+  assert.ok(badWaiver.errors.some((e) => e.field === 'isolationClass'));
+  assert.ok(badWaiver.errors.some((e) => e.field === 'waivers'));
+
+  const baseDoc = JSON.parse(read('tests/portal/fixtures/assessment.json'));
+  const v2 = {
+    ...baseDoc,
+    schema: 'avd-assessment/v2',
+    trackFingerprint: 'sha256:' + 'b'.repeat(64),
+    provisional: true,
+    designScopes: [{ scopeId: 'est-0a1b2c3d', scopeKind: 'est', presetLabel: 'mixed' }],
+    constraintResults: [{ ruleId: 'q3-cost-risk-inversion', scopeId: 'sub-1a2b3c4d', class: 'tension', outcome: 'conditional', waivable: true }]
+  };
+  const parsed = core.parseAssessment(JSON.stringify(v2));
+  assert.equal(parsed.error, '');
+  assert.equal(parsed.assessment.trackFingerprint, v2.trackFingerprint);
+  assert.equal(parsed.assessment.provisional, true);
+  assert.deepEqual(parsed.assessment.designScopes, v2.designScopes);
+  assert.deepEqual(parsed.assessment.constraintResults, v2.constraintResults);
+});

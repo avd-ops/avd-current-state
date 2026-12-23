@@ -269,6 +269,65 @@
         "localSmbShareReady": { "type": "boolean" }
       }
     },
+    "isolationClass": {
+      "description": "Fact intake.isolationClass (optional). Catalog selector and environment gate for isolation and sovereignty boundaries (ADR 0061).",
+      "enum": ["standard", "regulated-itar-cui", "sovereign-usgov", "cleanroom", "sovereign-enclave"]
+    },
+    "availabilityClass": {
+      "description": "Fact intake.availabilityClass (optional). Declared RPO/RTO recovery band for availability vs. standing-cost trade-off checks (ADR 0061).",
+      "enum": ["best-effort", "standard-business", "mission-critical-sub-hour", "multi-region-active"]
+    },
+    "legacyAuthRequired": {
+      "description": "Fact intake.legacyAuthRequired (optional). Unobservable app authentication requirement for Entra-only feasibility checks (ADR 0061).",
+      "enum": ["none", "entra-kerberos-only", "ad-ds-ntlm-ldap", "unknown"]
+    },
+    "scopeDeclarations": {
+      "description": "Fact intake.scopeDeclarations (optional). Per-scope intent overrides bound to discovered est-*, sub-*, or hp-* pseudonyms (ADR 0061).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["scopeId"],
+        "additionalProperties": false,
+        "properties": {
+          "scopeId": { "type": "string", "pattern": "^(est|sub|hp)-[0-9a-f]{8}$" },
+          "isolationClass": { "enum": ["standard", "regulated-itar-cui", "sovereign-usgov", "cleanroom", "sovereign-enclave"] },
+          "availabilityClass": { "enum": ["best-effort", "standard-business", "mission-critical-sub-hour", "multi-region-active"] },
+          "legacyAuthRequired": { "enum": ["none", "entra-kerberos-only", "ad-ds-ntlm-ldap", "unknown"] },
+          "infraPosture": { "enum": ["near-zero", "enterprise", "undecided"] },
+          "licenseTier": { "enum": ["floor", "e5", "e7", "unknown"] },
+          "licenseSku": { "enum": ["m365-f1", "m365-f3", "m365-business-premium", "m365-e3", "m365-e5", "m365-e7", "windows-enterprise-or-vda", "rds-cal-sa", "per-user-access", "mixed", "unknown"] },
+          "thirdPartySubstitutes": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "enum": ["siem", "edr", "dlp", "identity-governance", "alert-paging", "none"] },
+            "anyOf": [
+              { "maxItems": 1 },
+              { "items": { "not": { "const": "none" } } }
+            ]
+          }
+        }
+      }
+    },
+    "waivers": {
+      "description": "Fact intake.waivers (optional). Zero-free-text, expiring attestations referencing a salted SHA-256 hash of a local private note (ADR 0061).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["checkId", "scopeId", "reasonCode", "approverRole", "expiryDays", "approvedOn", "evidenceHash"],
+        "additionalProperties": false,
+        "properties": {
+          "checkId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,60}$" },
+          "scopeId": { "type": "string", "pattern": "^(est|sub|hp)-[0-9a-f]{8}$" },
+          "reasonCode": { "enum": ["regulatory-boundary", "third-party-equivalent", "product-unsupported", "accepted-risk", "transitional"] },
+          "compensatingControlClass": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,50}$" },
+          "approverRole": { "enum": ["security-architect", "cloud-platform-lead", "compliance-officer", "risk-owner"] },
+          "expiryDays": { "enum": [30, 90, 180, 365] },
+          "approvedOn": { "type": "string", "format": "date" },
+          "evidenceHash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+        }
+      }
+    },
     "extensions": {
       "type": "object",
       "description": "Optional, for upper layers only, keyed by namespace (contracts/README.md rule 1). A foundation reader ignores it.",

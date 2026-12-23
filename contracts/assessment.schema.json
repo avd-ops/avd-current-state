@@ -81,7 +81,7 @@
           "check": { "type": "string", "pattern": "^asm-[a-z0-9-]{3,60}$" },
           "plane": { "$ref": "#/$defs/plane" },
           "outcome": { "$ref": "#/$defs/outcome" },
-          "reason": { "enum": ["unsupported-in-cloud", "not-in-scope", "no-subjects", "azure-local-host", "not-applicable-track", "substituted-third-party"] },
+          "reason": { "enum": ["unsupported-in-cloud", "not-in-scope", "no-subjects", "azure-local-host", "not-applicable-track", "substituted-third-party", "not-applicable-structural", "not-applicable-declared", "satisfied-by-alternate", "waived"] },
           "facts": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/factId" }, "description": "The check's facts that the inputs actually had" },
           "subjects": {
             "type": "array",
@@ -173,6 +173,71 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,50}$" }
+        }
+      }
+    },
+    "trackFingerprint": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "SHA-256 hash of sorted resolved scope vectors and active waivers to surface track-switching drift between runs (ADR 0061)."
+    },
+    "provisional": {
+      "type": "boolean",
+      "description": "True when one or more evaluated metrics fall below their coverage floor (ADR 0061)."
+    },
+    "designScopes": {
+      "type": "array",
+      "description": "Optional per-scope design evaluation summaries across est-*, sub-*, and hp-* scopes (ADR 0061).",
+      "items": {
+        "type": "object",
+        "required": ["scopeId", "scopeKind"],
+        "additionalProperties": false,
+        "properties": {
+          "scopeId": { "type": "string", "pattern": "^(est|sub|hp)-[0-9a-f]{8}$" },
+          "scopeKind": { "enum": ["est", "sub", "hp"] },
+          "presetLabel": { "enum": ["q1-pure-near-zero", "q2-e5-near-zero", "q3-cost-risk-inversion", "q4-full-enterprise-e5", "mixed", "unclassified"] },
+          "isolationClass": { "enum": ["standard", "regulated-itar-cui", "sovereign-usgov", "cleanroom", "sovereign-enclave"] },
+          "availabilityClass": { "enum": ["best-effort", "standard-business", "mission-critical-sub-hour", "multi-region-active"] },
+          "earE5": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+              "coverage": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+              "active": { "type": "integer", "minimum": 0 },
+              "applicable": { "type": "integer", "minimum": 0 },
+              "notApplicable": { "type": "integer", "minimum": 0 },
+              "insufficient": { "type": "boolean" },
+              "provisional": { "type": "boolean" },
+              "standing": { "enum": ["prior", "candidate", "gold"] }
+            }
+          },
+          "fixedOverheadRatio": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ratio": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+              "idleMonthlyUsd": { "type": ["number", "null"], "minimum": 0 },
+              "standing": { "enum": ["prior", "candidate", "gold"] }
+            }
+          }
+        }
+      }
+    },
+    "constraintResults": {
+      "type": "array",
+      "description": "Optional flat constraint rule evaluation outputs from constraints.yaml (ADR 0061).",
+      "items": {
+        "type": "object",
+        "required": ["ruleId", "scopeId", "class", "outcome", "waivable"],
+        "additionalProperties": false,
+        "properties": {
+          "ruleId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,60}$" },
+          "scopeId": { "type": "string", "pattern": "^(est|sub|hp)-[0-9a-f]{8}$" },
+          "class": { "enum": ["infeasible", "ineligible", "tension"] },
+          "outcome": { "enum": ["blocked", "conditional", "unresolved", "allowed"] },
+          "waivable": { "type": "boolean" },
+          "resolutions": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,50}$" } }
         }
       }
     }
