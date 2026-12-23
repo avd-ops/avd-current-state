@@ -539,3 +539,51 @@ test('builds as-is architecture diagram model, Mermaid, Draw.io XML, SVG, and pl
   assert.match(md, /## Remediation architecture diagram/);
   assert.match(md, /```mermaid\nflowchart LR\n  EST\["Estate est-0a1b2c3d \(5 planned\)"\]/);
 });
+
+test('supports optional C19 design-track intake fields and passes through C21 designTrack summary', () => {
+  const valid = core.buildIntake({
+    ...answers,
+    licenseTier: 'e5',
+    licenseSku: 'm365-e5',
+    infraPosture: 'near-zero',
+    thirdPartySubstitutes: ['siem', 'edr']
+  });
+  assert.deepEqual(valid.errors, []);
+  assert.equal(valid.intake.licenseTier, 'e5');
+  assert.equal(valid.intake.licenseSku, 'm365-e5');
+  assert.equal(valid.intake.infraPosture, 'near-zero');
+  assert.deepEqual(valid.intake.thirdPartySubstitutes, ['siem', 'edr']);
+
+  const noneOnly = core.buildIntake({ ...answers, thirdPartySubstitutes: ['none'] });
+  assert.deepEqual(noneOnly.errors, []);
+  assert.deepEqual(noneOnly.intake.thirdPartySubstitutes, ['none']);
+
+  const bad = core.buildIntake({
+    ...answers,
+    licenseTier: 'e9',
+    licenseSku: 'm365-pro',
+    infraPosture: 'hybrid',
+    thirdPartySubstitutes: ['none', 'siem']
+  });
+  assert.equal(bad.intake, null);
+  for (const f of ['licenseTier', 'licenseSku', 'infraPosture', 'thirdPartySubstitutes']) {
+    assert.ok(bad.errors.some((e) => e.field === f), f);
+  }
+
+  const baseDoc = JSON.parse(read('tests/portal/fixtures/assessment.json'));
+  const v2 = {
+    ...baseDoc,
+    schema: 'avd-assessment/v2',
+    designTrack: {
+      quadrant: 'q2-e5-near-zero',
+      licenseTier: 'e5',
+      infraPosture: 'near-zero',
+      earE5: { score: 0.833, active: 5, applicable: 6, notApplicable: 1, standing: 'prior' },
+      fixedOverheadRatio: { ratio: 0.02, idleMonthlyUsd: 0.5, standing: 'prior' },
+      trapsTriggered: []
+    }
+  };
+  const parsed = core.parseAssessment(JSON.stringify(v2));
+  assert.equal(parsed.error, '');
+  assert.deepEqual(parsed.assessment.designTrack, v2.designTrack);
+});

@@ -268,6 +268,24 @@ function Invoke-AvdAssessCheck {
         return $row
     }
 
+    $infraPosture = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'infraPosture')" } else { '' }
+    $licenseSku = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'licenseSku')" } else { '' }
+    $m365Snap = Get-AssessProp $Snapshot 'm365'
+    $trackInapplicable = (
+        ($infraPosture -eq 'near-zero' -and $checkId -eq 'asm-defender-servers') -or
+        ($infraPosture -eq 'near-zero' -and $checkId -eq 'asm-files-private-endpoint' -and $targetCloud -ne 'usgov' -and $targetProfile -notin @('itar-cui', 'itar_cui', 'cmmc-l2')) -or
+        ($licenseSku -eq 'm365-f3' -and $checkId -eq 'asm-m365-shared-computer-activation' -and $true -ne (Get-AssessProp $m365Snap 'm365AppsSharedComputerActivation'))
+    )
+    if ($trackInapplicable) {
+        $row = [ordered]@{ check = $checkId }
+        if ($plane) { $row.plane = $plane }
+        $row.outcome = 'not-applicable'
+        $row.reason = 'not-applicable-track'
+        $row.facts = [string[]]@()
+        $row.subjects = @()
+        return $row
+    }
+
     $planesCollected = Get-AssessProp $Snapshot 'planesCollected'
     if ($plane -and $null -ne $planesCollected) {
         $planeState = Get-AssessProp $planesCollected $plane
@@ -453,10 +471,370 @@ function Get-AvdAssessDecision {
     }
 }
 
+function Get-AssessEntryList {
+    # StrictMode-safe (Key, Value) iteration over IDictionary or PSCustomObject.
+    param([object]$InputObject)
+    if ($null -eq $InputObject) { return @() }
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        return @($InputObject.Keys | ForEach-Object { [pscustomobject]@{ Key = "$_"; Value = $InputObject[$_] } })
+    }
+    if ($InputObject -is [string] -or $InputObject -is [ValueType]) { return @() }
+    return @($InputObject.PSObject.Properties | ForEach-Object { [pscustomobject]@{ Key = $_.Name; Value = $_.Value } })
+}
+
+function Get-AvdDesignTrack {
+    <#
+    .SYNOPSIS
+        Evaluates the two-axis AVD design track (licenseTier x infraPosture), EAR_E5 shelfware metric,
+        Fixed Overhead Ratio (FOR), and deterministic licensing/boundary traps (avd-assess v5.0.0
+        methods/design-tracks.md and gap:design-tracks).
+    .DESCRIPTION
+        Pure function over already-read C11 snapshot, optional C19 intake, and optional caller-supplied
+        E5 control state or standing-cost ledger summaries. Emits a C21 designTrack object strictly
+        conforming to contracts/assessment.schema.json (avd-assessment/v2).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][object]$Snapshot,
+        [object]$Intake,
+        [object]$E5ControlState,
+        [object]$StandingCost
+    )
+
+    $licenseSku = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'licenseSku')" } else { '' }
+    $licenseTier = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'licenseTier')" } else { '' }
+    if (-not $licenseTier -or $licenseTier -eq 'unknown') {
+        $licenseTier = switch ($licenseSku) {
+            'm365-e5' { 'e5' }
+            'm365-e7' { 'e7' }
+            { $_ -in @('m365-f1', 'm365-f3', 'm365-business-premium', 'm365-e3', 'windows-enterprise-or-vda', 'rds-cal-sa', 'per-user-access') } { 'floor' }
+            default { 'unknown' }
+        }
+    }
+
+    $infraPosture = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'infraPosture')" } else { '' }
+    if (-not $infraPosture) { $infraPosture = 'undecided' }
+    $complianceProfile = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'complianceProfile')" } else { '' }
+    $substitutes = @(if ($null -ne $Intake) {
+            Get-AssessProp $Intake 'thirdPartySubstitutes' | Where-Object { $_ -and "$_" -ne 'none' } | ForEach-Object { "$_" }
+        })
+    $hostAgents = @(if ($null -ne $Intake) {
+            Get-AssessProp $Intake 'hostAgents' | Where-Object { $_ } | ForEach-Object { "$_" }
+        })
+
+    $quadrant = if ($licenseTier -eq 'floor' -and $infraPosture -eq 'near-zero') { 'q1-pure-near-zero' }
+    elseif ($licenseTier -in @('e5', 'e7') -and $infraPosture -eq 'near-zero') { 'q2-e5-near-zero' }
+    elseif ($licenseTier -eq 'floor' -and $infraPosture -eq 'enterprise') { 'q3-cost-risk-inversion' }
+    elseif ($licenseTier -in @('e5', 'e7') -and $infraPosture -eq 'enterprise') { 'q4-full-enterprise-e5' }
+    else { 'unclassified' }
+
+    $subs = @(Get-AssessProp $Snapshot 'subscriptions' | Where-Object { $null -ne $_ })
+    $hostPools = New-Object System.Collections.Generic.List[object]
+    $hasPooledHosts = $false
+    $totalHosts = 0
+    $hasEdrMissing = $false
+    $edrMissingTotal = 0
+    $m365 = Get-AssessProp $Snapshot 'm365'
+    $entra = Get-AssessProp $Snapshot 'entra'
+
+    $laWorkspaceTotal = 0
+    $uncappedLaCount = 0
+    $maxDailyQuotaGb = $null
+    $anySentinelEnabled = $false
+    $anySentinelDisabled = $false
+    $anyDefenderPortalLinked = $false
+    $anySentinelDataLakeAttached = $false
+    $hasStandingTelemetry = $false
+    $hasStandingPaidMeter = $false
+    $estimatedStandingUsd = 0.0
+
+    foreach ($sub in $subs) {
+        $subHostCount = 0
+        $subHostPools = @(Get-AssessProp $sub 'hostPools' | Where-Object { $null -ne $_ })
+        foreach ($hp in $subHostPools) {
+            $hostPools.Add($hp)
+            if ("$(Get-AssessProp $hp 'type')" -ieq 'Pooled') { $hasPooledHosts = $true }
+            $sh = Get-AssessProp $hp 'sessionHosts'
+            $shTotal = Get-AssessProp $sh 'total'
+            if (Test-AssessNumber $shTotal) {
+                $totalHosts += [int]$shTotal
+                $subHostCount += [int]$shTotal
+            }
+            $shEdrMissing = Get-AssessProp $sh 'edrMissing'
+            if (Test-AssessNumber $shEdrMissing) {
+                $hasEdrMissing = $true
+                $edrMissingTotal += [int]$shEdrMissing
+            }
+        }
+
+        $subStorage = @(Get-AssessProp $sub 'storageAccounts' | Where-Object { $null -ne $_ })
+        $subNet = Get-AssessProp $sub 'network'
+        $subDef = Get-AssessProp $sub 'defenderPlans'
+        $subLa = Get-AssessProp $sub 'logAnalytics'
+        if ($null -ne $subDef -or $null -ne $subNet -or $subStorage.Count -gt 0 -or $null -ne $subLa) {
+            $hasStandingTelemetry = $true
+        }
+
+        if ($null -ne $subLa) {
+            $laTotal = Get-AssessProp $subLa 'total'
+            $laUc = Get-AssessProp $subLa 'uncappedWorkspaces'
+            $laDq = Get-AssessProp $subLa 'dailyQuotaGb'
+            $laSent = Get-AssessProp $subLa 'sentinelEnabled'
+            $laDefPortal = Get-AssessProp $subLa 'defenderPortalLinked'
+            $laLake = Get-AssessProp $subLa 'sentinelDataLakeAttached'
+
+            if (Test-AssessNumber $laTotal) { $laWorkspaceTotal += [int]$laTotal }
+            elseif ($null -ne $laDq -or $null -ne $laUc -or $null -ne $laSent) { $laWorkspaceTotal += 1 }
+
+            if (Test-AssessNumber $laUc) { $uncappedLaCount += [int]$laUc }
+            elseif ((Test-AssessNumber $laDq) -and [double]$laDq -lt 0) { $uncappedLaCount += 1 }
+
+            if ((Test-AssessNumber $laDq) -and [double]$laDq -ge 0) {
+                $dqVal = [double]$laDq
+                if ($null -eq $maxDailyQuotaGb -or $dqVal -gt $maxDailyQuotaGb) { $maxDailyQuotaGb = $dqVal }
+            }
+
+            if ($laSent -is [bool]) {
+                if ($laSent) { $anySentinelEnabled = $true } else { $anySentinelDisabled = $true }
+            }
+            if ($true -eq $laDefPortal) { $anyDefenderPortalLinked = $true }
+            if ($true -eq $laLake) { $anySentinelDataLakeAttached = $true }
+        }
+
+        if ($null -ne $subDef) {
+            foreach ($entry in @(Get-AssessEntryList $subDef)) {
+                if ("$($entry.Value)" -ieq 'Standard') {
+                    $hasStandingPaidMeter = $true
+                    if ($entry.Key -ieq 'VirtualMachines') {
+                        $estimatedStandingUsd += (15.00 * [Math]::Max(1, $subHostCount))
+                    } else {
+                        $estimatedStandingUsd += (10.00 * [Math]::Max(1, $subStorage.Count))
+                    }
+                }
+            }
+        }
+
+        $peCountFromNet = 0
+        if ($null -ne $subNet) {
+            $peRaw = Get-AssessProp $subNet 'privateEndpoints'
+            if ($null -ne $peRaw) {
+                if (Test-AssessNumber $peRaw) {
+                    $peCountFromNet = [int]$peRaw
+                } else {
+                    foreach ($entry in @(Get-AssessEntryList $peRaw)) {
+                        if (Test-AssessNumber $entry.Value) { $peCountFromNet += [int]$entry.Value }
+                    }
+                }
+            }
+            $bastionHosts = Get-AssessProp $subNet 'bastionHosts'
+            if ((Test-AssessNumber $bastionHosts) -and [int]$bastionHosts -gt 0) {
+                $hasStandingPaidMeter = $true
+                $estimatedStandingUsd += (138.70 * [int]$bastionHosts)
+            }
+            $defaultRoutes = Get-AssessProp $subNet 'defaultRoutes'
+            if ($null -ne $defaultRoutes -and -not (Test-AssessNumber $defaultRoutes)) {
+                foreach ($entry in @(Get-AssessEntryList $defaultRoutes)) {
+                    if ($entry.Key -ieq 'VirtualAppliance' -and (Test-AssessNumber $entry.Value) -and [int]$entry.Value -gt 0) {
+                        $hasStandingPaidMeter = $true
+                        $estimatedStandingUsd += 912.50
+                    }
+                }
+            }
+        }
+
+        $peCountFromStorage = @($subStorage | Where-Object { $true -eq (Get-AssessProp $_ 'privateEndpoint') }).Count
+        $subPeCount = [Math]::Max($peCountFromNet, $peCountFromStorage)
+        if ($subPeCount -gt 0) {
+            $hasStandingPaidMeter = $true
+            $estimatedStandingUsd += (7.30 * $subPeCount)
+        }
+    }
+
+    $traps = New-Object System.Collections.Generic.List[string]
+    $addTrap = {
+        param([string]$TrapId)
+        if ($TrapId -and -not $traps.Contains($TrapId)) { $traps.Add($TrapId) }
+    }
+
+    # 1. f1-ineligible
+    if ($licenseSku -eq 'm365-f1' -and
+        "$(Get-AssessProp $Intake 'userLicense')" -notin @('rds-cal', 'per-user-access') -and
+        ($hostPools.Count -gt 0 -or "$(Get-AssessProp $Intake 'avdScope')" -ne 'not-used')) {
+        & $addTrap 'f1-ineligible'
+    }
+    # 2. f3-desktop-apps
+    if ($licenseSku -eq 'm365-f3' -and
+        ($true -eq (Get-AssessProp $m365 'm365AppsSharedComputerActivation') -or $true -eq (Get-AssessProp $m365 'outlookCachedModeConfigured'))) {
+        & $addTrap 'f3-desktop-apps'
+    }
+    # 3. e5-sentinel-grant-misuse
+    if ($anySentinelDataLakeAttached -or
+        ($anySentinelDisabled -and $anyDefenderPortalLinked) -or
+        ($licenseTier -in @('e5', 'e7') -and $laWorkspaceTotal -gt 0 -and $anySentinelDisabled -and -not $anySentinelEnabled -and
+            ($uncappedLaCount -gt 0 -or ($null -ne $maxDailyQuotaGb -and $maxDailyQuotaGb -gt 0.05)))) {
+        & $addTrap 'e5-sentinel-grant-misuse'
+    }
+    # 4. e7-gsa-multisession
+    if (($licenseTier -eq 'e7' -or $licenseSku -eq 'm365-e7') -and $hasPooledHosts -and ($hostAgents -contains 'sse-ztna-client')) {
+        & $addTrap 'e7-gsa-multisession'
+    }
+    # 5. q3-cost-risk-inversion
+    if ($quadrant -eq 'q3-cost-risk-inversion' -and $complianceProfile -notin @('itar-cui', 'itar_cui', 'cmmc-l2')) {
+        & $addTrap 'q3-cost-risk-inversion'
+    }
+
+    $result = [ordered]@{
+        quadrant     = $quadrant
+        licenseTier  = $licenseTier
+        infraPosture = $infraPosture
+    }
+
+    # EAR_E5 (tracks.yaml v5.0.0 e5Controls)
+    if ($licenseTier -in @('e5', 'e7')) {
+        $controls = @(
+            @{ id = 'entra-p2-risk-ca'; tier = 'e5'; plane = 'entra'; substituteCategory = $null }
+            @{ id = 'entra-p2-pim'; tier = 'e5'; plane = 'entra'; substituteCategory = 'identity-governance' }
+            @{ id = 'mde-p2-vdi'; tier = 'e5'; plane = 'intune'; substituteCategory = 'edr' }
+            @{ id = 'mdca-mde-integration'; tier = 'e5'; plane = 'm365'; substituteCategory = $null }
+            @{ id = 'purview-dlp-dspm-ai'; tier = 'e5'; plane = 'm365'; substituteCategory = 'dlp' }
+            @{ id = 'security-copilot-governance'; tier = 'e5'; plane = 'm365'; substituteCategory = $null }
+            @{ id = 'sentinel-e5-data-grant'; tier = 'e5'; plane = 'azure'; substituteCategory = 'siem' }
+        )
+        if ($licenseTier -eq 'e7') {
+            $controls += @(
+                @{ id = 'm365-copilot-sam'; tier = 'e7'; plane = 'm365'; substituteCategory = $null }
+                @{ id = 'entra-suite-id-governance'; tier = 'e7'; plane = 'entra'; substituteCategory = 'identity-governance' }
+                @{ id = 'agent-365-governance'; tier = 'e7'; plane = 'm365'; substituteCategory = $null }
+            )
+        }
+
+        $active = 0
+        $applicable = 0
+        $notApplicable = 0
+        $explicitSentinel = Get-AssessStep $E5ControlState 'sentinel-e5-data-grant'
+
+        foreach ($ctrl in $controls) {
+            if ($ctrl.substituteCategory -and ($substitutes -contains $ctrl.substituteCategory)) {
+                $notApplicable++
+                continue
+            }
+            if ($ctrl.id -eq 'sentinel-e5-data-grant' -and $infraPosture -eq 'near-zero' -and -not $anySentinelEnabled -and
+                -not $traps.Contains('e5-sentinel-grant-misuse') -and -not $explicitSentinel.Found) {
+                $notApplicable++
+                continue
+            }
+            if ($ctrl.plane -eq 'm365' -and "$(Get-AssessProp $Intake 'm365PlaneScope')" -eq 'not-used') {
+                $notApplicable++
+                continue
+            }
+
+            $state = $null
+            $override = Get-AssessStep $E5ControlState $ctrl.id
+            if ($override.Found -and $override.Value -is [bool]) {
+                $state = $override.Value
+            } else {
+                switch ($ctrl.id) {
+                    'mde-p2-vdi' {
+                        if ($hasEdrMissing -and $edrMissingTotal -gt 0) { $state = $false }
+                        elseif ($hostAgents -contains 'defender-endpoint') { $state = $true }
+                        elseif ($hasEdrMissing -and $totalHosts -gt 0 -and $edrMissingTotal -eq 0 -and -not ($hostAgents -contains 'third-party-edr')) { $state = $true }
+                        elseif ($hostAgents.Count -gt 0 -and -not ($hostAgents -contains 'defender-endpoint') -and -not ($hostAgents -contains 'unknown')) { $state = $false }
+                    }
+                    'sentinel-e5-data-grant' {
+                        if ($traps.Contains('e5-sentinel-grant-misuse')) { $state = $false }
+                        elseif ($anySentinelEnabled) { $state = $true }
+                        elseif ($infraPosture -eq 'enterprise' -and $anySentinelDisabled) { $state = $false }
+                    }
+                    'entra-p2-risk-ca' {
+                        if ("$(Get-AssessProp $entra 'caAvdRequiresMfa')" -eq 'none') { $state = $false }
+                    }
+                }
+            }
+
+            if ($state -is [bool]) {
+                $applicable++
+                if ($state) { $active++ }
+            }
+        }
+
+        $earScore = if ($applicable -gt 0) { [Math]::Round($active / [double]$applicable, 3) } else { $null }
+        if ($applicable -gt 0 -and $earScore -lt 0.80) { & $addTrap 'e5-shelfware' }
+        $result.earE5 = [ordered]@{
+            score         = $earScore
+            active        = [int]$active
+            applicable    = [int]$applicable
+            notApplicable = [int]$notApplicable
+            standing      = 'prior'
+        }
+    }
+
+    # Fixed Overhead Ratio (FOR) and Near-Zero idle floor checks
+    if ($infraPosture -eq 'near-zero' -or $null -ne $StandingCost -or $hasStandingTelemetry) {
+        $idleMonthlyUsd = $null
+        $scIdle = Get-AssessProp $StandingCost 'idleMonthlyUsd'
+        $scIdleSiem = Get-AssessProp $StandingCost 'idleSiemMonthlyUsd'
+        $scIdlePaging = Get-AssessProp $StandingCost 'idlePagingMonthlyUsd'
+        $scIdleRecovery = Get-AssessProp $StandingCost 'idleRecoveryMonthlyUsd'
+
+        if (Test-AssessNumber $scIdle) {
+            $idleMonthlyUsd = [Math]::Round([double]$scIdle, 2)
+        } elseif ((Test-AssessNumber $scIdleSiem) -or (Test-AssessNumber $scIdlePaging) -or (Test-AssessNumber $scIdleRecovery)) {
+            $idleSum = 0.0
+            if (Test-AssessNumber $scIdleSiem) { $idleSum += [double]$scIdleSiem }
+            if (Test-AssessNumber $scIdlePaging) { $idleSum += [double]$scIdlePaging }
+            if (Test-AssessNumber $scIdleRecovery) { $idleSum += [double]$scIdleRecovery }
+            $idleMonthlyUsd = [Math]::Round($idleSum, 2)
+        } elseif ($hasStandingTelemetry) {
+            $idleMonthlyUsd = [Math]::Round($estimatedStandingUsd, 2)
+        }
+
+        $forRatio = $null
+        $scStanding = Get-AssessProp $StandingCost 'standingMonthlyUsd'
+        $scActive = Get-AssessProp $StandingCost 'activeMonthlyUsd'
+        $scRatio = Get-AssessProp $StandingCost 'ratio'
+        if ((Test-AssessNumber $scStanding) -and (Test-AssessNumber $scActive)) {
+            $sUsd = [double]$scStanding
+            $aUsd = [double]$scActive
+            $tot = $sUsd + $aUsd
+            $forRatio = if ($tot -gt 0) { [Math]::Round($sUsd / $tot, 4) } else { 0.0 }
+        } elseif (Test-AssessNumber $scRatio) {
+            $forRatio = [Math]::Round([double]$scRatio, 4)
+        } elseif ($null -ne $idleMonthlyUsd -and $idleMonthlyUsd -eq 0.0 -and $uncappedLaCount -eq 0) {
+            $forRatio = 0.0
+        }
+
+        if ($null -ne $forRatio) {
+            if ($forRatio -lt 0.0) { $forRatio = 0.0 }
+            if ($forRatio -gt 1.0) { $forRatio = 1.0 }
+        }
+
+        if ($infraPosture -eq 'near-zero') {
+            if ($uncappedLaCount -gt 0) { & $addTrap 'near-zero-uncapped-la' }
+            $idleFloorBreached = (
+                ((Test-AssessNumber $scIdleSiem) -and [double]$scIdleSiem -gt 1.0) -or
+                ((Test-AssessNumber $scIdlePaging) -and [double]$scIdlePaging -gt 2.0) -or
+                ((Test-AssessNumber $scIdleRecovery) -and [double]$scIdleRecovery -gt 10.0)
+            )
+            if ($hasStandingPaidMeter -or ($null -ne $forRatio -and $forRatio -gt 0.05) -or $idleFloorBreached -or ($null -ne $idleMonthlyUsd -and $idleMonthlyUsd -gt 13.0)) {
+                & $addTrap 'near-zero-standing-meter-leak'
+            }
+        }
+
+        $result.fixedOverheadRatio = [ordered]@{
+            ratio          = $forRatio
+            idleMonthlyUsd = $idleMonthlyUsd
+            standing       = 'prior'
+        }
+    }
+
+    $result.trapsTriggered = [string[]]@($traps.ToArray())
+    return $result
+}
+
 function Get-AvdAssessment {
     <#
     .SYNOPSIS
-        One C21 assessment report (avd-assessment/v1): every method check run over the snapshot and the
+        One C21 assessment report (avd-assessment/v2): every method check run over the snapshot and the
         optional intake, the pillar scores and the decisions' readiness.
     .DESCRIPTION
         Refuses to build a report that would carry anything but pseudonyms, fact IDs and outcomes: a
@@ -473,6 +851,8 @@ function Get-AvdAssessment {
         [Parameter(Mandatory = $true)][string]$SnapshotSha256,
         [object]$Intake,
         [string]$IntakeSha256,
+        [object]$E5ControlState,
+        [object]$StandingCost,
         [Parameter(Mandatory = $true)][string]$ProducerName,
         [Parameter(Mandatory = $true)][string]$ProducerVersion,
         [string]$GeneratedUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
@@ -499,7 +879,7 @@ function Get-AvdAssessment {
     $inputs = [ordered]@{ facts = [ordered]@{ generatedUtc = $factsUtc; sha256 = $SnapshotSha256.ToLowerInvariant() } }
     $inputs.intake = if ($null -ne $Intake) { [ordered]@{ answeredOn = $answeredOn; sha256 = $IntakeSha256.ToLowerInvariant() } } else { $null }
 
-    [ordered]@{
+    $report = [ordered]@{
         schema       = 'avd-assessment/v2'
         estate       = $estate
         generatedUtc = $GeneratedUtc
@@ -516,6 +896,20 @@ function Get-AvdAssessment {
         planes       = Get-AvdAssessPlaneScore -Method $Method -Result $results
         decisions    = @(Get-AvdAssessDecision -Method $Method -Snapshot $Snapshot -Intake $Intake -Register $Register)
     }
+    $hasDesignTrackInput = (
+        $null -ne $E5ControlState -or
+        $null -ne $StandingCost -or
+        ($null -ne $Intake -and (
+            $null -ne (Get-AssessProp $Intake 'licenseTier') -or
+            $null -ne (Get-AssessProp $Intake 'licenseSku') -or
+            $null -ne (Get-AssessProp $Intake 'infraPosture') -or
+            $null -ne (Get-AssessProp $Intake 'thirdPartySubstitutes')
+        ))
+    )
+    if ($hasDesignTrackInput) {
+        $report.designTrack = Get-AvdDesignTrack -Snapshot $Snapshot -Intake $Intake -E5ControlState $E5ControlState -StandingCost $StandingCost
+    }
+    return $report
 }
 
 function Test-AssessOptionalEqual {
@@ -694,4 +1088,4 @@ function Compare-AvdAssessment {
     }
 }
 
-Export-ModuleMember -Function Invoke-AvdAssessCheck, Get-AvdAssessScore, Get-AvdAssessPlaneScore, Get-AvdAssessDecision, Get-AvdAssessment, Compare-AvdAssessment
+Export-ModuleMember -Function Invoke-AvdAssessCheck, Get-AvdAssessScore, Get-AvdAssessPlaneScore, Get-AvdAssessDecision, Get-AvdDesignTrack, Get-AvdAssessment, Compare-AvdAssessment
