@@ -10,4 +10,4 @@ avd-current-state is a personal research project, not for production, provided a
 
 ## What is in scope here
 
-This repo collects and validates what an AVD and Windows 365 estate has deployed across all five control planes, emits redacted `C11` (`avd-current-state-facts/v1`) and Tier 2 `C25` (`avd-benchmark-result/v1`) snapshots, and hosts the static assessment portal. It is strictly read-only against Azure and Microsoft Graph. See [docs/threat-model.md](docs/threat-model.md) for this repo's threat model and the [security review page](https://avd-ops.dev/security.html) for the family-wide map.
+This repo collects and validates what an AVD and Windows 365 estate has deployed across all five control planes, emits redacted `C11` (`avd-current-state-facts/v1`) and Tier 2 `C25` (`avd-benchmark-result/v2`) snapshots, and hosts the static assessment portal. It is strictly read-only against Azure and Microsoft Graph. See [docs/threat-model.md](docs/threat-model.md) for this repo's threat model and the [security review page](https://avd-ops.dev/security.html) for the family-wide map.

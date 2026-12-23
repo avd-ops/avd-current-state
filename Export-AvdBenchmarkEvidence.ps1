@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     Exports collected read-only AVD Insights / Log Analytics telemetry into a redacted Contract C25
-    (avd-benchmark-result/v1) Tier 2 observational benchmark JSON bundle.
+    (avd-benchmark-result/v2) Tier 2 observational benchmark JSON bundle.
 .DESCRIPTION
     Pure, offline-testable exporter for Tier 2 observational benchmarks (avd-ops docs/benchmark-platform-spec.md).
     Reads WVDConnections, WVDConnectionNetworkData, Perf, and WVDAgentHealthStatus over a 7-to-30-day lookback
@@ -99,6 +99,24 @@ param(
 
     [Parameter(Mandatory = $false)]
     [string]$AssessCommit = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$PredicatesSha256 = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$BatchId = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$RunRecordRef = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$RawArtifactSha256 = '',
+
+    [Parameter(Mandatory = $false)]
+    [hashtable]$LifecycleAttestation = $null,
+
+    [Parameter(Mandatory = $false)]
+    [hashtable]$TelemetryIntegrity = $null,
 
     [Parameter(Mandatory = $false)]
     [switch]$PassThru
@@ -219,6 +237,12 @@ $c25 = ConvertFrom-AvdInsightsTelemetry `
     -ReferenceTime $ReferenceTime `
     -Date $Date `
     -AssessCommit $AssessCommit `
+    -PredicatesSha256 $PredicatesSha256 `
+    -BatchId $BatchId `
+    -RunRecordRef $RunRecordRef `
+    -RawArtifactSha256 $RawArtifactSha256 `
+    -LifecycleAttestation $LifecycleAttestation `
+    -TelemetryIntegrity $TelemetryIntegrity `
     -ExtraKnownNames $extraNames.ToArray()
 
 $json = $c25 | ConvertTo-Json -Depth 12

@@ -10,7 +10,7 @@ This document records the assets, trust boundaries, identities, and top threats 
 |---|---|---|
 | **Raw collector & validator evidence packages** | Operator's local output directory (`~/clouddrive` or private engagement vault) | Contains unredacted subscription IDs, resource names, Conditional Access policies, Intune profiles, and KQL rows; must never leave the operator's private environment |
 | **Pseudonymization key** | Operator's local secret (`-KeyPath` / environment variable) | Keyed HMAC-SHA256 secret used to map resource IDs to deterministic pseudonyms (`hp-3fa2c1d0`); whoever holds both the key and the resource list can reverse a pseudonym |
-| **Redacted `C11` facts & `C25` Tier 2 benchmark snapshots** | Local output JSON (`avd-current-state-facts/v1`, `avd-benchmark-result/v1`) | Shared with `avd-second-brain` and the assessment portal; must contain only counts, closed enums, public Azure SKUs/regions, banded sample counts, and keyed pseudonyms |
+| **Redacted `C11` facts & `C25` Tier 2 benchmark snapshots** | Local output JSON (`avd-current-state-facts/v1`, `avd-benchmark-result/v2`) | Shared with `avd-second-brain` and the assessment portal; must contain only counts, closed enums, public Azure SKUs/regions, banded sample counts, and keyed pseudonyms |
 | **Assessment portal state & review artifacts** | `site/portal/` (static HTML/JS in the operator's browser) | Processes intake (`C19`), assessment (`C21`), review (`C23`), and remediation plan (`C24`) JSON locally in the browser |
 
 ## 2. Trust boundaries

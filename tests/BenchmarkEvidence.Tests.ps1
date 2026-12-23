@@ -146,9 +146,11 @@ Describe 'Sample count banding (Get-AvdSampleBand)' {
 }
 
 Describe 'Percentile calculation (Get-AvdPercentileValue and Get-AvdDistribution)' {
-    It 'computes exact p10, p50, p90, p95, p99, min, and max over numeric distributions' {
+    It 'computes exact n, quantileMethod, p10, p50, p90, p95, p99, min, and max over numeric distributions' {
         $series = 1..100
         $dist = Get-AvdDistribution -Values $series -IncludeP10
+        $dist.n | Should -Be 100
+        $dist.quantileMethod | Should -Be 'exact-hf7'
         $dist.min | Should -Be 1
         $dist.p10 | Should -Be 10.9
         $dist.p50 | Should -Be 50.5
@@ -200,20 +202,25 @@ Describe 'Tier 2 Observational Benchmark Exporter (Export-AvdBenchmarkEvidence.p
         }
 
         $doc = $rawJson | ConvertFrom-Json
-        $doc.schema | Should -Be 'avd-benchmark-result/v1'
+        $doc.schema | Should -Be 'avd-benchmark-result/v2'
         $doc.id | Should -Be 'bm-20261028-insights-observational-d8sv5'
         $doc.tier | Should -Be 'observational'
         $doc.source | Should -Be 'estate'
         $doc.consent | Should -BeTrue
         $doc.profile.id | Should -Be 'insights-observational'
+        $doc.profile.predicatesSha256 | Should -Match '^[0-9a-f]{64}$'
         $doc.environment.vmSku | Should -Be 'Standard_D8s_v5'
         $doc.environment.vcpu | Should -Be 8
         $doc.environment.memoryGiB | Should -Be 32
         $doc.environment.joinType | Should -Be 'entra-joined'
         $doc.environment.sampleHostsBand | Should -Be '3-9'
         $doc.environment.sampleSessionsBand | Should -Be '10-25'
+        $doc.environment.PSObject.Properties['sampleHostsCount'] | Should -BeNullOrEmpty
+        $doc.environment.PSObject.Properties['sampleSessionsCount'] | Should -BeNullOrEmpty
 
         # Verify weekend 999ms RTT outlier was filtered out by working hours
+        $doc.metrics.rttMs.n | Should -Be 20
+        $doc.metrics.rttMs.quantileMethod | Should -Be 'exact-hf7'
         $doc.metrics.rttMs.max | Should -Be 74
         $doc.metrics.rttMs.p95 | Should -BeLessThan 150
         $doc.metrics.inputDelayMs.p95 | Should -BeLessThan 150
@@ -225,6 +232,11 @@ Describe 'Tier 2 Observational Benchmark Exporter (Export-AvdBenchmarkEvidence.p
         $doc.metrics.vhdxAttachMs.p95 | Should -BeGreaterThan 1000
         $doc.metrics.connectionFailureRatePct | Should -Be 5
         $doc.verdict.experienceGate | Should -Be 'pass'
+        foreach ($cl in @($doc.verdict.claims)) {
+            if ($cl.claim -like 'gap:*') {
+                $cl.verdict | Should -BeIn @('extends', 'insufficient', 'not-yet-tested')
+            }
+        }
 
         # Verify zero GUIDs, hostnames, usernames, domains, or IPs in the emitted C25 JSON
         $rawJson | Should -Not -Match 'contoso\.com'
@@ -234,6 +246,31 @@ Describe 'Tier 2 Observational Benchmark Exporter (Export-AvdBenchmarkEvidence.p
         $rawJson | Should -Not -Match '11111111-2222-3333-4444-555555555555'
         $rawJson | Should -Not -Match 'rg-avd-prod'
         $rawJson | Should -Not -Match 'hp-contoso-prod'
+    }
+
+    It 'emits experiment provenance for source=lab and returns insufficient when window < 168h or n < 20' {
+        $fx = New-SyntheticInsightsFixtures -RttBaseMs 28.0 -RttSpikeMs 74.0 -InputDelayBaseMs 22.0 -InputDelaySpikeMs 68.0
+        $labDoc = ConvertFrom-AvdInsightsTelemetry -Connections $fx.Connections -NetworkData $fx.NetworkData -Perf $fx.Perf -Source 'lab' -WindowDays 7 -Date '2026-10-28'
+        $labDoc.schema | Should -Be 'avd-benchmark-result/v2'
+        $labDoc.experiment.batchId | Should -Match '^[a-z0-9][a-z0-9-]{2,63}$'
+        $labDoc.experiment.runRecordRef | Should -Match '^[a-z0-9-]+@[0-9a-f]{40}#[A-Za-z0-9_-]+$'
+        $labDoc.experiment.rawArtifactSha256 | Should -Match '^[0-9a-f]{64}$'
+        $labDoc.experiment.lifecycleAttestation.tornDownClean | Should -BeFalse
+        $labDoc.environment.sampleHostsCount | Should -BeGreaterThan 0
+        $labDoc.environment.sampleSessionsCount | Should -BeGreaterThan 0
+        if (Get-Command Test-Json -ErrorAction SilentlyContinue) {
+            $labJson = $labDoc | ConvertTo-Json -Depth 12
+            $labErrs = $null
+            Test-Json -Json $labJson -SchemaFile $script:c25Schema -ErrorVariable labErrs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$labErrs"
+        }
+
+        $shortWin = ConvertFrom-AvdInsightsTelemetry -Connections $fx.Connections -NetworkData $fx.NetworkData -Perf $fx.Perf -Source 'lab' -WindowDays 1 -Date '2026-10-28'
+        $shortWin.verdict.experienceGate | Should -Be 'insufficient'
+        $rttClaim = @($shortWin.verdict.claims | Where-Object { $_.claim -eq 'ref:avd-prerequisites#rtt-under-150' })[0]
+        $rttClaim.verdict | Should -Be 'insufficient'
+
+        $smallSample = ConvertFrom-AvdInsightsTelemetry -Connections @($fx.Connections[0..2]) -NetworkData @($fx.NetworkData[0..2]) -Perf @($fx.Perf[0..4]) -Source 'lab' -WindowDays 7 -Date '2026-10-28'
+        $smallSample.verdict.experienceGate | Should -Be 'insufficient'
     }
 
     It 'evaluates experienceGate as fail when RTT p95 >= 150ms or input delay p95 >= 150ms' {

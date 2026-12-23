@@ -1,5 +1,5 @@
 # Pure, offline-testable functions for Tier 2 observational AVD Insights benchmark export (Contract C25,
-# avd-benchmark-result/v1) and C11 summary Insights fact calculation (avd-ops docs/benchmark-platform-spec.md).
+# avd-benchmark-result/v2) and C11 summary Insights fact calculation (avd-ops docs/benchmark-platform-spec.md).
 # Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
 
 Set-StrictMode -Version Latest
@@ -110,14 +110,18 @@ function Get-AvdPercentileValue {
 function Get-AvdDistribution {
     <#
     .SYNOPSIS
-    Computes a Contract C25 percentile distribution object (p50, p90, p95, p99, min, max, and optional p10).
+    Computes a Contract C25 v2 percentile distribution object (n, quantileMethod, p50, p90, p95, p99, min, max, and optional p10).
     #>
     param(
         [Parameter(Mandatory = $false)]
         [object[]]$Values = @(),
 
         [Parameter(Mandatory = $false)]
-        [switch]$IncludeP10
+        [switch]$IncludeP10,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateSet('exact-hf7', 'nearest-rank', 'kql-tdigest')]
+        [string]$QuantileMethod = 'exact-hf7'
     )
     $nums = New-Object System.Collections.Generic.List[double]
     foreach ($v in @($Values)) {
@@ -132,7 +136,10 @@ function Get-AvdDistribution {
     if ($nums.Count -eq 0) { return $null }
     $nums.Sort()
     $arr = $nums.ToArray()
-    $dist = [ordered]@{}
+    $dist = [ordered]@{
+        n              = [int]$arr.Count
+        quantileMethod = $QuantileMethod
+    }
     if ($IncludeP10) {
         $dist.p10 = Get-AvdPercentileValue -Values $arr -Percentile 10
     }
@@ -304,8 +311,8 @@ function ConvertTo-MinuteOfDay {
 function Get-AvdExperienceGate {
     <#
     .SYNOPSIS
-    Evaluates the Contract C25 experienceGate ('pass', 'warn', 'fail') against the baseline thresholds:
-    RTT p95 < 150ms and Session Input Delay p95 < 150ms.
+    Evaluates the Contract C25 v2 experienceGate ('pass', 'warn', 'fail', 'insufficient') against the baseline thresholds:
+    RTT p95 < 150ms and Session Input Delay p95 < 150ms, requiring a 168-hour observational window and >= 20 samples.
     #>
     param(
         [Parameter(Mandatory = $true)]
@@ -318,12 +325,26 @@ function Get-AvdExperienceGate {
         [double]$MaxInputDelayP95Ms = 150.0,
 
         [Parameter(Mandatory = $false)]
+        [double]$WindowHours = 168.0,
+
+        [Parameter(Mandatory = $false)]
+        [int]$MinSamples = 20,
+
+        [Parameter(Mandatory = $false)]
         [switch]$EnableWarnBand
     )
     $rttDist = Get-BenchProp $Metrics 'rttMs'
     $inputDist = Get-BenchProp $Metrics 'inputDelayMs'
     $cpuDist = Get-BenchProp $Metrics 'cpuPct'
     $failRate = Get-BenchProp $Metrics 'connectionFailureRatePct'
+
+    $rttN = if ($null -ne $rttDist) { Get-BenchProp $rttDist 'n' } else { $null }
+    $inputN = if ($null -ne $inputDist) { Get-BenchProp $inputDist 'n' } else { $null }
+    $hasEnoughRtt = ($null -ne $rttN -and [int]$rttN -ge $MinSamples)
+    $hasEnoughInput = ($null -ne $inputN -and [int]$inputN -ge $MinSamples)
+    if ($WindowHours -lt 168.0 -or (-not $hasEnoughRtt -and -not $hasEnoughInput)) {
+        return 'insufficient'
+    }
 
     $rttP95 = if ($null -ne $rttDist) { Get-BenchProp $rttDist 'p95' } else { $null }
     $inputP95 = if ($null -ne $inputDist) { Get-BenchProp $inputDist 'p95' } else { $null }
@@ -933,7 +954,7 @@ function ConvertFrom-AvdInsightsTelemetry {
     <#
     .SYNOPSIS
     Converts read-only AVD Insights / Log Analytics telemetry (WVDConnections, WVDConnectionNetworkData, Perf,
-    WVDAgentHealthStatus) into a schema-valid, strictly redacted Contract C25 (avd-benchmark-result/v1) object.
+    WVDAgentHealthStatus) into a schema-valid, strictly redacted Contract C25 (avd-benchmark-result/v2) object.
     #>
     param(
         [Parameter(Mandatory = $false)]
@@ -1011,6 +1032,24 @@ function ConvertFrom-AvdInsightsTelemetry {
         [string]$AssessCommit = '',
 
         [Parameter(Mandatory = $false)]
+        [string]$PredicatesSha256 = '',
+
+        [Parameter(Mandatory = $false)]
+        [string]$BatchId = '',
+
+        [Parameter(Mandatory = $false)]
+        [string]$RunRecordRef = '',
+
+        [Parameter(Mandatory = $false)]
+        [string]$RawArtifactSha256 = '',
+
+        [Parameter(Mandatory = $false)]
+        [hashtable]$LifecycleAttestation = $null,
+
+        [Parameter(Mandatory = $false)]
+        [hashtable]$TelemetryIntegrity = $null,
+
+        [Parameter(Mandatory = $false)]
         [string[]]$ExtraKnownNames = @()
     )
     if ($Source -eq 'estate' -and -not $Consent) {
@@ -1038,7 +1077,24 @@ function ConvertFrom-AvdInsightsTelemetry {
             $resolvedCommit = "$($pinsObj.commit)".Trim().ToLowerInvariant()
         }
         if ($resolvedCommit -notmatch '^[0-9a-f]{40}$') {
-            $resolvedCommit = 'cfcc3026b968c3c15a4150b8c7160891a138d3f0'
+            $resolvedCommit = '8102cb1ebf359127fdbc94644c780f85049fb5f9'
+        }
+    }
+
+    $resolvedPredicatesSha = "$PredicatesSha256".Trim().ToLowerInvariant()
+    if ($resolvedPredicatesSha -notmatch '^[0-9a-f]{64}$') {
+        $dpPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'assess/datapackage.json'
+        if (Test-Path -LiteralPath $dpPath) {
+            $dpObj = Get-Content -LiteralPath $dpPath -Raw | ConvertFrom-Json
+            foreach ($res in @($dpObj.resources)) {
+                if ("$($res.path)" -eq 'predicates.json' -and "$($res.hash)" -match '^sha256:([0-9a-f]{64})$') {
+                    $resolvedPredicatesSha = $Matches[1]
+                    break
+                }
+            }
+        }
+        if ($resolvedPredicatesSha -notmatch '^[0-9a-f]{64}$') {
+            $resolvedPredicatesSha = '93473a90380531bb5762beb4d05ab4db8178bbe08853388d869193e2845a5475'
         }
     }
 
@@ -1049,11 +1105,13 @@ function ConvertFrom-AvdInsightsTelemetry {
     $dateCompact = $resolvedDate -replace '-', ''
     $skuSlug = ($skuSpec.vmSku -replace '^Standard_', '' -replace '_', '').ToLowerInvariant()
     $benchId = "bm-$dateCompact-insights-observational-$skuSlug"
+    $windowHours = [int]($WindowDays * 24)
 
     $profileObj = [ordered]@{
-        id           = 'insights-observational'
-        version      = '1.0.0'
-        assessCommit = $resolvedCommit
+        id               = 'insights-observational'
+        version          = '1.0.0'
+        assessCommit     = $resolvedCommit
+        predicatesSha256 = $resolvedPredicatesSha
     }
     if ($WorkloadClass -in @('light', 'medium', 'heavy', 'power')) {
         $profileObj.workloadClass = $WorkloadClass
@@ -1067,12 +1125,16 @@ function ConvertFrom-AvdInsightsTelemetry {
         joinType           = $resolvedJoin
         sampleHostsBand    = $measured.SampleHostsBand
         sampleSessionsBand = $measured.SampleSessionsBand
-        windowHours        = [int]($WindowDays * 24)
+        windowHours        = $windowHours
     }
-    if ($ProfileStorageSku -in @('Premium_ZRS', 'Premium_LRS', 'Standard_ZRS', 'Standard_LRS', 'Standard_GZRS', 'Standard_GRS', 'ANF_Standard', 'ANF_Premium', 'ANF_Ultra', 'none')) {
+    if ($Source -in @('sandbox', 'lab')) {
+        $envObj.sampleHostsCount = [int]$measured.HostCount
+        $envObj.sampleSessionsCount = [int]$measured.SessionCount
+    }
+    if ($ProfileStorageSku -in @('Premium_ZRS', 'Premium_LRS', 'Standard_ZRS', 'Standard_LRS', 'Standard_GZRS', 'Standard_GRS', 'StandardV2_LRS', 'StandardV2_ZRS', 'PremiumV2_LRS', 'PremiumV2_ZRS', 'ANF_Standard', 'ANF_Premium', 'ANF_Ultra', 'none')) {
         $envObj.profileStorageSku = $ProfileStorageSku
     }
-    if ($ProfileAuth -in @('entra-kerberos', 'ad-ds', 'entra-ds', 'none')) {
+    if ($ProfileAuth -in @('entra-kerberos', 'entra-kerberos-cloud-only', 'entra-kerberos-hybrid', 'ad-ds', 'entra-ds', 'storage-key', 'none')) {
         $envObj.profileAuth = $ProfileAuth
     }
     if ($SmbChannelEncryption -in @('AES-128-GCM+AES-256-GCM', 'AES-256-GCM-only', 'includes-CCM', 'default', 'none')) {
@@ -1082,12 +1144,17 @@ function ConvertFrom-AvdInsightsTelemetry {
         $envObj.networkEgress = $NetworkEgress
     }
 
-    $gate = Get-AvdExperienceGate -Metrics $measured.Metrics
+    $gate = Get-AvdExperienceGate -Metrics $measured.Metrics -WindowHours $windowHours
     $claims = New-Object System.Collections.Generic.List[object]
 
     $rttDist = Get-BenchProp $measured.Metrics 'rttMs'
     if ($null -ne $rttDist) {
-        $rttVerdict = if ([double]$rttDist.p95 -lt 150.0) { 'agrees' } else { 'extends' }
+        $rttN = Get-BenchProp $rttDist 'n'
+        if ($null -eq $rttN -or [int]$rttN -lt 20 -or $windowHours -lt 168) {
+            $rttVerdict = 'insufficient'
+        } else {
+            $rttVerdict = if ([double]$rttDist.p95 -lt 150.0) { 'agrees' } else { 'extends' }
+        }
         $claims.Add([ordered]@{
             claim   = 'ref:avd-prerequisites#rtt-under-150'
             verdict = $rttVerdict
@@ -1095,7 +1162,12 @@ function ConvertFrom-AvdInsightsTelemetry {
     }
     $inDist = Get-BenchProp $measured.Metrics 'inputDelayMs'
     if ($null -ne $inDist) {
-        $inVerdict = if ([double]$inDist.p95 -lt 150.0) { 'agrees' } else { 'extends' }
+        $inN = Get-BenchProp $inDist 'n'
+        if ($null -eq $inN -or [int]$inN -lt 20 -or $windowHours -lt 168) {
+            $inVerdict = 'insufficient'
+        } else {
+            $inVerdict = if ([double]$inDist.p95 -lt 150.0) { 'agrees' } else { 'extends' }
+        }
         $claims.Add([ordered]@{
             claim   = 'ref:avd-insights-glossary#input-delay-bands'
             verdict = $inVerdict
@@ -1111,15 +1183,15 @@ function ConvertFrom-AvdInsightsTelemetry {
     }
     $claims.Add([ordered]@{
         claim   = 'gap:insights-facts'
-        verdict = 'agrees'
+        verdict = 'extends'
     })
     $claims.Add([ordered]@{
         claim   = 'gap:baseline-profile'
-        verdict = 'agrees'
+        verdict = 'extends'
     })
 
     $result = [ordered]@{
-        schema  = 'avd-benchmark-result/v1'
+        schema  = 'avd-benchmark-result/v2'
         id      = $benchId
         date    = $resolvedDate
         source  = $Source
@@ -1128,6 +1200,55 @@ function ConvertFrom-AvdInsightsTelemetry {
         $result.consent = [bool]$Consent
     }
     $result.tier        = 'observational'
+    if ($Source -in @('sandbox', 'lab')) {
+        $resolvedBatchId = "$BatchId".Trim().ToLowerInvariant()
+        if ($resolvedBatchId -notmatch '^[a-z0-9][a-z0-9-]{2,63}$') {
+            $resolvedBatchId = "lab-$dateCompact-observational"
+        }
+        $resolvedRunRef = "$RunRecordRef".Trim()
+        if ($resolvedRunRef -notmatch '^[a-z0-9-]+@[0-9a-f]{40}#[A-Za-z0-9_-]+$') {
+            $resolvedRunRef = "avd-current-state@$resolvedCommit#observational-$dateCompact"
+        }
+        $resolvedRawSha = "$RawArtifactSha256".Trim().ToLowerInvariant()
+        if ($resolvedRawSha -notmatch '^[0-9a-f]{64}$') {
+            $metricsBytes = (New-Object System.Text.UTF8Encoding $false).GetBytes(($measured.Metrics | ConvertTo-Json -Depth 10 -Compress))
+            $shaAlg = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $resolvedRawSha = ([System.BitConverter]::ToString($shaAlg.ComputeHash($metricsBytes)) -replace '-', '').ToLowerInvariant()
+            } finally {
+                $shaAlg.Dispose()
+            }
+        }
+        $resolvedLifecycle = if ($null -ne $LifecycleAttestation) {
+            [ordered]@{
+                tornDownClean      = [bool](Get-BenchProp $LifecycleAttestation 'tornDownClean' $false)
+                residualMetersZero = [bool](Get-BenchProp $LifecycleAttestation 'residualMetersZero' $false)
+                goBatchApproved    = [bool](Get-BenchProp $LifecycleAttestation 'goBatchApproved' $false)
+                tPlus3Reconciled   = [bool](Get-BenchProp $LifecycleAttestation 'tPlus3Reconciled' $false)
+            }
+        } else {
+            [ordered]@{
+                tornDownClean      = $false
+                residualMetersZero = $false
+                goBatchApproved    = $false
+                tPlus3Reconciled   = $false
+            }
+        }
+        $result.experiment = [ordered]@{
+            maturity             = 'pilot'
+            batchId              = $resolvedBatchId
+            runRecordRef         = $resolvedRunRef
+            rawArtifactSha256    = $resolvedRawSha
+            lifecycleAttestation = $resolvedLifecycle
+        }
+    }
+    if ($null -ne $TelemetryIntegrity) {
+        $result.telemetryIntegrity = [ordered]@{
+            dailyCapTruncated      = [bool](Get-BenchProp $TelemetryIntegrity 'dailyCapTruncated' $false)
+            ingestionFlushComplete = [bool](Get-BenchProp $TelemetryIntegrity 'ingestionFlushComplete' $false)
+            allLogsUsed            = [bool](Get-BenchProp $TelemetryIntegrity 'allLogsUsed' $false)
+        }
+    }
     $result.profile     = $profileObj
     $result.environment = $envObj
     $result.metrics     = $measured.Metrics
