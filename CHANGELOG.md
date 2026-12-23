@@ -4,8 +4,11 @@ All notable changes, in the format of [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## [1.4.0] - 2026-12-23
+
 ### Added
 
+- Deterministic AVD design interrogation engine Mode A (`lib/AvdInterrogation.psm1`, `tests/Interrogation.Tests.ps1`), vendored interrogation pack, pure ES module `site/interrogate/interrogate-core.mjs` with bit-identical RFC 8785 (JCS) parity to Python, SRI/WebCrypto-hardened `site/interrogate/` UI with strict CSP and volatile-only storage (`tests/portal/interrogate.test.mjs`, Gate 13), and `.mjs`/`.sha256`/`_headers` MIME mappings in `lib/AvdPortalPublish.psm1`.
 - The assessment portal's phase 4: a Report a problem button that redacts in the browser with the avd-ops portal engine's `redact.js` (engine 1.1, vendored with `site/assets/engine.lock.json`) and opens GitHub's new-issue form, and `avd_portal_publish.ps1`, which publishes your own copy of the page to Static Web Apps Free or a storage static website after checking allowed-locations policy, pins the repo and ref its commands run (`site/portal/portal-config.js`), and removes only what it made.
 - `avd_current_state_drift.ps1`, the read-only drift check (docs/drift-spec.md phase 1): compares the landing zone's last deployment with its rebuild map, attributes every change from the Resource Graph change log and the Activity Log (deployment correlation ID, reviewed automation and run-time rules, or unexplained), and writes `drift-report.md`, `drift-results.json` and `manifest.json` with exit codes 2, 1, 0. Suppression rules hide changes only while their exact digest is approved (at most 90 days), with a weekly digest. `lib/AvdDrift.psm1` (pure functions), `drift/` rules, `checks/catalog.json` with the drift checks against avd-assess's C22 schema (pinned in `checks/PINS.json`), and `samples/drift.yml` for a private repository.
 - The assessment portal's Plan stage (phase 3): from the report, the built review and the pinned method's remediation hints (`site/portal/assess-catalog.js`, kept equal to `assess/method.json`), an ordered plan of the Fix rows and every finding nobody reviewed, each citing what good is and naming the landing zone parameter or setting that changes it, or why it is manual; written as `plan.json` (avd-assess contract C24) into Cloud Shell and as `plan.md` for people.
