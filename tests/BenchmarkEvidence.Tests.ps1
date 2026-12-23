@@ -304,6 +304,21 @@ Describe 'Tier 2 Observational Benchmark Exporter (Export-AvdBenchmarkEvidence.p
         $leaksKnown = @(Find-AvdBenchmarkLeak -Node @{ field = 'host sh-avd-prod-01 metric' } -KnownNames @('sh-avd-prod-01'))
         $leaksKnown | Should -Match '^known-name at'
     }
+
+    It 'preserves valid RunRecordRef and warns when invalid non-empty RunRecordRef falls back to default' {
+        $fx = New-SyntheticInsightsFixtures
+        $validRef = 'runs@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#run-01'
+        $validWarns = $null
+        $validDoc = ConvertFrom-AvdInsightsTelemetry -Connections $fx.Connections -NetworkData $fx.NetworkData -Perf $fx.Perf -Source 'lab' -WindowDays 7 -Date '2026-10-28' -RunRecordRef $validRef -WarningVariable validWarns -WarningAction SilentlyContinue
+        $validDoc.experiment.runRecordRef | Should -Be $validRef
+        @($validWarns).Count | Should -Be 0
+
+        $invalidWarns = $null
+        $fallbackDoc = ConvertFrom-AvdInsightsTelemetry -Connections $fx.Connections -NetworkData $fx.NetworkData -Perf $fx.Perf -Source 'lab' -WindowDays 7 -Date '2026-10-28' -RunRecordRef 'bad-ref/123' -WarningVariable invalidWarns -WarningAction SilentlyContinue
+        @($invalidWarns).Count | Should -BeGreaterThan 0
+        ($invalidWarns -join ' ') | Should -Match 'bad-ref/123'
+        $fallbackDoc.experiment.runRecordRef | Should -Match '^avd-current-state@[0-9a-f]{40}#observational-20261028$'
+    }
 }
 
 Describe 'C11 Summary Insights Facts & Read-Only KQL Queries' {
