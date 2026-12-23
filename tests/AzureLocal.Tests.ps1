@@ -4,7 +4,9 @@
 BeforeAll {
     $script:root = Split-Path $PSScriptRoot -Parent
     $script:facts = Join-Path $script:root 'avd_current_state_facts.ps1'
+    $script:schema = Join-Path $script:root 'contracts/current-state-facts.schema.json'
     $script:subId = '11111111-2222-4333-8444-555555555555'
+    $script:subId2 = '22222222-3333-4444-8555-666666666666'
     $script:tenant = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 
     function Write-AzLTestJson {
@@ -86,12 +88,17 @@ Describe 'Azure Local fact collection' {
         $raw = Get-Content -LiteralPath $out -Raw
         $facts = $raw | ConvertFrom-Json
 
+        $facts.azureLocal.clusters | Should -Be 1
+        $facts.azureLocal.clustersRegistered23h2Plus | Should -Be 1
+        $facts.azureLocal.customLocations | Should -Be 1
+        $facts.azureLocal.vmInstances | Should -Be 2
+        $facts.azureLocal.connectedMachineAgentConnected | Should -Be 1
+
         $subFact = $facts.subscriptions[0]
-        $subFact.azureLocal.clusters | Should -Be 1
-        $subFact.azureLocal.clustersRegistered23h2Plus | Should -Be 1
-        $subFact.azureLocal.customLocations | Should -Be 1
-        $subFact.azureLocal.vmInstances | Should -Be 2
-        $subFact.azureLocal.connectedMachineAgentConnected | Should -Be 1
+        $subFact.PSObject.Properties.Name | Should -Not -Contain 'azureLocal'
+
+        $errs = $null
+        Test-Json -Json $raw -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
 
         $hp = $subFact.hostPools[0]
         $hp.hostPlacement | Should -Be 'azure-local'
@@ -117,7 +124,11 @@ Describe 'Azure Local fact collection' {
         $outDir = Join-Path $tmp 'out'
         $key = Join-Path $tmp 'facts.key'
         $out = & $script:facts -PackagePath $p.Package -KeyPath $key -NewKey -OutputPath $outDir 6>$null
-        $facts = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+        $raw = Get-Content -LiteralPath $out -Raw
+        $facts = $raw | ConvertFrom-Json
+
+        $errs = $null
+        Test-Json -Json $raw -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
 
         $hp = $facts.subscriptions[0].hostPools[0]
         $hp.hostPlacement | Should -Be 'mixed'
@@ -136,16 +147,87 @@ Describe 'Azure Local fact collection' {
         $outDir = Join-Path $tmp 'out'
         $key = Join-Path $tmp 'facts.key'
         $out = & $script:facts -PackagePath $p.Package -KeyPath $key -NewKey -OutputPath $outDir 6>$null
-        $facts = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+        $raw = Get-Content -LiteralPath $out -Raw
+        $facts = $raw | ConvertFrom-Json
 
+        $facts.PSObject.Properties.Name | Should -Not -Contain 'azureLocal'
         $subFact = $facts.subscriptions[0]
         $subFact.PSObject.Properties.Name | Should -Not -Contain 'azureLocal'
         $subFact.hostPools[0].PSObject.Properties.Name | Should -Not -Contain 'hostPlacement'
 
+        $errs = $null
+        Test-Json -Json $raw -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+
         Write-AzLTestJson "$($p.Sub)/rebuild/resources/microsoft.azurestackhci-clusters.json" @()
         $outDir2 = Join-Path $tmp 'out2'
         $out2 = & $script:facts -PackagePath $p.Package -KeyPath $key -OutputPath $outDir2 6>$null
-        $facts2 = Get-Content -LiteralPath $out2 -Raw | ConvertFrom-Json
+        $raw2 = Get-Content -LiteralPath $out2 -Raw
+        $facts2 = $raw2 | ConvertFrom-Json
+        $facts2.azureLocal.clusters | Should -Be 0
+        $facts2.subscriptions[0].PSObject.Properties.Name | Should -Not -Contain 'azureLocal'
         $facts2.subscriptions[0].hostPools[0].hostPlacement | Should -Be 'azure'
+
+        $errs2 = $null
+        Test-Json -Json $raw2 -SchemaFile $script:schema -ErrorVariable errs2 -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs2"
+    }
+
+    It 'aggregates Azure Local counts across multiple subscriptions at snapshot root and validates against C11 schema' {
+        $tmp = Join-Path $TestDrive 'azl-multisub'
+        $pkg = Join-Path $tmp 'avd-current-state-20261116T120000'
+        $utc = '2026-11-16T12:00:00Z'
+        Write-AzLTestJson "$pkg/manifest.json" @{
+            PackageName = 'avd-current-state-20261116T120000'
+            GeneratedUtc = $utc
+            TenantId = $script:tenant
+            SubscriptionDetails = @(
+                @{ SubscriptionName = 'Contoso Local A'; SubscriptionId = $script:subId; Status = 'Collected' },
+                @{ SubscriptionName = 'Contoso Local B'; SubscriptionId = $script:subId2; Status = 'Collected' }
+            )
+        }
+        foreach ($entry in @(
+            @{ Name = 'Contoso_Local_A'; Id = $script:subId; Clusters = 1; Cl23 = $true; CustomLocs = 1; Vms = 2; ArcConnected = 1 },
+            @{ Name = 'Contoso_Local_B'; Id = $script:subId2; Clusters = 2; Cl23 = $false; CustomLocs = 3; Vms = 4; ArcConnected = 2 }
+        )) {
+            $sub = Join-Path $pkg $entry.Name
+            foreach ($empty in @('resource-groups', 'arm-resources', 'avd-host-pools', 'avd-application-groups', 'avd-session-hosts', 'virtual-machines', 'storage-accounts', 'private-endpoints', 'virtual-networks', 'subnets', 'route-tables', 'public-ips', 'role-assignments', 'policy-assignments', 'log-analytics-workspaces', 'key-vaults')) {
+                Write-AzLTestJson "$sub/$empty.json" @()
+            }
+            $clVer = if ($entry.Cl23) { '10.0.25398.1' } else { '10.0.20348.1' }
+            $clusters = @(for ($i = 0; $i -lt $entry.Clusters; $i++) {
+                @{ id = "/subscriptions/$($entry.Id)/resourceGroups/rg-local/providers/Microsoft.AzureStackHCI/clusters/hcl-$i"; name = "hcl-$i"; properties = @{ status = 'Connected'; reportedProperties = @{ clusterVersion = $clVer } } }
+            })
+            $locs = @(for ($i = 0; $i -lt $entry.CustomLocs; $i++) {
+                @{ id = "/subscriptions/$($entry.Id)/resourceGroups/rg-local/providers/Microsoft.ExtendedLocation/customLocations/cl-$i"; name = "cl-$i" }
+            })
+            $vms = @(for ($i = 0; $i -lt $entry.Vms; $i++) {
+                @{ id = "/subscriptions/$($entry.Id)/resourceGroups/rg-local/providers/Microsoft.HybridCompute/machines/m-$i/providers/Microsoft.AzureStackHCI/virtualMachineInstances/default"; name = 'default' }
+            })
+            $arcs = @(for ($i = 0; $i -lt $entry.ArcConnected; $i++) {
+                @{ id = "/subscriptions/$($entry.Id)/resourceGroups/rg-local/providers/Microsoft.HybridCompute/machines/m-$i"; name = "m-$i"; properties = @{ status = 'Connected' } }
+            })
+            Write-AzLTestJson "$sub/rebuild/resources/microsoft.azurestackhci-clusters.json" $clusters
+            Write-AzLTestJson "$sub/rebuild/resources/microsoft.extendedlocation-customlocations.json" $locs
+            Write-AzLTestJson "$sub/rebuild/resources/microsoft.azurestackhci-virtualmachineinstances.json" $vms
+            Write-AzLTestJson "$sub/rebuild/resources/microsoft.hybridcompute-machines.json" $arcs
+        }
+
+        $outDir = Join-Path $tmp 'out'
+        $key = Join-Path $tmp 'facts.key'
+        $out = & $script:facts -PackagePath $pkg -KeyPath $key -NewKey -OutputPath $outDir 6>$null
+        $raw = Get-Content -LiteralPath $out -Raw
+        $facts = $raw | ConvertFrom-Json
+
+        $facts.subscriptions.Count | Should -Be 2
+        foreach ($sf in $facts.subscriptions) {
+            $sf.PSObject.Properties.Name | Should -Not -Contain 'azureLocal'
+        }
+        $facts.azureLocal.clusters | Should -Be 3
+        $facts.azureLocal.clustersRegistered23h2Plus | Should -Be 1
+        $facts.azureLocal.customLocations | Should -Be 4
+        $facts.azureLocal.vmInstances | Should -Be 6
+        $facts.azureLocal.connectedMachineAgentConnected | Should -Be 3
+
+        $errs = $null
+        Test-Json -Json $raw -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
     }
 }
