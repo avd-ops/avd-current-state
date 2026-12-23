@@ -2107,13 +2107,16 @@ function Read-AssessInput {
         if ($dir -eq 'assess') { $pins = $p }
     }
     $methodFile = Join-Path $PSScriptRoot 'assess/method.json'
+    $mapFile = Join-Path $PSScriptRoot 'assess/map.json'
+    $mapDoc = if (Test-Path -LiteralPath $mapFile -PathType Leaf) { Get-Content -LiteralPath $mapFile -Raw | ConvertFrom-Json } else { $null }
     $result = [ordered]@{
-        Commit       = "$($pins.commit)"
-        MethodSha256 = "$($pins.files.'method.json')"
-        Method       = Get-Content -LiteralPath $methodFile -Raw | ConvertFrom-Json
-        Register     = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'contracts/fact-register.json') -Raw | ConvertFrom-Json
-        Intake       = $null
-        IntakeSha256 = $null
+        Commit            = "$($pins.commit)"
+        MethodSha256      = "$($pins.files.'method.json')"
+        Method            = Get-Content -LiteralPath $methodFile -Raw | ConvertFrom-Json
+        DesignConstraints = Get-Prop $mapDoc 'designConstraints' $null
+        Register          = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'contracts/fact-register.json') -Raw | ConvertFrom-Json
+        Intake            = $null
+        IntakeSha256      = $null
     }
     if ($IntakeFile) {
         $intakeBytes = [System.IO.File]::ReadAllBytes($IntakeFile)
@@ -2137,7 +2140,8 @@ function Write-Assessment {
     param($AssessInput, [string]$SnapshotJson, [object]$Snapshot, [string]$Destination)
     $report = Get-AvdAssessment -Method $AssessInput.Method -MethodCommit $AssessInput.Commit -MethodSha256 $AssessInput.MethodSha256 -Register $AssessInput.Register `
         -Snapshot $Snapshot -SnapshotSha256 (Get-Sha256Hex ((New-Object System.Text.UTF8Encoding $false).GetBytes($SnapshotJson))) `
-        -Intake $AssessInput.Intake -IntakeSha256 $AssessInput.IntakeSha256 -ProducerName 'avd_current_state_facts.ps1' -ProducerVersion $script:FactsVersion
+        -Intake $AssessInput.Intake -IntakeSha256 $AssessInput.IntakeSha256 -DesignConstraints $AssessInput.DesignConstraints `
+        -ProducerName 'avd_current_state_facts.ps1' -ProducerVersion $script:FactsVersion
     $leaks = @(Find-Leak -Node $report)
     if ($leaks.Count) { throw "Refusing to write the assessment: it looks like it holds tenant data ($(($leaks | Select-Object -First 5) -join '; '))." }
     [System.IO.File]::WriteAllText($Destination, ($report | ConvertTo-Json -Depth 12), (New-Object System.Text.UTF8Encoding $false))

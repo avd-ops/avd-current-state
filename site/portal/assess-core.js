@@ -28,6 +28,15 @@
   const LICENSE_SKUS = ['m365-f1', 'm365-f3', 'm365-business-premium', 'm365-e3', 'm365-e5', 'm365-e7', 'windows-enterprise-or-vda', 'rds-cal-sa', 'per-user-access', 'mixed', 'unknown'];
   const INFRA_POSTURES = ['near-zero', 'enterprise', 'undecided'];
   const THIRD_PARTY_SUBSTITUTES = ['siem', 'edr', 'dlp', 'identity-governance', 'alert-paging', 'none'];
+  const ISOLATION_CLASSES = ['standard', 'regulated-itar-cui', 'sovereign-usgov', 'cleanroom', 'sovereign-enclave'];
+  const AVAILABILITY_CLASSES = ['best-effort', 'standard-business', 'mission-critical-sub-hour', 'multi-region-active'];
+  const LEGACY_AUTH_MODES = ['none', 'entra-kerberos-only', 'ad-ds-ntlm-ldap', 'unknown'];
+  const WAIVER_REASONS = ['regulatory-boundary', 'third-party-equivalent', 'product-unsupported', 'accepted-risk', 'transitional'];
+  const APPROVER_ROLES = ['security-architect', 'cloud-platform-lead', 'compliance-officer', 'risk-owner'];
+  const WAIVER_EXPIRY_DAYS = [30, 90, 180, 365];
+  const SCOPE_ID_RE = /^(est|sub|hp)-[0-9a-f]{8}$/;
+  const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,60}$/;
+  const HASH_RE = /^sha256:[0-9a-f]{64}$/;
   const HUBS = ['none', 'azure-hub', 'vwan', 'other'];
   const IDENTITY = ['entra-only', 'hybrid-ad', 'entra-ds', 'undecided'];
   const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -501,6 +510,55 @@
       else if (uniqSubs.length > 1 && uniqSubs.includes('none')) err('thirdPartySubstitutes', 'none stands alone in thirdPartySubstitutes.');
       else thirdPartySubstitutes = uniqSubs;
     }
+    const isolationClass = String(ans.isolationClass || '').trim();
+    if (isolationClass && !ISOLATION_CLASSES.includes(isolationClass)) err('isolationClass', 'Pick a valid isolation class.');
+    const availabilityClass = String(ans.availabilityClass || '').trim();
+    if (availabilityClass && !AVAILABILITY_CLASSES.includes(availabilityClass)) err('availabilityClass', 'Pick a valid availability class.');
+    const legacyAuthRequired = String(ans.legacyAuthRequired || '').trim();
+    if (legacyAuthRequired && !LEGACY_AUTH_MODES.includes(legacyAuthRequired)) err('legacyAuthRequired', 'Pick a valid legacy auth mode.');
+    let scopeDeclarations = null;
+    if (Array.isArray(ans.scopeDeclarations) && ans.scopeDeclarations.length) {
+      scopeDeclarations = [];
+      for (const sd of ans.scopeDeclarations) {
+        if (!sd || typeof sd !== 'object' || !SCOPE_ID_RE.test(String(sd.scopeId || ''))) {
+          err('scopeDeclarations', 'Every scope declaration needs a valid est-, sub-, or hp- scopeId.');
+          break;
+        }
+        const entry = { scopeId: sd.scopeId };
+        if (sd.isolationClass && ISOLATION_CLASSES.includes(sd.isolationClass)) entry.isolationClass = sd.isolationClass;
+        if (sd.availabilityClass && AVAILABILITY_CLASSES.includes(sd.availabilityClass)) entry.availabilityClass = sd.availabilityClass;
+        if (sd.legacyAuthRequired && LEGACY_AUTH_MODES.includes(sd.legacyAuthRequired)) entry.legacyAuthRequired = sd.legacyAuthRequired;
+        if (sd.infraPosture && INFRA_POSTURES.includes(sd.infraPosture)) entry.infraPosture = sd.infraPosture;
+        if (sd.licenseTier && LICENSE_TIERS.includes(sd.licenseTier)) entry.licenseTier = sd.licenseTier;
+        if (sd.licenseSku && LICENSE_SKUS.includes(sd.licenseSku)) entry.licenseSku = sd.licenseSku;
+        if (Array.isArray(sd.thirdPartySubstitutes) && sd.thirdPartySubstitutes.length) entry.thirdPartySubstitutes = [...new Set(sd.thirdPartySubstitutes)];
+        scopeDeclarations.push(entry);
+      }
+    }
+    let waivers = null;
+    if (Array.isArray(ans.waivers) && ans.waivers.length) {
+      waivers = [];
+      for (const w of ans.waivers) {
+        if (!w || typeof w !== 'object' || !SLUG_RE.test(String(w.checkId || '')) || !SCOPE_ID_RE.test(String(w.scopeId || '')) ||
+            !WAIVER_REASONS.includes(w.reasonCode) || !APPROVER_ROLES.includes(w.approverRole) ||
+            !WAIVER_EXPIRY_DAYS.includes(w.expiryDays) || !DATE_RE.test(String(w.approvedOn || '')) ||
+            !HASH_RE.test(String(w.evidenceHash || ''))) {
+          err('waivers', 'Every waiver needs closed-enum fields, a valid expiry bucket, date, and sha256 evidenceHash.');
+          break;
+        }
+        const copy = {
+          checkId: w.checkId,
+          scopeId: w.scopeId,
+          reasonCode: w.reasonCode,
+          approverRole: w.approverRole,
+          expiryDays: w.expiryDays,
+          approvedOn: w.approvedOn,
+          evidenceHash: w.evidenceHash
+        };
+        if (w.compensatingControlClass && SLUG_RE.test(String(w.compensatingControlClass))) copy.compensatingControlClass = w.compensatingControlClass;
+        waivers.push(copy);
+      }
+    }
     let reportedSymptoms = null;
     if (Array.isArray(ans.reportedSymptoms) && ans.reportedSymptoms.length) {
       const uniq = [...new Set(ans.reportedSymptoms)];
@@ -573,6 +631,11 @@
     if (licenseSku) intake.licenseSku = licenseSku;
     if (infraPosture) intake.infraPosture = infraPosture;
     if (thirdPartySubstitutes) intake.thirdPartySubstitutes = thirdPartySubstitutes;
+    if (isolationClass) intake.isolationClass = isolationClass;
+    if (availabilityClass) intake.availabilityClass = availabilityClass;
+    if (legacyAuthRequired) intake.legacyAuthRequired = legacyAuthRequired;
+    if (scopeDeclarations) intake.scopeDeclarations = scopeDeclarations;
+    if (waivers) intake.waivers = waivers;
     return {
       errors,
       intake
@@ -673,6 +736,10 @@
     const out = { estate: doc.estate, generatedUtc: doc.generatedUtc, methodVersion, results, counts };
     if (doc.planes && typeof doc.planes === 'object') out.planes = doc.planes;
     if (doc.designTrack && typeof doc.designTrack === 'object') out.designTrack = doc.designTrack;
+    if (Array.isArray(doc.designScopes)) out.designScopes = doc.designScopes;
+    if (Array.isArray(doc.constraintResults)) out.constraintResults = doc.constraintResults;
+    if (typeof doc.trackFingerprint === 'string' && HASH_RE.test(doc.trackFingerprint)) out.trackFingerprint = doc.trackFingerprint;
+    if (typeof doc.provisional === 'boolean') out.provisional = doc.provisional;
     return { assessment: out, error: '' };
   }
 

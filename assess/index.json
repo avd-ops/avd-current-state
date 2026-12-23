@@ -1392,6 +1392,16 @@
           "id": "local-smb-for-profiles",
           "says": "FSLogix profile containers on Azure Local use an on-premises SMB share - a clustered file server on the instance, or an external SMB share on the same network for larger deployments.",
           "kind": "guidance"
+        },
+        {
+          "id": "requires-azure-broker-not-standalone",
+          "says": "Azure Virtual Desktop on Azure Local requires a connection to the Azure-hosted AVD service for brokering connections and is not supported as a standalone or Arc-enabled service outside Azure.",
+          "kind": "published"
+        },
+        {
+          "id": "usgov-preview-no-portal",
+          "says": "Azure Virtual Desktop on Azure Local for Azure Government is in preview with HCI 23H2 or newer and does not support portal provisioning.",
+          "kind": "published"
         }
       ]
     },
@@ -3840,6 +3850,57 @@
       ]
     },
     {
+      "id": "azure-government-roadmap",
+      "title": "Microsoft Azure Government Product General Availability Roadmap",
+      "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-product-roadmap",
+      "pin": "Learn git_commit_id 9d03f21e0b8a7d0ee6a161d92f986fa2f574c924, updated_at 2026-12-04",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "governance",
+        "security-posture"
+      ],
+      "notes": "Verified live 2026-12-22 for ADR 0061 sovereign-enclave environment gate; AVD is GA in Azure Government Secret (DoD IL6), an air-gapped cloud outside public portal reach.",
+      "claims": [
+        {
+          "id": "avd-ga-gov-and-secret",
+          "says": "Azure Virtual Desktop is generally available across FedRAMP High, DoD IL4, DoD IL5 WI, and DoD IL6 in Azure Government Secret, an air-gapped cloud environment.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "azure-local-disconnected",
+      "title": "Disconnected operations for Azure Local",
+      "url": "https://learn.microsoft.com/azure/azure-local/manage/disconnected-operations-overview",
+      "pin": "Learn git_commit_id 0ea320fc9892f255325e2151664dcc41f0379cd1, updated_at 2026-11-30",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "hybrid",
+        "security-posture"
+      ],
+      "notes": "Verified live 2026-12-22 for ADR 0061 design constraint rules; disconnected operations omit Azure Virtual Desktop from supported services.",
+      "claims": [
+        {
+          "id": "supported-services-omit-avd",
+          "says": "Disconnected operations for Azure Local support Azure portal, ARM, RBAC, managed identity, Arc servers, Azure Local VMs, AKS, ACR, Key Vault, and Azure Policy, and do not include Azure Virtual Desktop.",
+          "kind": "published"
+        },
+        {
+          "id": "dedicated-management-cluster",
+          "says": "Disconnected operations require premier Azure Local hardware, an eligible agreement, approval, and a dedicated management cluster.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "azure-mcp",
       "title": "Azure MCP Server tools for Azure Virtual Desktop and server startup modes",
       "url": "https://learn.microsoft.com/azure/developer/azure-mcp-server/tools/azure-virtual-desktop",
@@ -5353,6 +5414,28 @@
         {
           "id": "self-managed-models",
           "says": "Self-managed AD DS in Azure is either a standalone cloud domain or the on-premises domain extended over VPN or ExpressRoute, with replica domain controllers in Azure.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "entra-kerberos-overview",
+      "title": "Introduction to Microsoft Entra Kerberos",
+      "url": "https://learn.microsoft.com/entra/identity/authentication/kerberos",
+      "pin": "Learn git_commit_id 3d18cfcd566ba94712878ce8b7987b470101cdf8, updated_at 2026-11-25",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "identity"
+      ],
+      "notes": "Verified live 2026-12-22 for ADR 0061 identity constraint rules; separates Entra Kerberos cloud-only workloads from legacy AD DS, NTLM, and LDAP dependencies.",
+      "claims": [
+        {
+          "id": "cloud-only-supported-workloads",
+          "says": "Cloud-only Microsoft Entra user accounts support Microsoft Entra Kerberos for Azure Files, Azure Virtual Desktop, and Azure SQL Managed Instance, distinct from legacy AD DS, NTLM, and LDAP app dependencies.",
           "kind": "published"
         }
       ]
@@ -11051,6 +11134,21 @@
       "date": "2026-10-20"
     },
     {
+      "id": "maester-v3-minimal-scope-entitlement-skips",
+      "claim": "ref:maester#readonly-entra-and-ca-whatif",
+      "verdict": "agrees",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "clouds": [
+        "commercial"
+      ],
+      "observed": "Commercial lab validation of Maester 3.0.0 (MIT core, SchemaVersion 2.1) completed in 86 seconds with MAESTER_DISABLE_TELEMETRY=1, -DisableTelemetry -SkipVersionCheck -ExcludeAffectedObjects -RedactUserIdentity AllOutputs -NonInteractive -SkipGraphConnect, and minimal read-only Microsoft Graph scopes (Policy.Read.All, Directory.Read.All). Results across 915 total tests were 54 Passed, 144 Failed, 364 Skipped, 330 NotRun, and 23 Error; skip reasons included 31 NotLicensedEntraIDP2, 2 NotLicensedEntraIDP2OrGovernance, and 1 LicensedEntraIDPremium, empirically confirming conditional entitlement reporting. In Maester 3.0.x, Install-MaesterTests is no longer required (built-in tests run from any folder), and hosts with Pester 6.x installed must import Pester 5.x before Maester.",
+      "evidence": [
+        "https://github.com/avd-ops/avd-ops/blob/8698dd33412c8e51d2f6bc5c56e0c5c471e77b6b/docs/knowledge/getting-started/near-zero-security-validation.md"
+      ],
+      "date": "2026-12-22"
+    },
+    {
       "id": "power-role-at-resource-group-scope",
       "claim": "ref:autoscale-plan#role-at-subscription",
       "verdict": "not-yet-tested",
@@ -11100,6 +11198,21 @@
         "https://github.com/avd-ops/avd-landing-zone/blob/91c7acf2924ccf3cf82458b3969c0f3fbb9db2bc/docs/design-decisions.md"
       ],
       "date": "2026-10-21"
+    },
+    {
+      "id": "prowler-azure-zero-avd-checks-commercial",
+      "claim": "ref:prowler-azure#readonly-substrate-checks",
+      "verdict": "agrees",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "clouds": [
+        "commercial"
+      ],
+      "observed": "Commercial Azure lab validation of Prowler 5.55.0 (Apache-2.0, read-only json-ocsf output) completed in 112 seconds (exit code 3, normal when FAIL findings exist) with 1,617 findings across 65 unique Azure substrate checks (575 PASS, 647 FAIL, 395 MANUAL, 0 indeterminate) covering iam (439), manual (395), entra (268), network (169), defender (146), monitor (118), keyvault (66), policy (10), and appinsights (6), and confirmed 0 Desktop Virtualization (AVD) checks. On Windows with LongPathsEnabled=0, running via uvx failed with FileNotFoundError on defender_additional_email_configured_with_a_security_contact.metadata.json due to Win32 MAX_PATH; running from a short venv succeeded cleanly.",
+      "evidence": [
+        "https://github.com/avd-ops/avd-ops/blob/8698dd33412c8e51d2f6bc5c56e0c5c471e77b6b/docs/knowledge/getting-started/near-zero-security-validation.md"
+      ],
+      "date": "2026-12-22"
     },
     {
       "id": "recovery-tiers-not-yet-tested",
@@ -11435,7 +11548,7 @@
     },
     {
       "id": "design-tracks",
-      "title": "design tracks (Near-Zero vs. E5 two-axis AVD methodology)"
+      "title": "design tracks and scoped AVD design analysis"
     },
     {
       "id": "desktop-devops-scope",

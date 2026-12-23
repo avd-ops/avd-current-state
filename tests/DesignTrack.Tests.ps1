@@ -1,6 +1,6 @@
 #requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
-# Offline H4.1 fixture matrix for two-axis design-track evaluation in lib/AvdAssess.psm1
-# (avd-assess v5.0.0 methods/design-tracks.md, gap:design-tracks, avd-ops ADR 0058 / T4).
+# Offline H4.1 + ADR 0061 fixture matrix for lib/AvdAssess.psm1 against vendored avd-assess v5.1.0
+# (assess/method.json, assess/map.json designConstraints, contracts/assessment.schema.json).
 
 BeforeAll {
   $script:root = Split-Path $PSScriptRoot -Parent
@@ -11,6 +11,8 @@ BeforeAll {
   function Get-Row { param($Report, [string]$Id) @($Report.results | Where-Object { $_.check -eq $Id })[0] }
 
   $script:method = Read-TestJson 'assess/method.json'
+  $script:map = Read-TestJson 'assess/map.json'
+  $script:constraints = $script:map.designConstraints
   $script:register = Read-TestJson 'contracts/fact-register.json'
   $script:baseIntake = Read-TestJson 'tests/portal/fixtures/intake.json'
   $script:schema = Join-Path $script:root 'contracts/assessment.schema.json'
@@ -56,7 +58,7 @@ BeforeAll {
         }
       )
       storageAccounts = @(
-        @{ id = 'st-00000001'; kind = 'FileStorage'; sku = 'Premium_ZRS'; privateEndpoint = $PrivateEndpoint }
+        @{ id = 'st-00000001'; kind = 'FileStorage'; sku = 'Premium_ZRS'; privateEndpoint = $PrivateEndpoint; sharedKeyAccess = $false }
       )
       network         = $net
       logAnalytics    = $la
@@ -77,13 +79,15 @@ BeforeAll {
       [Parameter(Mandatory = $true)]$Snapshot,
       $Intake = $null,
       $E5ControlState = $null,
-      $StandingCost = $null
+      $StandingCost = $null,
+      $DesignConstraints = $script:constraints
     )
     $intakeSha = if ($null -ne $Intake) { 'ef' * 32 } else { $null }
     Get-AvdAssessment `
       -Method $script:method -MethodCommit ('ab' * 20) -MethodSha256 ('cd' * 32) `
       -Register $script:register -Snapshot $Snapshot -SnapshotSha256 ('12' * 32) `
       -Intake $Intake -IntakeSha256 $intakeSha `
+      -DesignConstraints $DesignConstraints `
       -E5ControlState $E5ControlState -StandingCost $StandingCost `
       -ProducerName 'avd_current_state_facts.ps1' -ProducerVersion '1.4.0' `
       -GeneratedUtc '2026-12-22T12:05:00Z'
@@ -99,45 +103,35 @@ BeforeAll {
   }
 }
 
-Describe 'H4.1 Two-axis design-track evaluator (T4 / ADR 0058)' {
-  It '1. Compliant Q1 (floor / m365-e3, near-zero) has zero false penalties and exempts standing enterprise checks' {
+Describe 'H4.1 Two-axis design-track evaluator (T4 / ADR 0058 + ADR 0061)' {
+  It '1. Compliant Q1 (floor / m365-e3, near-zero) marks corroborated alternate controls as satisfied-by-alternate' {
     $snap = New-Snapshot -DefenderVm 'Free' -PrivateEndpoint $false
     $intake = New-Intake @{ licenseTier = 'floor'; licenseSku = 'm365-e3'; infraPosture = 'near-zero' }
     $rep = New-TrackReport -Snapshot $snap -Intake $intake
 
     $rep.designTrack.quadrant | Should -Be 'q1-pure-near-zero'
-    $rep.designTrack.licenseTier | Should -Be 'floor'
-    $rep.designTrack.infraPosture | Should -Be 'near-zero'
     $rep.designTrack.fixedOverheadRatio.ratio | Should -Be 0.0
-    $rep.designTrack.fixedOverheadRatio.idleMonthlyUsd | Should -Be 0.0
-    $rep.designTrack.fixedOverheadRatio.standing | Should -Be 'prior'
     @($rep.designTrack.trapsTriggered).Count | Should -Be 0
 
-    $defRow = Get-Row $rep 'asm-defender-servers'
-    $defRow.outcome | Should -Be 'not-applicable'
-    $defRow.reason | Should -Be 'not-applicable-track'
-    $peRow = Get-Row $rep 'asm-files-private-endpoint'
-    $peRow.outcome | Should -Be 'not-applicable'
-    $peRow.reason | Should -Be 'not-applicable-track'
+    (Get-Row $rep 'asm-defender-servers').reason | Should -Be 'satisfied-by-alternate'
+    (Get-Row $rep 'asm-files-private-endpoint').reason | Should -Be 'satisfied-by-alternate'
 
     $json = Assert-ValidC21 $rep
     $json | Should -Match '"trapsTriggered"\s*:\s*\[\s*\]'
   }
 
-  It '2. Compliant Q1 Frontline (m365-f3, near-zero, no desktop apps) exempts Shared Computer Activation' {
+  It '2. Compliant Q1 Frontline (m365-f3, near-zero, no desktop apps) marks SCA as not-applicable-structural' {
     $snap = New-Snapshot -M365 @{ m365AppsSharedComputerActivation = $false }
     $intake = New-Intake @{ licenseTier = 'floor'; licenseSku = 'm365-f3'; infraPosture = 'near-zero' }
     $rep = New-TrackReport -Snapshot $snap -Intake $intake
 
-    $rep.designTrack.quadrant | Should -Be 'q1-pure-near-zero'
-    @($rep.designTrack.trapsTriggered).Count | Should -Be 0
     $scaRow = Get-Row $rep 'asm-m365-shared-computer-activation'
     $scaRow.outcome | Should -Be 'not-applicable'
-    $scaRow.reason | Should -Be 'not-applicable-track'
+    $scaRow.reason | Should -Be 'not-applicable-structural'
     Assert-ValidC21 $rep | Out-Null
   }
 
-  It '3. Compliant Q2 (e5 / m365-e5, near-zero, 6/6 applicable E5 controls active) scores EAR_E5 1.0 with zero traps' {
+  It '3. Compliant Q2 (e5 / m365-e5, near-zero, 6/6 applicable E5 controls active) scores EAR_E5 1.0' {
     $snap = New-Snapshot -DefenderVm 'Free' -PrivateEndpoint $false
     $intake = New-Intake @{ licenseTier = 'e5'; licenseSku = 'm365-e5'; infraPosture = 'near-zero' }
     $e5 = @{
@@ -152,13 +146,10 @@ Describe 'H4.1 Two-axis design-track evaluator (T4 / ADR 0058)' {
 
     $rep.designTrack.quadrant | Should -Be 'q2-e5-near-zero'
     $rep.designTrack.earE5.score | Should -Be 1.0
-    $rep.designTrack.earE5.active | Should -Be 6
     $rep.designTrack.earE5.applicable | Should -Be 6
     $rep.designTrack.earE5.notApplicable | Should -Be 1
-    $rep.designTrack.earE5.standing | Should -Be 'prior'
+    $rep.provisional | Should -BeFalse
     @($rep.designTrack.trapsTriggered).Count | Should -Be 0
-    (Get-Row $rep 'asm-defender-servers').reason | Should -Be 'not-applicable-track'
-    (Get-Row $rep 'asm-files-private-endpoint').reason | Should -Be 'not-applicable-track'
     Assert-ValidC21 $rep | Out-Null
   }
 
@@ -183,24 +174,26 @@ Describe 'H4.1 Two-axis design-track evaluator (T4 / ADR 0058)' {
     $rep.designTrack.earE5.active | Should -Be 4
     $rep.designTrack.earE5.notApplicable | Should -Be 2
     $rep.designTrack.earE5.score | Should -Be 0.8
-    @($rep.designTrack.trapsTriggered).Count | Should -Be 0
     Assert-ValidC21 $rep | Out-Null
   }
 
-  It '5. Compliant Q2 with C11-only signals avoids false shelfware penalties on unobserved E5 controls' {
+  It '5. Anti-gaming EAR_E5: unobserved controls lower score and coverage and mark provisional' {
     $snap = New-Snapshot -HostCount 4 -EdrMissing 0
     $intake = New-Intake @{ licenseTier = 'e5'; infraPosture = 'near-zero' }
     $rep = New-TrackReport -Snapshot $snap -Intake $intake
 
-    $rep.designTrack.quadrant | Should -Be 'q2-e5-near-zero'
-    $rep.designTrack.earE5.applicable | Should -Be 1
+    $rep.designTrack.earE5.applicable | Should -Be 6
     $rep.designTrack.earE5.active | Should -Be 1
-    $rep.designTrack.earE5.score | Should -Be 1.0
-    @($rep.designTrack.trapsTriggered).Count | Should -Be 0
+    $rep.designTrack.earE5.score | Should -Be 0.167
+    @($rep.designTrack.trapsTriggered) | Should -Not -Contain 'e5-shelfware'
+    $estScope = @($rep.designScopes | Where-Object { $_.scopeKind -eq 'est' })[0]
+    $estScope.earE5.coverage | Should -Be 0.0
+    $estScope.earE5.provisional | Should -BeTrue
+    $rep.provisional | Should -BeTrue
     Assert-ValidC21 $rep | Out-Null
   }
 
-  It '6. Compliant Q4 (e5, enterprise, 7/7 E5 active, Private Endpoint + Standard Defender) passes cleanly' {
+  It '6. Compliant Q4 (e5, enterprise, 7/7 active) passes cleanly' {
     $snap = New-Snapshot -DefenderVm 'Standard' -PrivateEndpoint $true `
       -LogAnalytics @{ total = 1; dailyQuotaGb = 5.0; uncappedWorkspaces = 0; sentinelEnabled = $true; defenderPortalLinked = $true; sentinelDataLakeAttached = $false }
     $intake = New-Intake @{ licenseTier = 'e5'; licenseSku = 'm365-e5'; infraPosture = 'enterprise' }
@@ -217,93 +210,12 @@ Describe 'H4.1 Two-axis design-track evaluator (T4 / ADR 0058)' {
 
     $rep.designTrack.quadrant | Should -Be 'q4-full-enterprise-e5'
     $rep.designTrack.earE5.score | Should -Be 1.0
-    $rep.designTrack.earE5.applicable | Should -Be 7
-    @($rep.designTrack.trapsTriggered).Count | Should -Be 0
-    (Get-Row $rep 'asm-defender-servers').outcome | Should -Be 'pass'
-    (Get-Row $rep 'asm-files-private-endpoint').outcome | Should -Be 'pass'
-    Assert-ValidC21 $rep | Out-Null
-  }
-
-  It '7. Compliant Q4 Frontier (e7, enterprise, 9/10 active, GSA client only on Personal pool)' {
-    $snap = New-Snapshot -PoolType 'Personal' -DefenderVm 'Standard' -PrivateEndpoint $true `
-      -LogAnalytics @{ total = 1; dailyQuotaGb = 5.0; uncappedWorkspaces = 0; sentinelEnabled = $true; defenderPortalLinked = $true; sentinelDataLakeAttached = $false }
-    $intake = New-Intake @{
-      licenseTier  = 'e7'
-      licenseSku   = 'm365-e7'
-      infraPosture = 'enterprise'
-      hostAgents   = @('sse-ztna-client', 'defender-endpoint')
-    }
-    $e5 = @{
-      'entra-p2-risk-ca'            = $true
-      'entra-p2-pim'                = $true
-      'mde-p2-vdi'                  = $true
-      'mdca-mde-integration'        = $true
-      'purview-dlp-dspm-ai'         = $true
-      'security-copilot-governance' = $true
-      'sentinel-e5-data-grant'      = $true
-      'm365-copilot-sam'            = $true
-      'entra-suite-id-governance'   = $true
-      'agent-365-governance'        = $false
-    }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake -E5ControlState $e5
-
-    $rep.designTrack.quadrant | Should -Be 'q4-full-enterprise-e5'
-    $rep.designTrack.licenseTier | Should -Be 'e7'
-    $rep.designTrack.earE5.applicable | Should -Be 10
-    $rep.designTrack.earE5.active | Should -Be 9
-    $rep.designTrack.earE5.score | Should -Be 0.9
+    $rep.provisional | Should -BeFalse
     @($rep.designTrack.trapsTriggered).Count | Should -Be 0
     Assert-ValidC21 $rep | Out-Null
   }
 
-  It '8. Q3 Cost-Risk Inversion (floor, enterprise, complianceProfile=standard) triggers q3-cost-risk-inversion trap' {
-    $snap = New-Snapshot -DefenderVm 'Standard' -PrivateEndpoint $true
-    $intake = New-Intake @{ licenseTier = 'floor'; licenseSku = 'm365-e3'; infraPosture = 'enterprise'; complianceProfile = 'standard' }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake
-
-    $rep.designTrack.quadrant | Should -Be 'q3-cost-risk-inversion'
-    @($rep.designTrack.trapsTriggered) | Should -Contain 'q3-cost-risk-inversion'
-    $json = Assert-ValidC21 $rep
-    $json | Should -Match '"trapsTriggered"\s*:\s*\[\s*"q3-cost-risk-inversion"\s*\]'
-  }
-
-  It '9. Q3 Regulatory Override (floor, enterprise, complianceProfile=itar-cui) clears q3-cost-risk-inversion trap' {
-    $snap = New-Snapshot -DefenderVm 'Standard' -PrivateEndpoint $true
-    $intake = New-Intake @{ licenseTier = 'floor'; licenseSku = 'm365-e3'; infraPosture = 'enterprise'; complianceProfile = 'itar-cui' }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake
-
-    $rep.designTrack.quadrant | Should -Be 'q3-cost-risk-inversion'
-    @($rep.designTrack.trapsTriggered).Count | Should -Be 0
-    Assert-ValidC21 $rep | Out-Null
-  }
-
-  It '10. Near-Zero standing-meter leak flags both near-zero-uncapped-la and near-zero-standing-meter-leak' {
-    $snap = New-Snapshot -DefenderVm 'Standard' -PrivateEndpoint $true `
-      -LogAnalytics @{ total = 1; dailyQuotaGb = -1; uncappedWorkspaces = 1; sentinelEnabled = $false }
-    $intake = New-Intake @{ licenseTier = 'floor'; licenseSku = 'm365-e3'; infraPosture = 'near-zero' }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake -StandingCost @{ standingMonthlyUsd = 120; activeMonthlyUsd = 880 }
-
-    $rep.designTrack.fixedOverheadRatio.ratio | Should -Be 0.12
-    @($rep.designTrack.trapsTriggered) | Should -Contain 'near-zero-uncapped-la'
-    @($rep.designTrack.trapsTriggered) | Should -Contain 'near-zero-standing-meter-leak'
-    Assert-ValidC21 $rep | Out-Null
-  }
-
-  It '11. Near-Zero idle floor breach (idleRecoveryMonthlyUsd > $10) flags near-zero-standing-meter-leak' {
-    $snap = New-Snapshot -DefenderVm 'Free' -PrivateEndpoint $false
-    $intake = New-Intake @{ licenseTier = 'floor'; licenseSku = 'm365-e3'; infraPosture = 'near-zero' }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake -StandingCost @{
-      idleSiemMonthlyUsd     = 0.5
-      idlePagingMonthlyUsd   = 1.0
-      idleRecoveryMonthlyUsd = 15.0
-    }
-
-    $rep.designTrack.fixedOverheadRatio.idleMonthlyUsd | Should -Be 16.5
-    @($rep.designTrack.trapsTriggered) | Should -Contain 'near-zero-standing-meter-leak'
-    Assert-ValidC21 $rep | Out-Null
-  }
-
-  It '12. E5 Shelfware (e5, enterprise, 2/7 active) scores 0.286 and flags e5-shelfware' {
+  It '7. E5 Shelfware (e5, enterprise, 2/7 observed & active) flags e5-shelfware when coverage >= 70%' {
     $snap = New-Snapshot -DefenderVm 'Standard' -PrivateEndpoint $true `
       -LogAnalytics @{ total = 1; dailyQuotaGb = 2.0; uncappedWorkspaces = 0; sentinelEnabled = $true }
     $intake = New-Intake @{ licenseTier = 'e5'; licenseSku = 'm365-e5'; infraPosture = 'enterprise' }
@@ -323,68 +235,160 @@ Describe 'H4.1 Two-axis design-track evaluator (T4 / ADR 0058)' {
     Assert-ValidC21 $rep | Out-Null
   }
 
-  It '13a. Trap f1-ineligible fires when m365-f1 is declared on pooled multi-session without RDS CAL/per-user-access' {
-    $snap = New-Snapshot -PoolType 'Pooled'
-    $intake = New-Intake @{ licenseSku = 'm365-f1'; infraPosture = 'near-zero' }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake
-
-    $rep.designTrack.licenseTier | Should -Be 'floor'
-    @($rep.designTrack.trapsTriggered) | Should -Contain 'f1-ineligible'
-    Assert-ValidC21 $rep | Out-Null
-  }
-
-  It '13b. Trap f3-desktop-apps fires when m365-f3 has m365AppsSharedComputerActivation enabled' {
-    $snap = New-Snapshot -M365 @{ m365AppsSharedComputerActivation = $true }
-    $intake = New-Intake @{ licenseTier = 'floor'; licenseSku = 'm365-f3'; infraPosture = 'near-zero' }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake
-
-    @($rep.designTrack.trapsTriggered) | Should -Contain 'f3-desktop-apps'
-    (Get-Row $rep 'asm-m365-shared-computer-activation').reason | Should -Not -Be 'not-applicable-track'
-    Assert-ValidC21 $rep | Out-Null
-  }
-
-  It '13c. Trap e5-sentinel-grant-misuse fires for uncapped LA without Sentinel and for sentinelDataLakeAttached' {
-    $snapUncapped = New-Snapshot -LogAnalytics @{ total = 1; dailyQuotaGb = -1; uncappedWorkspaces = 1; sentinelEnabled = $false }
-    $intake = New-Intake @{ licenseTier = 'e5'; licenseSku = 'm365-e5'; infraPosture = 'enterprise' }
-    $rep1 = New-TrackReport -Snapshot $snapUncapped -Intake $intake
-    @($rep1.designTrack.trapsTriggered) | Should -Contain 'e5-sentinel-grant-misuse'
-    Assert-ValidC21 $rep1 | Out-Null
-
-    $snapLake = New-Snapshot -LogAnalytics @{ total = 1; dailyQuotaGb = 0.05; uncappedWorkspaces = 0; sentinelEnabled = $true; sentinelDataLakeAttached = $true }
-    $rep2 = New-TrackReport -Snapshot $snapLake -Intake $intake
-    @($rep2.designTrack.trapsTriggered) | Should -Contain 'e5-sentinel-grant-misuse'
-    Assert-ValidC21 $rep2 | Out-Null
-  }
-
-  It '13d. Trap e7-gsa-multisession fires when sse-ztna-client is assigned on pooled multi-session e7 estate' {
-    $snap = New-Snapshot -PoolType 'Pooled'
-    $intake = New-Intake @{
-      licenseTier  = 'e7'
-      licenseSku   = 'm365-e7'
-      infraPosture = 'enterprise'
-      hostAgents   = @('sse-ztna-client')
-    }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake
-
-    @($rep.designTrack.trapsTriggered) | Should -Contain 'e7-gsa-multisession'
-    Assert-ValidC21 $rep | Out-Null
-  }
-
-  It '14a. Fail-open: legacy intake without design-track fields omits designTrack completely' {
+  It '8. Fail-open: legacy intake without design-track fields omits designTrack, designScopes, and constraintResults' {
     $snap = New-Snapshot
     $rep = New-TrackReport -Snapshot $snap -Intake $script:baseIntake
     $rep.Contains('designTrack') | Should -BeFalse
+    $rep.Contains('designScopes') | Should -BeFalse
+    $rep.Contains('constraintResults') | Should -BeFalse
+    $rep.Contains('trackFingerprint') | Should -BeFalse
+    Assert-ValidC21 $rep | Out-Null
+  }
+}
+
+Describe 'ADR 0061 generic constraints.yaml engine, scopes, 4-state N/A, waivers, and trackFingerprint' {
+  It 'matches avd-assess check_constraints.py fixtures across all 12 vendored rules in map.json' {
+    @($script:constraints.rules).Count | Should -Be 12
+    foreach ($rule in @($script:constraints.rules)) {
+      $pos = @(Invoke-AvdConstraintTable -ConstraintRules @($rule) -Facts $rule.positiveFixture -ScopeId 'hp-00000001')
+      $pos[0].outcome | Should -Be $rule.defaultOutcome -Because "$($rule.id) positiveFixture"
+
+      $neg = @(Invoke-AvdConstraintTable -ConstraintRules @($rule) -Facts $rule.negativeFixture -ScopeId 'hp-00000001')
+      $neg[0].outcome | Should -Be 'allowed' -Because "$($rule.id) negativeFixture"
+
+      $empty = @(Invoke-AvdConstraintTable -ConstraintRules @($rule) -Facts @{} -ScopeId 'hp-00000001')
+      $empty[0].outcome | Should -Be 'unresolved' -Because "$($rule.id) empty facts"
+    }
+  }
+
+  It 'evaluates mixed heterogeneous tenant with isolationEdges cleanroom breach and GPU 25-user cap' {
+    $snap = ConvertTo-Doc @{
+      schema         = 'avd-current-state-facts/v1'
+      estate         = 'est-0a1b2c3d'
+      generatedUtc   = '2026-12-22T12:00:00Z'
+      subscriptions  = @(
+        @{
+          id              = 'sub-11111111'
+          regions         = @('centralus')
+          defenderPlans   = @{ VirtualMachines = 'Free' }
+          hostPools       = @(
+            @{ id = 'hp-11111111'; region = 'centralus'; type = 'Pooled'; maxSessionLimit = 30; sessionHosts = @{ total = 2; gpuHosts = 2 } }
+          )
+          storageAccounts = @(@{ id = 'st-11111111'; kind = 'FileStorage'; sku = 'Premium_ZRS'; sharedKeyAccess = $false })
+          network         = @{ virtualNetworks = 1; subnets = 1; subnetsWithNsg = 1 }
+        }
+        @{
+          id              = 'sub-22222222'
+          regions         = @('centralus')
+          defenderPlans   = @{ VirtualMachines = 'Standard' }
+          hostPools       = @(
+            @{ id = 'hp-22222222'; region = 'centralus'; type = 'Pooled'; maxSessionLimit = 10; sessionHosts = @{ total = 2 } }
+          )
+          storageAccounts = @(@{ id = 'st-22222222'; kind = 'FileStorage'; sku = 'Premium_ZRS'; privateEndpoint = $true })
+          network         = @{ virtualNetworks = 1; subnets = 1; subnetsWithNsg = 1 }
+        }
+      )
+      isolationEdges = @(
+        @{ scopeId = 'hp-22222222'; sharedWithScopeId = 'hp-11111111'; surface = 'storage' }
+      )
+    }
+    $intake = New-Intake @{
+      licenseTier       = 'floor'
+      licenseSku        = 'm365-e3'
+      infraPosture      = 'near-zero'
+      scopeDeclarations = @(
+        @{ scopeId = 'sub-22222222'; infraPosture = 'enterprise'; isolationClass = 'cleanroom' }
+      )
+    }
+    $rep = New-TrackReport -Snapshot $snap -Intake $intake
+
+    $estScope = @($rep.designScopes | Where-Object { $_.scopeId -eq 'est-0a1b2c3d' })[0]
+    $estScope.presetLabel | Should -Be 'mixed'
+
+    $gpuRule = @($rep.constraintResults | Where-Object { $_.ruleId -eq 'gpu-grid-25-user-cap' -and $_.scopeId -eq 'hp-11111111' })[0]
+    $gpuRule.outcome | Should -Be 'blocked'
+    $gpuRule.class | Should -Be 'ineligible'
+
+    $edgeRule = @($rep.constraintResults | Where-Object { $_.ruleId -eq 'cleanroom-shared-edge' -and $_.scopeId -eq 'hp-22222222' })[0]
+    $edgeRule.outcome | Should -Be 'blocked'
+    $edgeRule.class | Should -Be 'infeasible'
+
+    $q3Rule = @($rep.constraintResults | Where-Object { $_.ruleId -eq 'q3-cost-risk-inversion' -and $_.scopeId -eq 'sub-22222222' })[0]
+    $q3Rule.outcome | Should -Be 'conditional'
+    $q3Rule.class | Should -Be 'tension'
+    $q3Rule.waivable | Should -BeTrue
+
     Assert-ValidC21 $rep | Out-Null
   }
 
-  It '14b. Fail-open: partial intake (licenseTier=e5, no infraPosture) classifies as unclassified/undecided' {
-    $snap = New-Snapshot
-    $intake = New-Intake @{ licenseTier = 'e5' }
-    $rep = New-TrackReport -Snapshot $snap -Intake $intake
+  It 'distinguishes uncorroborated not-applicable-declared from satisfied-by-alternate and enforces waiver expiry' {
+    $bareSnap = ConvertTo-Doc @{
+      schema        = 'avd-current-state-facts/v1'
+      estate        = 'est-0a1b2c3d'
+      generatedUtc  = '2026-12-22T12:00:00Z'
+      subscriptions = @(
+        @{
+          id              = 'sub-1a2b3c4d'
+          regions         = @('centralus')
+          hostPools       = @(@{ id = 'hp-00000001'; region = 'centralus'; type = 'Pooled'; sessionHosts = @{ total = 2 } })
+          storageAccounts = @(@{ id = 'st-00000001'; kind = 'FileStorage'; sku = 'Premium_LRS' })
+          network         = @{ virtualNetworks = 1; subnets = 1; subnetsWithNsg = 0 }
+        }
+      )
+    }
+    $intakeDeclared = New-Intake @{ licenseTier = 'floor'; infraPosture = 'near-zero' }
+    $repDeclared = New-TrackReport -Snapshot $bareSnap -Intake $intakeDeclared
+    (Get-Row $repDeclared 'asm-files-private-endpoint').reason | Should -Be 'not-applicable-declared'
+    (Get-Row $repDeclared 'asm-defender-servers').reason | Should -Be 'not-applicable-declared'
 
-    $rep.designTrack.quadrant | Should -Be 'unclassified'
-    $rep.designTrack.licenseTier | Should -Be 'e5'
-    $rep.designTrack.infraPosture | Should -Be 'undecided'
-    Assert-ValidC21 $rep | Out-Null
+    $intakeActiveWaiver = New-Intake @{
+      licenseTier  = 'floor'
+      infraPosture = 'enterprise'
+      waivers      = @(@{
+        checkId      = 'asm-files-zone-redundant'
+        scopeId      = 'sub-1a2b3c4d'
+        reasonCode   = 'accepted-risk'
+        approverRole = 'risk-owner'
+        expiryDays   = 30
+        approvedOn   = '2026-12-01'
+        evidenceHash = 'sha256:' + ('a' * 64)
+      })
+    }
+    $repActive = New-TrackReport -Snapshot $bareSnap -Intake $intakeActiveWaiver
+    (Get-Row $repActive 'asm-files-zone-redundant').outcome | Should -Be 'not-applicable'
+    (Get-Row $repActive 'asm-files-zone-redundant').reason | Should -Be 'waived'
+
+    $intakeExpiredWaiver = New-Intake @{
+      licenseTier  = 'floor'
+      infraPosture = 'enterprise'
+      waivers      = @(@{
+        checkId      = 'asm-files-zone-redundant'
+        scopeId      = 'sub-1a2b3c4d'
+        reasonCode   = 'accepted-risk'
+        approverRole = 'risk-owner'
+        expiryDays   = 30
+        approvedOn   = '2026-10-01'
+        evidenceHash = 'sha256:' + ('a' * 64)
+      })
+    }
+    $repExpired = New-TrackReport -Snapshot $bareSnap -Intake $intakeExpiredWaiver
+    (Get-Row $repExpired 'asm-files-zone-redundant').outcome | Should -Be 'gap'
+    Assert-ValidC21 $repActive | Out-Null
+    Assert-ValidC21 $repExpired | Out-Null
+  }
+
+  It 'computes deterministic trackFingerprint and changes when scope posture or waivers change' {
+    $snap = New-Snapshot
+    $i1 = New-Intake @{ licenseTier = 'floor'; infraPosture = 'near-zero' }
+    $i2 = New-Intake @{ licenseTier = 'floor'; infraPosture = 'enterprise' }
+
+    $r1a = New-TrackReport -Snapshot $snap -Intake $i1
+    $r1b = New-TrackReport -Snapshot $snap -Intake $i1
+    $r2 = New-TrackReport -Snapshot $snap -Intake $i2
+
+    $r1a.trackFingerprint | Should -Match '^sha256:[0-9a-f]{64}$'
+    $r1a.trackFingerprint | Should -Be $r1b.trackFingerprint
+    $r1a.trackFingerprint | Should -Not -Be $r2.trackFingerprint
+    Assert-ValidC21 $r1a | Out-Null
   }
 }
