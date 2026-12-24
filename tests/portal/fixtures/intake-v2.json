@@ -1,0 +1,33 @@
+{
+  "schema": "avd-intake/v2",
+  "estate": "est-0a1b2c3d",
+  "answeredOn": "2026-12-24",
+  "cloud": "commercial",
+  "residency": { "required": true, "regions": ["eastus2", "centralus"] },
+  "preferredRegions": ["eastus2", "centralus"],
+  "existingHub": "azure-hub",
+  "identityConstraints": "entra-only",
+  "workingHours": { "start": "07:00", "end": "19:00", "days": ["Mon", "Tue", "Wed", "Thu", "Fri"], "timeZone": "America/Chicago" },
+  "licenseTier": "e5",
+  "licenseSku": "m365-e5",
+  "infraPosture": "near-zero",
+  "isolationClass": "standard",
+  "availabilityClass": "standard-business",
+  "useCases": ["knowledge-worker"],
+  "sampleBand": "100+",
+  "hasSuppressedSmallCohorts": false,
+  "controlSubstitutes": [
+    {
+      "checkId": "asm-defender-servers",
+      "scopeId": "est-0a1b2c3d",
+      "substituteClass": "third-party-edr",
+      "corroboratedBy": "diagnostic-export"
+    }
+  ],
+  "interrogation": {
+    "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
+    "designFingerprint": "sha256:63d89d9ac1d44da981a5b294dbf1b8e7bfc97bdecaad13c1640a6a7b26a4848f",
+    "status": "aligned",
+    "costGuardOutcome": "non-positive"
+  }
+}

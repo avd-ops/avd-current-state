@@ -15,7 +15,7 @@
 Set-StrictMode -Version Latest
 
 $script:Rank = @{ gap = 3; warn = 2; unknown = 1; pass = 0; 'not-applicable' = -1 }
-$script:SubjectId = '^(est|sub|hp|st)-[0-9a-f]{8}$'
+$script:SubjectId = '^(est|sub|hp|st)-[0-9a-f]{8}\z'
 
 function Get-AssessProp {
     # StrictMode-safe property read on PSCustomObjects and hashtables; $null when absent.
@@ -215,23 +215,287 @@ function Test-AssessIntakeOnly {
     return ($facts.Count -gt 0 -and @($facts | Where-Object { "$_" -notlike 'intake.*' }).Count -eq 0)
 }
 
+function Test-AssessSingleWaiverActive {
+    # Fail-closed single-waiver check: requires valid approvedOn, closed-enum approverRole, closed-enum
+    # expiryDays, sha256 evidenceHash, optional snapshot scopeId membership, and approvedOn + expiryDays >= evalDate.
+    param(
+        [object]$Waiver,
+        [string]$EvaluationDate,
+        [System.Collections.Generic.HashSet[string]]$ValidScopeIds = $null
+    )
+    if ($null -eq $Waiver -or -not $EvaluationDate) { return $false }
+    $ci = [System.Globalization.CultureInfo]::InvariantCulture
+    $evalDt = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($EvaluationDate, 'yyyy-MM-dd', $ci, [System.Globalization.DateTimeStyles]::None, [ref]$evalDt)) {
+        return $false
+    }
+    $scopeId = "$(Get-AssessProp $Waiver 'scopeId')"
+    if ($scopeId -cnotmatch '^(est|sub|hp|st)-[0-9a-f]{8}\z') { return $false }
+    if ($null -ne $ValidScopeIds -and -not $ValidScopeIds.Contains($scopeId)) { return $false }
+
+    $approvedRaw = Get-AssessDateText (Get-AssessProp $Waiver 'approvedOn') 'yyyy-MM-dd'
+    if ($approvedRaw -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}\z') { return $false }
+    $approvedDt = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($approvedRaw, 'yyyy-MM-dd', $ci, [System.Globalization.DateTimeStyles]::None, [ref]$approvedDt)) {
+        return $false
+    }
+
+    $approverRole = "$(Get-AssessProp $Waiver 'approverRole')"
+    if ($approverRole -cnotin @('security-architect', 'cloud-platform-lead', 'compliance-officer', 'risk-owner')) {
+        return $false
+    }
+
+    $expiryDays = Get-AssessProp $Waiver 'expiryDays'
+    if (($expiryDays -is [bool]) -or -not (Test-AssessNumber $expiryDays)) { return $false }
+    $expDouble = [double]$expiryDays
+    if ([double]::IsNaN($expDouble) -or [double]::IsInfinity($expDouble) -or $expDouble -lt 30 -or $expDouble -gt 365 -or [Math]::Truncate($expDouble) -ne $expDouble) {
+        return $false
+    }
+    $expInt = [int]$expDouble
+    if ($expInt -notin @(30, 90, 180, 365)) { return $false }
+
+    $evidenceHash = "$(Get-AssessProp $Waiver 'evidenceHash')"
+    if ($evidenceHash -cnotmatch '^sha256:[0-9a-f]{64}\z') { return $false }
+
+    if ($approvedDt -gt $evalDt) { return $false }
+    try {
+        return ($approvedDt.AddDays($expInt) -ge $evalDt)
+    } catch [System.ArgumentOutOfRangeException] {
+        return $false
+    }
+}
+
 function Test-AssessWaiverActive {
-    # Returns $true when intake.waivers carries an unexpired closed-enum waiver for the check on $EvaluationDate.
-    param([object]$Intake, [string]$CheckId, [string]$EvaluationDate)
+    # Returns $true when intake.waivers carries an active, fail-closed waiver for the check on $EvaluationDate.
+    param(
+        [object]$Intake,
+        [string]$CheckId,
+        [string]$EvaluationDate,
+        [System.Collections.Generic.HashSet[string]]$ValidScopeIds = $null
+    )
     if ($null -eq $Intake -or -not $CheckId -or -not $EvaluationDate) { return $false }
     $waivers = @(Get-AssessProp $Intake 'waivers' | Where-Object { $null -ne $_ })
     if (-not $waivers.Count) { return $false }
-    $ci = [System.Globalization.CultureInfo]::InvariantCulture
-    $evalDt = [datetime]::ParseExact($EvaluationDate, 'yyyy-MM-dd', $ci)
     foreach ($w in $waivers) {
-        if ("$(Get-AssessProp $w 'checkId')" -ne $CheckId) { continue }
-        $approvedRaw = Get-AssessDateText (Get-AssessProp $w 'approvedOn') 'yyyy-MM-dd'
-        $expiryDays = Get-AssessProp $w 'expiryDays'
-        if ($approvedRaw -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' -or -not (Test-AssessNumber $expiryDays)) { continue }
-        $approvedDt = [datetime]::ParseExact($approvedRaw, 'yyyy-MM-dd', $ci)
-        if ($approvedDt.AddDays([int]$expiryDays) -ge $evalDt) { return $true }
+        if ("$(Get-AssessProp $w 'checkId')" -cne $CheckId) { continue }
+        if (Test-AssessSingleWaiverActive -Waiver $w -EvaluationDate $EvaluationDate -ValidScopeIds $ValidScopeIds) {
+            return $true
+        }
     }
     return $false
+}
+
+function Get-AssessSnapshotScopeSet {
+    # Returns the set of 8-hex est-*, sub-*, hp-*, and st-* scope IDs discovered in a C11 snapshot.
+    param([object]$Snapshot)
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    if ($null -eq $Snapshot) { return , $set }
+    $est = "$(Get-AssessProp $Snapshot 'estate')"
+    if ($est -cmatch '^est-[0-9a-f]{8}\z') { $null = $set.Add($est) }
+    foreach ($sub in @(Get-AssessProp $Snapshot 'subscriptions' | Where-Object { $null -ne $_ })) {
+        $sid = "$(Get-AssessProp $sub 'id')"
+        if ($sid -cmatch '^sub-[0-9a-f]{8}\z') { $null = $set.Add($sid) }
+        foreach ($hp in @(Get-AssessProp $sub 'hostPools' | Where-Object { $null -ne $_ })) {
+            $hid = "$(Get-AssessProp $hp 'id')"
+            if ($hid -cmatch '^hp-[0-9a-f]{8}\z') { $null = $set.Add($hid) }
+        }
+        foreach ($sa in @(Get-AssessProp $sub 'storageAccounts' | Where-Object { $null -ne $_ })) {
+            $stid = "$(Get-AssessProp $sa 'id')"
+            if ($stid -cmatch '^st-[0-9a-f]{8}\z') { $null = $set.Add($stid) }
+        }
+    }
+    return , $set
+}
+
+function Get-AssessSubjectOwnerMap {
+    # Maps every 8-hex subject ID in a C11 snapshot to its owning sub-* subscription ID (or est-*).
+    param([object]$Snapshot)
+    $map = @{}
+    if ($null -eq $Snapshot) { return $map }
+    $est = "$(Get-AssessProp $Snapshot 'estate')"
+    if ($est) { $map[$est] = $est }
+    foreach ($sub in @(Get-AssessProp $Snapshot 'subscriptions' | Where-Object { $null -ne $_ })) {
+        $sid = "$(Get-AssessProp $sub 'id')"
+        if (-not $sid) { continue }
+        $map[$sid] = $sid
+        foreach ($entry in @(Get-AssessEntryList $sub)) {
+            $v = $entry.Value
+            if ($null -eq $v -or $v -is [string] -or $v -is [ValueType]) { continue }
+            if ($v -is [System.Collections.IEnumerable] -and $v -isnot [System.Collections.IDictionary]) {
+                foreach ($item in $v) {
+                    $cid = "$(Get-AssessProp $item 'id')"
+                    if ($cid -cmatch '^(est|sub|hp|st)-[0-9a-f]{8}\z') { $map[$cid] = $sid }
+                }
+            } else {
+                $cid = "$(Get-AssessProp $v 'id')"
+                if ($cid -cmatch '^(est|sub|hp|st)-[0-9a-f]{8}\z') { $map[$cid] = $sid }
+            }
+        }
+    }
+    return $map
+}
+
+function Get-AssessWaivedScopeSet {
+    # Returns the HashSet of active fail-closed waiver scopeIds for $CheckId on $EvaluationDate.
+    param(
+        [object]$Intake,
+        [string]$CheckId,
+        [string]$EvaluationDate,
+        [System.Collections.Generic.HashSet[string]]$ValidScopeIds = $null
+    )
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    if ($null -eq $Intake -or -not $CheckId -or -not $EvaluationDate) { return , $set }
+    foreach ($w in @(Get-AssessProp $Intake 'waivers' | Where-Object { $null -ne $_ })) {
+        if ("$(Get-AssessProp $w 'checkId')" -cne $CheckId) { continue }
+        if (Test-AssessSingleWaiverActive -Waiver $w -EvaluationDate $EvaluationDate -ValidScopeIds $ValidScopeIds) {
+            $null = $set.Add("$(Get-AssessProp $w 'scopeId')")
+        }
+    }
+    return , $set
+}
+
+function Test-AssessIntakeScope {
+    # Emits a diagnostic Write-Warning for any scopeDeclarations[], controlSubstitutes[], or waivers[]
+    # scopeId not present in the C11 snapshot's 8-hex {est, sub, hp} IDs.
+    param(
+        [object]$Intake,
+        [System.Collections.Generic.HashSet[string]]$ValidScopeIds
+    )
+    if ($null -eq $Intake -or $null -eq $ValidScopeIds) { return }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($section in @('scopeDeclarations', 'controlSubstitutes', 'waivers')) {
+        foreach ($entry in @(Get-AssessProp $Intake $section | Where-Object { $null -ne $_ })) {
+            $sid = "$(Get-AssessProp $entry 'scopeId')"
+            if (-not $sid) { continue }
+            if (-not $ValidScopeIds.Contains($sid)) {
+                $key = "${section}|${sid}"
+                if ($seen.Add($key)) {
+                    Write-Warning "Intake $section references scopeId '$sid' which does not match any 8-hex scope in the C11 snapshot; ignoring for C21 output."
+                }
+            }
+        }
+    }
+}
+
+function Get-AssessThirdPartySubstitute {
+    # Resolves coarse thirdPartySubstitutes with est-* scopeDeclarations[] precedence over top-level intake.
+    param([object]$Intake, [string]$EstateId)
+    if ($null -eq $Intake) { return @() }
+    foreach ($decl in @(Get-AssessProp $Intake 'scopeDeclarations' | Where-Object { $null -ne $_ })) {
+        if ("$(Get-AssessProp $decl 'scopeId')" -ceq $EstateId) {
+            $step = Get-AssessStep $decl 'thirdPartySubstitutes'
+            if ($step.Found) {
+                return @($step.Value | Where-Object { $_ -and "$_" -ne 'none' } | ForEach-Object { "$_" })
+            }
+        }
+    }
+    return @(Get-AssessProp $Intake 'thirdPartySubstitutes' | Where-Object { $_ -and "$_" -ne 'none' } | ForEach-Object { "$_" })
+}
+
+function Get-AssessExemptE5ControlSet {
+    # Returns a HashSet of E5 control IDs exempted by coarse thirdPartySubstitutes (est-* precedence)
+    # or corroborated/estate-wide controlSubstitutes[], preventing EAR_E5 double-counting.
+    param(
+        [object]$Intake,
+        [string]$EstateId,
+        [string[]]$SubIds,
+        [System.Collections.Generic.HashSet[string]]$ValidScopeIds
+    )
+    $exempt = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    if ($null -eq $Intake) { return , $exempt }
+
+    $catToControls = @{
+        'siem'                = @('sentinel-e5-data-grant')
+        'edr'                 = @('mde-p2-vdi')
+        'dlp'                 = @('purview-dlp-dspm-ai')
+        'identity-governance' = @('entra-p2-pim', 'entra-suite-id-governance')
+    }
+    $checkToControls = @{
+        'asm-sentinel-workspace' = @('sentinel-e5-data-grant')
+        'asm-sentinel-grant'     = @('sentinel-e5-data-grant')
+        'asm-defender-servers'   = @('mde-p2-vdi')
+        'asm-purview-dlp'        = @('purview-dlp-dspm-ai')
+        'asm-entra-pim'          = @('entra-p2-pim', 'entra-suite-id-governance')
+    }
+
+    foreach ($cat in @(Get-AssessThirdPartySubstitute -Intake $Intake -EstateId $EstateId)) {
+        if ($catToControls.ContainsKey($cat)) {
+            foreach ($cid in $catToControls[$cat]) { $null = $exempt.Add($cid) }
+        }
+    }
+
+    $scopesByControl = @{}
+    foreach ($cs in @(Get-AssessProp $Intake 'controlSubstitutes' | Where-Object { $null -ne $_ })) {
+        $chk = "$(Get-AssessProp $cs 'checkId')"
+        $sid = "$(Get-AssessProp $cs 'scopeId')"
+        if (-not $chk -or -not $sid) { continue }
+        if ($null -ne $ValidScopeIds -and -not $ValidScopeIds.Contains($sid)) { continue }
+        $corr = "$(Get-AssessProp $cs 'corroboratedBy')"
+        if (-not $corr -or $corr -ceq 'attested-only') { continue }
+        if (-not $checkToControls.ContainsKey($chk)) { continue }
+        foreach ($ctrlId in $checkToControls[$chk]) {
+            if (-not $scopesByControl.ContainsKey($ctrlId)) {
+                $scopesByControl[$ctrlId] = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+            }
+            $null = $scopesByControl[$ctrlId].Add($sid)
+        }
+    }
+
+    foreach ($ctrlId in @($scopesByControl.Keys)) {
+        $covered = $scopesByControl[$ctrlId]
+        if ($covered.Contains($EstateId)) {
+            $null = $exempt.Add($ctrlId)
+            continue
+        }
+        if ($SubIds.Count -gt 0) {
+            $allSubsCovered = $true
+            foreach ($subId in $SubIds) {
+                if (-not $covered.Contains($subId)) { $allSubsCovered = $false; break }
+            }
+            if ($allSubsCovered) { $null = $exempt.Add($ctrlId) }
+        }
+    }
+    return , $exempt
+}
+
+function Get-AssessCheckThirdPartySubstitute {
+    # Separates estate-level and subject-scoped corroborated third-party substitutes for $CheckId.
+    param(
+        [object]$Snapshot,
+        [object]$Intake,
+        [string]$CheckId,
+        [System.Collections.Generic.HashSet[string]]$ValidScopeIds
+    )
+    $subScopes = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    if ($null -eq $Intake -or -not $CheckId) {
+        return [ordered]@{ EstateMatched = $false; EstateProvenance = $null; SubjectScopeIds = $subScopes }
+    }
+    $estateId = "$(Get-AssessProp $Snapshot 'estate')"
+    $estateMatched = $false
+    $estateProv = $null
+    foreach ($cs in @(Get-AssessProp $Intake 'controlSubstitutes' | Where-Object { $null -ne $_ })) {
+        if ("$(Get-AssessProp $cs 'checkId')" -cne $CheckId) { continue }
+        $sid = "$(Get-AssessProp $cs 'scopeId')"
+        if (-not $sid -or ($null -ne $ValidScopeIds -and -not $ValidScopeIds.Contains($sid))) { continue }
+        $corr = "$(Get-AssessProp $cs 'corroboratedBy')"
+        if (-not $corr -or $corr -ceq 'attested-only') { continue }
+        if ($sid -ceq $estateId) {
+            $estateMatched = $true
+            $estateProv = 'declared-confirmed'
+        } else {
+            $null = $subScopes.Add($sid)
+        }
+    }
+    if (-not $estateMatched) {
+        $effSubs = @(Get-AssessThirdPartySubstitute -Intake $Intake -EstateId $estateId)
+        if ($CheckId -ceq 'asm-defender-servers' -and ($effSubs -contains 'edr')) {
+            if (Test-AssessNearZeroAlternate -Snapshot $Snapshot -Intake $Intake -CheckId 'asm-defender-servers') {
+                $estateMatched = $true
+                $estateProv = 'mixed'
+            }
+        }
+    }
+    return [ordered]@{ EstateMatched = $estateMatched; EstateProvenance = $estateProv; SubjectScopeIds = $subScopes }
 }
 
 function Test-AssessNearZeroAlternate {
@@ -303,31 +567,53 @@ function Invoke-AvdAssessCheck {
 
     $checkId = "$(Get-AssessProp $Check 'id')"
     $plane = "$(Get-AssessProp $Check 'plane')"
-    $targetCloud = if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'cloud')") { "$(Get-AssessProp $Intake 'cloud')" } elseif ("$(Get-AssessProp $Snapshot 'cloud')") { "$(Get-AssessProp $Snapshot 'cloud')" } else { 'commercial' }
-    $targetProfile = if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'complianceProfile')") { "$(Get-AssessProp $Intake 'complianceProfile')" } else { $null }
+    $validScopeIds = Get-AssessSnapshotScopeSet -Snapshot $Snapshot
+    $hasIntakeCloud = ($null -ne $Intake -and [bool]"$(Get-AssessProp $Intake 'cloud')")
+    $hasIntakeProfile = ($null -ne $Intake -and [bool]"$(Get-AssessProp $Intake 'complianceProfile')")
+    $targetCloud = if ($hasIntakeCloud) { "$(Get-AssessProp $Intake 'cloud')" } elseif ("$(Get-AssessProp $Snapshot 'cloud')") { "$(Get-AssessProp $Snapshot 'cloud')" } else { 'commercial' }
+    $targetProfile = if ($hasIntakeProfile) { "$(Get-AssessProp $Intake 'complianceProfile')" } else { $null }
     $checkClouds = @(Get-AssessProp $Check 'clouds' | Where-Object { $null -ne $_ })
     $checkProfiles = @(Get-AssessProp $Check 'complianceProfiles' | Where-Object { $null -ne $_ })
     $cloudInapplicable = ($checkClouds.Count -gt 0 -and $targetCloud -notin $checkClouds) -or
         ($checkId -in @('asm-gov-allowed-locations', 'asm-gov-private-dns-zones') -and $targetCloud -ne 'usgov')
     $profileInapplicable = ($checkProfiles.Count -gt 0 -and (-not $targetProfile -or $targetProfile -notin $checkProfiles)) -or
         ($checkId -in @('asm-gov-itar-redirection-lockdown', 'asm-gov-fips-tls-baseline') -and $targetCloud -ne 'usgov' -and $targetProfile -notin @('itar-cui', 'itar_cui', 'cmmc-l2'))
-    if ($cloudInapplicable -or $profileInapplicable -or
+    $planeOptOut = (
         ($plane -eq 'm365' -and "$(Get-AssessProp $Intake 'm365PlaneScope')" -eq 'not-used') -or
         ($plane -eq 'power-platform' -and "$(Get-AssessProp $Intake 'powerPlatformPlaneScope')" -eq 'not-used') -or
-        ($checkId -like 'asm-win365-*' -and "$(Get-AssessProp $Intake 'win365Scope')" -eq 'not-used')) {
+        ($checkId -like 'asm-win365-*' -and "$(Get-AssessProp $Intake 'win365Scope')" -eq 'not-used')
+    )
+    if ($cloudInapplicable -or $profileInapplicable -or $planeOptOut) {
+        $prov = if ($planeOptOut -or ($cloudInapplicable -and $hasIntakeCloud) -or ($profileInapplicable -and $hasIntakeProfile)) { 'declared-confirmed' } else { 'observed' }
         $row = [ordered]@{ check = $checkId }
         if ($plane) { $row.plane = $plane }
         $row.outcome = 'not-applicable'
+        $row.inputProvenance = $prov
         $row.facts = [string[]]@()
         $row.subjects = @()
         return $row
     }
 
-    if (Test-AssessWaiverActive -Intake $Intake -CheckId $checkId -EvaluationDate $EvaluationDate) {
+    $estate = "$(Get-AssessProp $Snapshot 'estate')"
+    $waivedScopes = Get-AssessWaivedScopeSet -Intake $Intake -CheckId $checkId -EvaluationDate $EvaluationDate -ValidScopeIds $validScopeIds
+    if ($waivedScopes.Contains($estate)) {
         $row = [ordered]@{ check = $checkId }
         if ($plane) { $row.plane = $plane }
         $row.outcome = 'not-applicable'
         $row.reason = 'waived'
+        $row.inputProvenance = 'declared-confirmed'
+        $row.facts = [string[]]@()
+        $row.subjects = @()
+        return $row
+    }
+
+    $subMatch = Get-AssessCheckThirdPartySubstitute -Snapshot $Snapshot -Intake $Intake -CheckId $checkId -ValidScopeIds $validScopeIds
+    if ($subMatch.EstateMatched) {
+        $row = [ordered]@{ check = $checkId }
+        if ($plane) { $row.plane = $plane }
+        $row.outcome = 'not-applicable'
+        $row.reason = 'substituted-third-party'
+        $row.inputProvenance = $subMatch.EstateProvenance
         $row.facts = [string[]]@()
         $row.subjects = @()
         return $row
@@ -337,18 +623,23 @@ function Invoke-AvdAssessCheck {
     $licenseSku = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'licenseSku')" } else { '' }
     $m365Snap = Get-AssessProp $Snapshot 'm365'
     $naReason = $null
+    $naProv = 'declared-confirmed'
     if ($infraPosture -eq 'near-zero' -and $checkId -eq 'asm-defender-servers') {
-        $naReason = if (Test-AssessNearZeroAlternate -Snapshot $Snapshot -Intake $Intake -CheckId $checkId) { 'satisfied-by-alternate' } else { 'not-applicable-declared' }
+        if (Test-AssessNearZeroAlternate -Snapshot $Snapshot -Intake $Intake -CheckId $checkId) { $naReason = 'satisfied-by-alternate'; $naProv = 'mixed' }
+        else { $naReason = 'not-applicable-declared'; $naProv = 'declared-confirmed' }
     } elseif ($infraPosture -eq 'near-zero' -and $checkId -eq 'asm-files-private-endpoint' -and $targetCloud -ne 'usgov' -and $targetProfile -notin @('itar-cui', 'itar_cui', 'cmmc-l2')) {
-        $naReason = if (Test-AssessNearZeroAlternate -Snapshot $Snapshot -Intake $Intake -CheckId $checkId) { 'satisfied-by-alternate' } else { 'not-applicable-declared' }
+        if (Test-AssessNearZeroAlternate -Snapshot $Snapshot -Intake $Intake -CheckId $checkId) { $naReason = 'satisfied-by-alternate'; $naProv = 'mixed' }
+        else { $naReason = 'not-applicable-declared'; $naProv = 'declared-confirmed' }
     } elseif ($licenseSku -eq 'm365-f3' -and $checkId -eq 'asm-m365-shared-computer-activation' -and $true -ne (Get-AssessProp $m365Snap 'm365AppsSharedComputerActivation')) {
         $naReason = 'not-applicable-structural'
+        $naProv = 'observed'
     }
     if ($naReason) {
         $row = [ordered]@{ check = $checkId }
         if ($plane) { $row.plane = $plane }
         $row.outcome = 'not-applicable'
         $row.reason = $naReason
+        $row.inputProvenance = $naProv
         $row.facts = [string[]]@()
         $row.subjects = @()
         return $row
@@ -361,6 +652,7 @@ function Invoke-AvdAssessCheck {
             $row = [ordered]@{ check = "$(Get-AssessProp $Check 'id')" }
             $row.plane = $plane
             $row.outcome = 'unknown'
+            $row.inputProvenance = 'observed'
             $row.facts = [string[]]@()
             $row.subjects = @()
             return $row
@@ -369,8 +661,11 @@ function Invoke-AvdAssessCheck {
 
     $intakeOnly = Test-AssessIntakeOnly $Check
     $root = if ($intakeOnly) { $Intake } else { $Snapshot }
-    $estate = "$(Get-AssessProp $Snapshot 'estate')"
     $paths = Get-AssessFactPath $Register
+    $ownerMap = Get-AssessSubjectOwnerMap -Snapshot $Snapshot
+    $subOverrideScopes = $subMatch.SubjectScopeIds
+    $sawSubjectWaiver = $false
+    $sawSubjectSubstitute = $false
 
     $subjects = New-Object System.Collections.Generic.List[object]
     if ($null -ne $root) {
@@ -386,30 +681,49 @@ function Invoke-AvdAssessCheck {
                 if ($null -eq $t) { $outcome = 'unknown' }
             }
             if ($outcome -eq 'excluded') { continue }
-            if (-not $outcome -and -not $expect.Count) { $outcome = 'unknown' }
-            if (-not $outcome) {
-                $results = foreach ($e in $expect) {
-                    $v = Get-AssessPropertyValue -Subject $s -Path $e.Property
-                    if (-not $v.Found) { 'unknown'; continue }
-                    $t = Get-AssessTestResult -Actual $v.Value -Test $e.Test
-                    if ($null -eq $t) { 'unknown' } elseif ($t) { 'pass' } else { $onFail }
-                }
-                $outcome = Get-AssessWorst @($results)
-            }
             $id = if ($intakeOnly) { $estate } else { $entry.Id }
+            $ownerSub = if ($ownerMap.ContainsKey($id)) { $ownerMap[$id] } else { "$(Get-AssessProp $s 'subscription')" }
+            if ($waivedScopes.Contains($id) -or ($ownerSub -and $waivedScopes.Contains($ownerSub))) {
+                $outcome = 'not-applicable'
+                $sawSubjectWaiver = $true
+            } elseif ($subOverrideScopes.Contains($id) -or ($ownerSub -and $subOverrideScopes.Contains($ownerSub))) {
+                $outcome = 'not-applicable'
+                $sawSubjectSubstitute = $true
+            } else {
+                if (-not $outcome -and -not $expect.Count) { $outcome = 'unknown' }
+                if (-not $outcome) {
+                    $results = foreach ($e in $expect) {
+                        $v = Get-AssessPropertyValue -Subject $s -Path $e.Property
+                        if (-not $v.Found) { 'unknown'; continue }
+                        $t = Get-AssessTestResult -Actual $v.Value -Test $e.Test
+                        if ($null -eq $t) { 'unknown' } elseif ($t) { 'pass' } else { $onFail }
+                    }
+                    $outcome = Get-AssessWorst @($results)
+                }
+            }
             $subjects.Add([ordered]@{ id = $id; outcome = $outcome })
         }
     }
 
     # The check's facts that the inputs actually had, found by the register's paths.
     $had = New-Object System.Collections.Generic.List[string]
-    foreach ($f in @(Get-AssessProp $Check 'facts')) {
+    $checkFacts = @(Get-AssessProp $Check 'facts')
+    foreach ($f in $checkFacts) {
         if (Test-AssessFactPresent -Fact "$f" -Path $paths -Snapshot $Snapshot -Intake $Intake) { $had.Add("$f") }
     }
+    $citesC11 = @($checkFacts | Where-Object { "$_" -like 'c11.*' }).Count -gt 0
+    $citesIntake = @($checkFacts | Where-Object { "$_" -like 'intake.*' }).Count -gt 0
+    $checkOutcome = Get-AssessWorst @($subjects | ForEach-Object { $_.outcome })
+    $usedSubjectOverride = $sawSubjectWaiver -or $sawSubjectSubstitute
+    $rowProv = if ($citesC11 -and ($citesIntake -or $usedSubjectOverride)) { 'mixed' } elseif ($intakeOnly -or $citesIntake -or $usedSubjectOverride) { 'declared-confirmed' } else { 'observed' }
 
     $outRow = [ordered]@{ check = "$(Get-AssessProp $Check 'id')" }
     if ($plane) { $outRow.plane = $plane }
-    $outRow.outcome = Get-AssessWorst @($subjects | ForEach-Object { $_.outcome })
+    $outRow.outcome = $checkOutcome
+    if ($checkOutcome -eq 'not-applicable' -and $usedSubjectOverride) {
+        $outRow.reason = if ($sawSubjectWaiver) { 'waived' } else { 'substituted-third-party' }
+    }
+    $outRow.inputProvenance = $rowProv
     $outRow.facts = $had.ToArray()
     $outRow.subjects = $subjects.ToArray()
     return $outRow
@@ -583,9 +897,7 @@ function Get-AvdDesignTrack {
     $infraPosture = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'infraPosture')" } else { '' }
     if (-not $infraPosture) { $infraPosture = 'undecided' }
     $complianceProfile = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'complianceProfile')" } else { '' }
-    $substitutes = @(if ($null -ne $Intake) {
-            Get-AssessProp $Intake 'thirdPartySubstitutes' | Where-Object { $_ -and "$_" -ne 'none' } | ForEach-Object { "$_" }
-        })
+    $estateId = "$(Get-AssessProp $Snapshot 'estate')"
     $hostAgents = @(if ($null -ne $Intake) {
             Get-AssessProp $Intake 'hostAgents' | Where-Object { $_ } | ForEach-Object { "$_" }
         })
@@ -780,9 +1092,12 @@ function Get-AvdDesignTrack {
         $active = 0
         $notApplicable = 0
         $explicitSentinel = Get-AssessStep $E5ControlState 'sentinel-e5-data-grant'
+        $validScopeIds = Get-AssessSnapshotScopeSet -Snapshot $Snapshot
+        $subIds = @($subs | ForEach-Object { "$(Get-AssessProp $_ 'id')" } | Where-Object { $_ })
+        $exemptE5 = Get-AssessExemptE5ControlSet -Intake $Intake -EstateId $estateId -SubIds $subIds -ValidScopeIds $validScopeIds
 
         foreach ($ctrl in $controls) {
-            if ($ctrl.substituteCategory -and ($substitutes -contains $ctrl.substituteCategory)) {
+            if ($exemptE5.Contains($ctrl.id)) {
                 $notApplicable++
                 continue
             }
@@ -1018,11 +1333,188 @@ function Get-AssessStringSha256 {
     return ('sha256:' + ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant())
 }
 
+function ConvertTo-AvdJcsString {
+    # RFC 8785 section 3.2.2 string escaping with zero Unicode NFC/NFD normalization.
+    param([AllowEmptyString()][string]$Value)
+    $sb = New-Object System.Text.StringBuilder
+    $null = $sb.Append('"')
+    for ($i = 0; $i -lt $Value.Length; $i++) {
+        $ch = $Value[$i]
+        $code = [int][char]$ch
+        switch ($code) {
+            0x08 { $null = $sb.Append('\b'); break }
+            0x09 { $null = $sb.Append('\t'); break }
+            0x0A { $null = $sb.Append('\n'); break }
+            0x0C { $null = $sb.Append('\f'); break }
+            0x0D { $null = $sb.Append('\r'); break }
+            0x22 { $null = $sb.Append('\"'); break }
+            0x5C { $null = $sb.Append('\\'); break }
+            default {
+                if ([char]::IsHighSurrogate($ch)) {
+                    if (($i + 1) -lt $Value.Length -and [char]::IsLowSurrogate($Value[$i + 1])) {
+                        $null = $sb.Append($ch)
+                        $null = $sb.Append($Value[$i + 1])
+                        $i++
+                    } else {
+                        throw ("Lone UTF-16 high surrogate U+{0:X4} is invalid in RFC 8785 JCS." -f $code)
+                    }
+                } elseif ([char]::IsLowSurrogate($ch)) {
+                    throw ("Lone UTF-16 low surrogate U+{0:X4} is invalid in RFC 8785 JCS." -f $code)
+                } elseif ($code -lt 0x20) {
+                    $null = $sb.Append('\u' + $code.ToString('x4', [System.Globalization.CultureInfo]::InvariantCulture))
+                } else {
+                    $null = $sb.Append($ch)
+                }
+            }
+        }
+    }
+    $null = $sb.Append('"')
+    return $sb.ToString()
+}
+
+function Format-AvdJcsNumber {
+    # ECMAScript / RFC 8785 section 3.2.2 number serialization with 2^53-1 safe-integer guard.
+    param([Parameter(Mandatory = $true)][object]$Value)
+    if ($Value -is [bool]) { throw 'Boolean is not a JSON number.' }
+    $maxSafeLong = [long]9007199254740991
+    $ci = [System.Globalization.CultureInfo]::InvariantCulture
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or $Value -is [byte] -or $Value -is [sbyte] -or $Value -is [uint16] -or $Value -is [uint32]) {
+        $lv = [long]$Value
+        if ([Math]::Abs($lv) -gt $maxSafeLong) {
+            throw "Integer $lv exceeds RFC 8785 / JS safe integer range [-(2^53-1), +(2^53-1)]."
+        }
+        return $(if ($lv -eq 0) { '0' } else { $lv.ToString($ci) })
+    }
+    if ($Value -is [uint64]) {
+        if ($Value -gt [uint64]9007199254740991) {
+            throw "Integer $Value exceeds RFC 8785 / JS safe integer range [-(2^53-1), +(2^53-1)]."
+        }
+        return $(if ($Value -eq 0) { '0' } else { $Value.ToString($ci) })
+    }
+    if ($Value -is [decimal]) {
+        if ([Math]::Truncate($Value) -eq $Value -and [Math]::Abs($Value) -gt [decimal]9007199254740991) {
+            throw "Integer $Value exceeds RFC 8785 / JS safe integer range [-(2^53-1), +(2^53-1)]."
+        }
+        $Value = [double]$Value
+    }
+    $dv = [double]$Value
+    if ([double]::IsNaN($dv) -or [double]::IsInfinity($dv)) {
+        throw "Non-finite float '$Value' is invalid in RFC 8785 JCS."
+    }
+    if ($dv -eq 0.0) { return '0' }
+    if ([Math]::Truncate($dv) -eq $dv) {
+        if ([Math]::Abs($dv) -gt [double]$maxSafeLong) {
+            throw "Integer $dv exceeds RFC 8785 / JS safe integer range [-(2^53-1), +(2^53-1)]."
+        }
+        return ([long]$dv).ToString($ci)
+    }
+    $s = $dv.ToString('R', $ci)
+    if ($s -match '^(-?)([0-9]+(?:\.[0-9]+)?)[Ee]([+-]?[0-9]+)\z') {
+        $sign = $Matches[1]
+        $mant = $Matches[2]
+        $exp = [int]$Matches[3]
+        if ($mant.Contains('.')) { $mant = $mant.TrimEnd('0').TrimEnd('.') }
+        if ($exp -ge -6 -and $exp -lt 21) {
+            $dotIdx = $mant.IndexOf('.')
+            $digits = $mant.Replace('.', '')
+            $dotPos = $(if ($dotIdx -ge 0) { $dotIdx } else { $digits.Length }) + $exp
+            if ($dotPos -le 0) {
+                return ($sign + '0.' + ('0' * (-$dotPos)) + $digits)
+            }
+            if ($dotPos -ge $digits.Length) {
+                return ($sign + $digits + ('0' * ($dotPos - $digits.Length)))
+            }
+            return ($sign + $digits.Substring(0, $dotPos) + '.' + $digits.Substring($dotPos))
+        }
+        $expSign = if ($exp -ge 0) { '+' } else { '' }
+        return ($sign + $mant + 'e' + $expSign + $exp.ToString($ci))
+    }
+    if ($s.Contains('.')) { $s = $s.TrimEnd('0').TrimEnd('.') }
+    return $s
+}
+
+function ConvertTo-AvdJcsJson {
+    <#
+    .SYNOPSIS
+        Serializes an object to canonical RFC 8785 (JCS) JSON on Windows PowerShell 5.1 and PowerShell 7+.
+    .DESCRIPTION
+        Sorts object keys by UTF-16 code-unit order ([StringComparer]::Ordinal) without Unicode NFC/NFD
+        normalization, normalizes -0 to 0, enforces the 2^53-1 safe-integer guard, and rejects NaN/Infinity.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false, Position = 0)][AllowNull()][object]$InputObject
+    )
+    if ($null -eq $InputObject) { return 'null' }
+    if ($InputObject -is [bool]) { return $(if ($InputObject) { 'true' } else { 'false' }) }
+    if ($InputObject -is [string]) { return (ConvertTo-AvdJcsString $InputObject) }
+    if (Test-AssessNumber $InputObject) { return (Format-AvdJcsNumber $InputObject) }
+    if ($InputObject -is [datetime]) {
+        return (ConvertTo-AvdJcsString (Get-AssessDateText $InputObject "yyyy-MM-dd'T'HH:mm:ss'Z'"))
+    }
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        $keys = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($k in $InputObject.Keys) { $keys.Add("$k") }
+        $keys.Sort([System.StringComparer]::Ordinal)
+        $parts = New-Object System.Collections.Generic.List[string]
+        foreach ($k in $keys) {
+            $parts.Add((ConvertTo-AvdJcsString $k) + ':' + (ConvertTo-AvdJcsJson $InputObject[$k]))
+        }
+        return ('{' + ($parts -join ',') + '}')
+    }
+    if ($InputObject -is [System.Collections.IEnumerable]) {
+        $items = New-Object System.Collections.Generic.List[string]
+        foreach ($item in $InputObject) {
+            $items.Add((ConvertTo-AvdJcsJson $item))
+        }
+        return ('[' + ($items -join ',') + ']')
+    }
+    if ($InputObject -is [psobject]) {
+        $props = @($InputObject.PSObject.Properties)
+        $keys = New-Object 'System.Collections.Generic.List[string]'
+        $byName = New-Object 'System.Collections.Generic.Dictionary[string, object]' ([System.StringComparer]::Ordinal)
+        foreach ($p in $props) {
+            $keys.Add($p.Name)
+            $byName[$p.Name] = $p.Value
+        }
+        $keys.Sort([System.StringComparer]::Ordinal)
+        $parts = New-Object System.Collections.Generic.List[string]
+        foreach ($k in $keys) {
+            $parts.Add((ConvertTo-AvdJcsString $k) + ':' + (ConvertTo-AvdJcsJson $byName[$k]))
+        }
+        return ('{' + ($parts -join ',') + '}')
+    }
+    throw "Unsupported type for RFC 8785 JCS serialization: $($InputObject.GetType().FullName)"
+}
+
+function Get-AvdJcsSortedItem {
+    param([AllowEmptyCollection()][object[]]$Items)
+    $arr = @($Items)
+    if ($arr.Count -le 1) { return $arr }
+    $pairs = New-Object 'System.Collections.Generic.List[object]'
+    for ($i = 0; $i -lt $arr.Count; $i++) {
+        $pairs.Add([pscustomobject]@{ Key = (ConvertTo-AvdJcsJson $arr[$i]); Val = $arr[$i] })
+    }
+    $cmp = [System.StringComparer]::Ordinal
+    for ($i = 1; $i -lt $pairs.Count; $i++) {
+        $cur = $pairs[$i]
+        $j = $i - 1
+        while ($j -ge 0 -and $cmp.Compare($pairs[$j].Key, $cur.Key) -gt 0) {
+            $pairs[$j + 1] = $pairs[$j]
+            $j--
+        }
+        $pairs[$j + 1] = $cur
+    }
+    $out = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($p in $pairs) { $out.Add($p.Val) }
+    return $out.ToArray()
+}
+
 function Get-AvdScopedDesignAnalysis {
     <#
     .SYNOPSIS
         Evaluates three observable scopes (est-*, sub-*, hp-*), coverage-bounded EAR_E5, per-landing-zone
-        FOR, flat constraints.yaml rule evaluations, and deterministic trackFingerprint (ADR 0061).
+        FOR, flat constraints.yaml rule evaluations, and RFC 8785 assessmentScopeDigest (ADR 0061).
     #>
     [CmdletBinding()]
     param(
@@ -1031,17 +1523,22 @@ function Get-AvdScopedDesignAnalysis {
         [object]$DesignConstraints,
         [object]$E5ControlState,
         [object]$StandingCost,
-        [string]$EvaluationDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+        [string]$EvaluationDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'),
+        [bool]$WarnUnmatchedScopes = $true
     )
     $estateId = "$(Get-AssessProp $Snapshot 'estate')"
     $entra = Get-AssessProp $Snapshot 'entra'
     $m365 = Get-AssessProp $Snapshot 'm365'
     $subs = @(Get-AssessProp $Snapshot 'subscriptions' | Where-Object { $null -ne $_ })
+    $validScopeIds = Get-AssessSnapshotScopeSet -Snapshot $Snapshot
+    if ($WarnUnmatchedScopes) {
+        Test-AssessIntakeScope -Intake $Intake -ValidScopeIds $validScopeIds
+    }
 
     $declByScope = @{}
     foreach ($decl in @(if ($null -ne $Intake) { Get-AssessProp $Intake 'scopeDeclarations' | Where-Object { $null -ne $_ } })) {
         $sid = "$(Get-AssessProp $decl 'scopeId')"
-        if ($sid) { $declByScope[$sid] = $decl }
+        if ($sid -and $validScopeIds.Contains($sid)) { $declByScope[$sid] = $decl }
     }
 
     $baseIsolation = if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'isolationClass')") { "$(Get-AssessProp $Intake 'isolationClass')" } else { 'standard' }
@@ -1058,9 +1555,10 @@ function Get-AvdScopedDesignAnalysis {
             default { Get-AssessSubscribedLicenseTier -Entra $entra }
         }
     }
-    $baseSubs = @(if ($null -ne $Intake) { Get-AssessProp $Intake 'thirdPartySubstitutes' | Where-Object { $_ -and "$_" -ne 'none' } | ForEach-Object { "$_" } })
     $hostAgents = @(if ($null -ne $Intake) { Get-AssessProp $Intake 'hostAgents' | Where-Object { $_ } | ForEach-Object { "$_" } })
     $identityLane = if ($null -ne $Intake) { "$(Get-AssessProp $Intake 'identityConstraints')" } else { '' }
+    $subIds = @($subs | ForEach-Object { "$(Get-AssessProp $_ 'id')" } | Where-Object { $_ })
+    $exemptE5 = Get-AssessExemptE5ControlSet -Intake $Intake -EstateId $estateId -SubIds $subIds -ValidScopeIds $validScopeIds
 
     $getScopeVal = {
         param([string]$ScopeId, [string]$Field, [string]$Fallback)
@@ -1269,7 +1767,7 @@ function Get-AvdScopedDesignAnalysis {
         $observed = 0; $active = 0; $notApplicable = 0
         $explicitSent = Get-AssessStep $E5ControlState 'sentinel-e5-data-grant'
         foreach ($ctrl in $controls) {
-            if ($ctrl.substituteCategory -and ($baseSubs -contains $ctrl.substituteCategory)) { $notApplicable++; continue }
+            if ($exemptE5.Contains($ctrl.id)) { $notApplicable++; continue }
             if ($ctrl.id -eq 'sentinel-e5-data-grant' -and $baseInfraPosture -eq 'near-zero' -and -not $explicitSent.Found) { $notApplicable++; continue }
             if ($ctrl.plane -eq 'm365' -and "$(Get-AssessProp $Intake 'm365PlaneScope')" -eq 'not-used') { $notApplicable++; continue }
             $override = Get-AssessStep $E5ControlState $ctrl.id
@@ -1334,20 +1832,27 @@ function Get-AvdScopedDesignAnalysis {
         }
     }
 
-    # Deterministic trackFingerprint over sorted resolved scope vectors + active unexpired waivers.
-    $fpScopes = @($scopes | Sort-Object { $_.scopeId } | ForEach-Object {
-        [ordered]@{
-            scopeId           = $_.scopeId
-            scopeKind         = $_.scopeKind
-            presetLabel       = if ($_.Contains('presetLabel')) { $_.presetLabel } else { '' }
-            isolationClass    = if ($_.Contains('isolationClass')) { $_.isolationClass } else { '' }
-            availabilityClass = if ($_.Contains('availabilityClass')) { $_.availabilityClass } else { '' }
+    # Deterministic RFC 8785 JCS assessmentScopeDigest over sorted resolved scope vectors + active unexpired waivers.
+    $fpScopes = @($scopes | ForEach-Object {
+        $item = [ordered]@{
+            scopeId        = $_.scopeId
+            scopeKind      = $_.scopeKind
+            presetLabel    = if ($_.Contains('presetLabel')) { $_.presetLabel } else { '' }
+            isolationClass = if ($_.Contains('isolationClass')) { $_.isolationClass } else { '' }
         }
+        if ($_.Contains('availabilityClass') -and $_.availabilityClass) {
+            $item.availabilityClass = $_.availabilityClass
+        } else {
+            $item.availabilityClass = ''
+        }
+        $item
     })
+    $fpScopes = @(Get-AvdJcsSortedItem -Items $fpScopes)
+
     $fpWaivers = @(if ($null -ne $Intake) {
         Get-AssessProp $Intake 'waivers' | Where-Object { $null -ne $_ } | Where-Object {
-            Test-AssessWaiverActive -Intake $Intake -CheckId "$(Get-AssessProp $_ 'checkId')" -EvaluationDate $EvaluationDate
-        } | Sort-Object { "$(Get-AssessProp $_ 'checkId')|$(Get-AssessProp $_ 'scopeId')" } | ForEach-Object {
+            Test-AssessSingleWaiverActive -Waiver $_ -EvaluationDate $EvaluationDate -ValidScopeIds $validScopeIds
+        } | ForEach-Object {
             [ordered]@{
                 checkId      = "$(Get-AssessProp $_ 'checkId')"
                 scopeId      = "$(Get-AssessProp $_ 'scopeId')"
@@ -1356,14 +1861,15 @@ function Get-AvdScopedDesignAnalysis {
             }
         }
     })
-    $fpPayload = ([ordered]@{ scopes = $fpScopes; waivers = $fpWaivers }) | ConvertTo-Json -Depth 8 -Compress
-    $fingerprint = Get-AssessStringSha256 -Text $fpPayload
+    $fpWaivers = @(Get-AvdJcsSortedItem -Items $fpWaivers)
+    $fpPayload = ConvertTo-AvdJcsJson ([ordered]@{ scopes = @($fpScopes); waivers = @($fpWaivers) })
+    $scopeDigest = Get-AssessStringSha256 -Text $fpPayload
 
     return [ordered]@{
-        designScopes      = $scopes.ToArray()
-        constraintResults = $constraintResults.ToArray()
-        trackFingerprint  = $fingerprint
-        provisional       = [bool]$anyProvisional
+        designScopes          = $scopes.ToArray()
+        constraintResults     = $constraintResults.ToArray()
+        assessmentScopeDigest = $scopeDigest
+        provisional           = [bool]$anyProvisional
     }
 }
 
@@ -1399,15 +1905,17 @@ function Get-AvdAssessment {
         throw "The method cites fact register v$(Get-AssessProp $Method 'factRegister'); the register given is v$(Get-AssessProp $Register 'version'). Re-pin assess/ and contracts/ together."
     }
     $estate = "$(Get-AssessProp $Snapshot 'estate')"
-    if ($estate -cnotmatch '^est-[0-9a-f]{8}$') { throw 'The snapshot has no estate pseudonym.' }
+    if ($estate -cnotmatch '^est-[0-9a-f]{8}\z') { throw 'The snapshot has no estate pseudonym.' }
     $factsUtc = Get-AssessDateText (Get-AssessProp $Snapshot 'generatedUtc') "yyyy-MM-dd'T'HH:mm:ss'Z'"
-    if ($factsUtc -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$') { throw 'The snapshot has no generatedUtc in UTC (yyyy-MM-ddTHH:mm:ssZ).' }
+    if ($factsUtc -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z') { throw 'The snapshot has no generatedUtc in UTC (yyyy-MM-ddTHH:mm:ssZ).' }
     $answeredOn = if ($null -ne $Intake) { Get-AssessDateText (Get-AssessProp $Intake 'answeredOn') 'yyyy-MM-dd' } else { $null }
-    if ($null -ne $Intake -and $answeredOn -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') { throw 'The intake has no answeredOn date (yyyy-MM-dd).' }
+    if ($null -ne $Intake -and $answeredOn -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}\z') { throw 'The intake has no answeredOn date (yyyy-MM-dd).' }
     if ($null -ne $Intake -and -not $IntakeSha256) { throw 'An intake needs its SHA-256.' }
     if ($null -ne $Intake -and "$(Get-AssessProp $Intake 'estate')" -ne $estate) { throw "The intake is for another estate than the snapshot ($estate)." }
 
     $evalDate = $GeneratedUtc.Substring(0, 10)
+    $validScopeIds = Get-AssessSnapshotScopeSet -Snapshot $Snapshot
+    Test-AssessIntakeScope -Intake $Intake -ValidScopeIds $validScopeIds
     $results = @(foreach ($c in @(Get-AssessProp $Method 'checks')) { Invoke-AvdAssessCheck -Check $c -Snapshot $Snapshot -Intake $Intake -Register $Register -EvaluationDate $evalDate })
     foreach ($r in $results) {
         foreach ($s in $r.subjects) {
@@ -1442,6 +1950,8 @@ function Get-AvdAssessment {
             $null -ne (Get-AssessProp $Intake 'licenseSku') -or
             $null -ne (Get-AssessProp $Intake 'infraPosture') -or
             $null -ne (Get-AssessProp $Intake 'thirdPartySubstitutes') -or
+            $null -ne (Get-AssessProp $Intake 'controlSubstitutes') -or
+            $null -ne (Get-AssessProp $Intake 'useCases') -or
             $null -ne (Get-AssessProp $Intake 'isolationClass') -or
             $null -ne (Get-AssessProp $Intake 'availabilityClass') -or
             $null -ne (Get-AssessProp $Intake 'legacyAuthRequired') -or
@@ -1451,12 +1961,21 @@ function Get-AvdAssessment {
     )
     if ($hasDesignTrackInput) {
         $report.designTrack = Get-AvdDesignTrack -Snapshot $Snapshot -Intake $Intake -E5ControlState $E5ControlState -StandingCost $StandingCost
-        $scoped = Get-AvdScopedDesignAnalysis -Snapshot $Snapshot -Intake $Intake -DesignConstraints $DesignConstraints -E5ControlState $E5ControlState -StandingCost $StandingCost -EvaluationDate $evalDate
+        $scoped = Get-AvdScopedDesignAnalysis -Snapshot $Snapshot -Intake $Intake -DesignConstraints $DesignConstraints -E5ControlState $E5ControlState -StandingCost $StandingCost -EvaluationDate $evalDate -WarnUnmatchedScopes $false
         $report.designScopes = $scoped.designScopes
-        $report.trackFingerprint = $scoped.trackFingerprint
+        $report.assessmentScopeDigest = $scoped.assessmentScopeDigest
         $report.provisional = $scoped.provisional
         if ($null -ne $DesignConstraints) {
             $report.constraintResults = $scoped.constraintResults
+        }
+    }
+    $interrogation = if ($null -ne $Intake) { Get-AssessProp $Intake 'interrogation' } else { $null }
+    if ($null -ne $interrogation) {
+        $report.interrogation = [ordered]@{
+            ruleSetSha256     = "$(Get-AssessProp $interrogation 'ruleSetSha256')"
+            designFingerprint = "$(Get-AssessProp $interrogation 'designFingerprint')"
+            status            = "$(Get-AssessProp $interrogation 'status')"
+            costGuardOutcome  = "$(Get-AssessProp $interrogation 'costGuardOutcome')"
         }
     }
     return $report
@@ -1638,4 +2157,4 @@ function Compare-AvdAssessment {
     }
 }
 
-Export-ModuleMember -Function Invoke-AvdAssessCheck, Get-AvdAssessScore, Get-AvdAssessPlaneScore, Get-AvdAssessDecision, Get-AvdDesignTrack, Invoke-AvdConstraintTable, Get-AvdScopedDesignAnalysis, Get-AvdAssessment, Compare-AvdAssessment
+Export-ModuleMember -Function Invoke-AvdAssessCheck, Get-AvdAssessScore, Get-AvdAssessPlaneScore, Get-AvdAssessDecision, Get-AvdDesignTrack, Invoke-AvdConstraintTable, Get-AvdScopedDesignAnalysis, Get-AvdAssessment, Compare-AvdAssessment, ConvertTo-AvdJcsJson

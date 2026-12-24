@@ -104,6 +104,18 @@ Describe 'Pinned copies' {
     $ids = @($script:register.facts.id)
     foreach ($c in $script:method.checks) { foreach ($f in $c.facts) { $ids | Should -Contain $f -Because $c.id } }
   }
+
+  It 'site/interrogate pack and sha256 match contracts/ and interrogation-pack-pin.mjs PACK_SHA256' {
+    $cPack = [System.IO.File]::ReadAllBytes((Join-Path $script:root 'contracts/interrogation-pack.json'))
+    $sPack = [System.IO.File]::ReadAllBytes((Join-Path $script:root 'site/interrogate/interrogation-pack.json'))
+    [System.Linq.Enumerable]::SequenceEqual($cPack, $sPack) | Should -BeTrue
+    $cSha = [System.IO.File]::ReadAllBytes((Join-Path $script:root 'contracts/interrogation-pack.sha256'))
+    $sSha = [System.IO.File]::ReadAllBytes((Join-Path $script:root 'site/interrogate/interrogation-pack.sha256'))
+    [System.Linq.Enumerable]::SequenceEqual($cSha, $sSha) | Should -BeTrue
+    $cPins = Read-TestJson 'contracts/PINS.json'
+    $pinJs = Get-Content -LiteralPath (Join-Path $script:root 'site/interrogate/interrogation-pack-pin.mjs') -Raw -Encoding UTF8
+    $pinJs | Should -Match ("PACK_SHA256\s*=\s*'" + [regex]::Escape($cPins.files.'interrogation-pack.json') + "'")
+  }
 }
 
 Describe 'Invoke-AvdAssessCheck' {

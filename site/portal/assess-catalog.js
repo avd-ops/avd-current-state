@@ -10,7 +10,7 @@
   'use strict';
   return {
     "method": 11,
-    "assessCommit": "f6be4221dbf7ec4bcbacae2c18d26cfacdb47452",
+    "assessCommit": "b9ee28ccc23226c9f39e8881dd589bdf88608517",
     "landingZoneCommit": "ae6e80b574cccde570d0053d4c62b519d31052a8",
     "checks": {
       "asm-personal-start-vm-on-connect": {

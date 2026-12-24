@@ -5,7 +5,7 @@
 .DESCRIPTION
     Pure offline functions for PowerShell 5.1 and 7+: external bootstrap pre-flight checks,
     immutable C11 observed-slot pre-loading, observed-vs-declared intent diffing, and safe
-    conversion from redacted avd-interrogation-bundle/v1 outputs into avd-intake/v1 (C19).
+    conversion from redacted avd-interrogation-bundle/v1|v2 outputs into avd-intake/v1|v2 (C19).
     Never mutates Azure, never invokes an LLM, and refuses leaked private keys or <10 cohorts.
 #>
 
@@ -68,7 +68,7 @@ function Test-InterrogationBundleSafety {
         'groupIds'
     )
     $allowedBands = @('10-25', '26-100', '100+')
-    $pseudonymRe = '^(est|sub|hp|st)-[0-9a-z]{4,12}$'
+    $pseudonymRe = '^(est|sub|hp|st)-[0-9a-z]{4,12}\z'
 
     if ($Node -is [System.Collections.IEnumerable] -and -not ($Node -is [string]) -and -not ($Node -is [System.Collections.IDictionary])) {
         $idx = 0
@@ -100,6 +100,23 @@ function Test-InterrogationBundleSafety {
             foreach ($sub in @(Test-InterrogationBundleSafety -Node $v -Path $childPath)) {
                 $issues.Add($sub)
             }
+        }
+    }
+    if ($Path -eq '$' -and "$(Get-InterrogationProp $Node 'schema')" -ceq 'avd-interrogation-bundle/v2') {
+        $validSources = @('observed-c11', 'human', 'prior', 'gac-deduced', 'llm-proposed')
+        $dIdx = 0
+        foreach ($d in @(Get-InterrogationProp $Node 'decisions' | Where-Object { $null -ne $_ })) {
+            $src = Get-InterrogationProp $d 'source'
+            $conf = Get-InterrogationProp $d 'confirmed'
+            if ($null -eq $src -or $validSources -notcontains "$src") {
+                $issues.Add("$.decisions[$dIdx].source: invalid or missing decision source '$src'")
+            }
+            if ($conf -isnot [bool]) {
+                $issues.Add("$.decisions[$dIdx].confirmed: missing boolean confirmed flag")
+            } elseif ("$src" -in @('observed-c11', 'gac-deduced', 'llm-proposed') -and -not $conf) {
+                $issues.Add("$.decisions[$dIdx]: source '$src' requires confirmed=true")
+            }
+            $dIdx++
         }
     }
     return $issues.ToArray()
@@ -403,16 +420,17 @@ function Compare-AvdInterrogationIntent {
 function ConvertTo-AvdIntakeFromInterrogation {
     <#
     .SYNOPSIS
-        Converts a validated, redacted avd-interrogation-bundle/v1 object into avd-intake/v1 (C19).
+        Converts a validated, redacted avd-interrogation-bundle/v1 or v2 object into avd-intake/v2 (default) or v1 (C19).
     .DESCRIPTION
         Refuses any bundle carrying forbidden private keys (evidenceSaltHex, approverRole, approvedOn,
         quoteSpan, exactUserCount, sourcePoolId, groupIds) or disallowed <10 sampleBand values (1-2, 3-9).
+        Refuses lossy v1 conversion whenever hasSuppressedSmallCohorts is true or any ID is non-8-hex.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][object]$Bundle,
-        [Parameter(Mandatory = $true)][ValidatePattern('^est-[0-9a-f]{8}$')][string]$Estate,
-        [Parameter(Mandatory = $true)][ValidatePattern('^\d{4}-\d{2}-\d{2}$')][string]$AnsweredOn,
+        [Parameter(Mandatory = $true)][ValidatePattern('^est-[0-9a-z]{4,12}\z')][string]$Estate,
+        [Parameter(Mandatory = $true)][ValidatePattern('^\d{4}-\d{2}-\d{2}\z')][string]$AnsweredOn,
         [Parameter(Mandatory = $true)][bool]$ResidencyRequired,
         [string[]]$ResidencyRegions = @(),
         [string[]]$PreferredRegions = @(),
@@ -420,15 +438,60 @@ function ConvertTo-AvdIntakeFromInterrogation {
         [Parameter(Mandatory = $true)][object]$WorkingHours,
         [ValidateSet('entra-only', 'hybrid-ad', 'entra-ds', 'undecided')][string]$IdentityConstraints = 'undecided',
         [ValidateSet('', 'commercial', 'usgov')][string]$Cloud = '',
-        [object[]]$Waivers = @()
+        [object[]]$Waivers = @(),
+        [ValidateSet('v1', 'v2')][string]$TargetVersion = 'v2',
+        [string[]]$UseCases = @(),
+        [object[]]$ControlSubstitutes = @(),
+        [switch]$AllowLossyV1
     )
 
-    if ("$(Get-InterrogationProp $Bundle 'schema')" -ne 'avd-interrogation-bundle/v1') {
-        throw "Expected bundle schema 'avd-interrogation-bundle/v1'."
+    $bundleSchema = "$(Get-InterrogationProp $Bundle 'schema')"
+    if ($bundleSchema -notin @('avd-interrogation-bundle/v1', 'avd-interrogation-bundle/v2')) {
+        throw "Expected bundle schema 'avd-interrogation-bundle/v1' or 'avd-interrogation-bundle/v2' (got '$bundleSchema')."
     }
     $safetyIssues = @(Test-InterrogationBundleSafety -Node $Bundle)
     if ($safetyIssues.Count -gt 0) {
         throw ("Bundle rejected by safety check: " + ($safetyIssues -join '; '))
+    }
+
+    $hasSuppressed = if ($bundleSchema -ceq 'avd-interrogation-bundle/v2') {
+        [bool](Get-InterrogationProp $Bundle 'hasSuppressedSmallCohorts')
+    } else {
+        $supCnt = Get-InterrogationProp $Bundle 'suppressedSmallCohortCount'
+        ($null -ne $supCnt -and [int]$supCnt -gt 0)
+    }
+
+    if ($TargetVersion -eq 'v1') {
+        if ($hasSuppressed) {
+            throw 'Refusing lossy avd-intake/v1 conversion when hasSuppressedSmallCohorts is true.'
+        }
+        if ($Estate -cnotmatch '^est-[0-9a-f]{8}\z') {
+            throw "Refusing lossy v1 conversion: estate '$Estate' is incompatible with avd-intake/v1 8-hex estateId."
+        }
+        foreach ($colName in @('cohorts', 'decisions', 'conflicts', 'blockers')) {
+            foreach ($item in @(Get-InterrogationProp $Bundle $colName | Where-Object { $null -ne $_ })) {
+                $cid = "$(Get-InterrogationProp $item 'cohortId')"
+                if ($cid -and $cid -cnotmatch '^(est|sub|hp)-[0-9a-f]{8}\z') {
+                    throw "Refusing lossy v1 conversion: cohortId '$cid' is incompatible with avd-intake/v1 8-hex scopeId."
+                }
+            }
+        }
+        $hasV2Only = ($bundleSchema -ceq 'avd-interrogation-bundle/v2') -or ($UseCases.Count -gt 0) -or ($ControlSubstitutes.Count -gt 0)
+        if (-not $AllowLossyV1.IsPresent -and $hasV2Only) {
+            throw 'Refusing lossy v2 -> v1 conversion without -AllowLossyV1.'
+        }
+    }
+
+    $cohortsList = @(Get-InterrogationProp $Bundle 'cohorts' | Where-Object { $null -ne $_ })
+    $stampByCohort = @{}
+    $distinctStamps = New-Object System.Collections.Generic.List[string]
+    foreach ($ch in $cohortsList) {
+        $chId = "$(Get-InterrogationProp $ch 'cohortId')"
+        $stId = "$(Get-InterrogationProp $ch 'stampId')"
+        if ($chId -and $stId) {
+            $stampByCohort[$chId] = $stId
+            if (-not $distinctStamps.Contains($stId)) { $distinctStamps.Add($stId) }
+        }
     }
 
     $scopeDeclsById = [ordered]@{}
@@ -441,12 +504,15 @@ function ConvertTo-AvdIntakeFromInterrogation {
     $validPosture = @('near-zero', 'enterprise', 'undecided')
     $validTier = @('floor', 'e5', 'e7', 'unknown')
     $validSku = @('m365-f1', 'm365-f3', 'm365-business-premium', 'm365-e3', 'm365-e5', 'm365-e7', 'windows-enterprise-or-vda', 'rds-cal-sa', 'per-user-access', 'mixed', 'unknown')
+    $scopeIdRe = if ($TargetVersion -eq 'v1') { '^(est|sub|hp)-[0-9a-f]{8}\z' } else { '^(est|sub|hp)-[0-9a-z]{4,12}\z' }
 
     foreach ($d in @(Get-InterrogationProp $Bundle 'decisions' | Where-Object { $null -ne $_ })) {
         $cid = "$(Get-InterrogationProp $d 'cohortId')"
         $rawField = "$(Get-InterrogationProp $d 'field')"
         $val = Get-InterrogationProp $d 'value'
-        $leaf = if ($rawField -match '\.') { ($rawField -split '\.')[-1] } else { $rawField }
+        $parts = $rawField -split '\.'
+        $prefix = if ($parts.Count -gt 1) { $parts[0] } else { 'hp' }
+        $leaf = $parts[-1]
         if ($null -eq $val) { continue }
 
         if ($leaf -eq 'identityLane' -and $validIdentity -contains "$val") {
@@ -462,20 +528,32 @@ function ConvertTo-AvdIntakeFromInterrogation {
             continue
         }
 
-        if ($cid -cmatch '^(est|sub|hp)-[0-9a-f]{8}$') {
-            $allowedScopeField = (
-                ($leaf -eq 'isolationClass' -and $validIso -contains "$val") -or
-                ($leaf -eq 'availabilityClass' -and $validAvail -contains "$val") -or
-                ($leaf -eq 'legacyAuthRequired' -and $validLegacy -contains "$val") -or
-                ($leaf -eq 'infraPosture' -and $validPosture -contains "$val") -or
-                ($leaf -eq 'licenseTier' -and $validTier -contains "$val") -or
-                ($leaf -eq 'licenseSku' -and $validSku -contains "$val")
-            )
-            if ($allowedScopeField) {
-                if (-not $scopeDeclsById.Contains($cid)) {
-                    $scopeDeclsById[$cid] = [ordered]@{ scopeId = $cid }
+        $allowedScopeField = (
+            ($leaf -eq 'isolationClass' -and $validIso -contains "$val") -or
+            ($leaf -eq 'availabilityClass' -and $validAvail -contains "$val") -or
+            ($leaf -eq 'legacyAuthRequired' -and $validLegacy -contains "$val") -or
+            ($leaf -eq 'infraPosture' -and $validPosture -contains "$val") -or
+            ($leaf -eq 'licenseTier' -and $validTier -contains "$val") -or
+            ($leaf -eq 'licenseSku' -and $validSku -contains "$val")
+        )
+        if ($allowedScopeField) {
+            $targetScopeId = $null
+            if ($prefix -eq 'est') {
+                if ($Estate -cmatch '^est-' -and $Estate -cmatch $scopeIdRe) { $targetScopeId = $Estate }
+            } elseif ($prefix -eq 'sub') {
+                $cand = if ($stampByCohort.ContainsKey($cid)) { $stampByCohort[$cid] }
+                elseif ($cid -cmatch '^sub-' -and $cid -cmatch $scopeIdRe) { $cid }
+                elseif ($distinctStamps.Count -eq 1) { $distinctStamps[0] }
+                else { '' }
+                if ($cand -cmatch '^sub-' -and $cand -cmatch $scopeIdRe) { $targetScopeId = $cand }
+            } elseif ($prefix -eq 'hp') {
+                if ($cid -cmatch '^hp-' -and $cid -cmatch $scopeIdRe) { $targetScopeId = $cid }
+            }
+            if ($targetScopeId) {
+                if (-not $scopeDeclsById.Contains($targetScopeId)) {
+                    $scopeDeclsById[$targetScopeId] = [ordered]@{ scopeId = $targetScopeId }
                 }
-                $scopeDeclsById[$cid][$leaf] = "$val"
+                $scopeDeclsById[$targetScopeId][$leaf] = "$val"
                 if (-not $topMap.Contains($leaf)) { $topMap[$leaf] = "$val" }
             }
         }
@@ -488,7 +566,7 @@ function ConvertTo-AvdIntakeFromInterrogation {
     $prefList = New-Object System.Collections.Generic.List[string]
     foreach ($r in $PreferredRegions) { if ($r) { $prefList.Add("$r") } }
     $intake = [ordered]@{
-        schema              = 'avd-intake/v1'
+        schema              = if ($TargetVersion -eq 'v2') { 'avd-intake/v2' } else { 'avd-intake/v1' }
         estate              = $Estate
         answeredOn          = $AnsweredOn
         residency           = [ordered]@{
@@ -511,7 +589,54 @@ function ConvertTo-AvdIntakeFromInterrogation {
         $intake.scopeDeclarations = @($scopeDeclsById.Values)
     }
     if ($Waivers.Count -gt 0) {
-        $intake.waivers = @($Waivers)
+        if ($hasSuppressed) {
+            $visCohorts = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+            $visStamps = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+            foreach ($ch in $cohortsList) {
+                $chId = "$(Get-InterrogationProp $ch 'cohortId')"
+                $stId = "$(Get-InterrogationProp $ch 'stampId')"
+                if ($chId) { $null = $visCohorts.Add($chId) }
+                if ($stId) { $null = $visStamps.Add($stId) }
+            }
+            if ($visCohorts.Count -gt 0) {
+                $filteredWaivers = @(foreach ($w in @($Waivers)) {
+                    $wsid = "$(Get-InterrogationProp $w 'scopeId')"
+                    if ($wsid -cmatch '^est-' -or ($wsid -cmatch '^sub-' -and $visStamps.Contains($wsid)) -or ($wsid -cmatch '^hp-' -and $visCohorts.Contains($wsid))) {
+                        $w
+                    }
+                })
+                if ($filteredWaivers.Count -gt 0) { $intake.waivers = $filteredWaivers }
+            }
+        } else {
+            $intake.waivers = @($Waivers)
+        }
+    }
+    if ($TargetVersion -eq 'v2') {
+        $uniqueUseCases = New-Object System.Collections.Generic.List[string]
+        foreach ($uc in @($UseCases)) {
+            $u = "$uc".Trim()
+            if ($u -and -not $uniqueUseCases.Contains($u)) { $uniqueUseCases.Add($u) }
+        }
+        if ($uniqueUseCases.Count -gt 0) {
+            $intake.useCases = $uniqueUseCases.ToArray()
+        }
+        if ($cohortsList.Count -gt 0) {
+            $band = "$(Get-InterrogationProp $cohortsList[0] 'sampleBand')"
+            if ($band) { $intake.sampleBand = $band }
+        }
+        $intake.hasSuppressedSmallCohorts = [bool]$hasSuppressed
+        if ($ControlSubstitutes.Count -gt 0) {
+            $intake.controlSubstitutes = @($ControlSubstitutes)
+        }
+        $designFp = "$(Get-InterrogationProp $Bundle 'designFingerprint')"
+        if ($designFp -cmatch '^sha256:[0-9a-f]{64}\z') {
+            $intake.interrogation = [ordered]@{
+                ruleSetSha256     = "$(Get-InterrogationProp $Bundle 'ruleSetSha256')"
+                designFingerprint = $designFp
+                status            = "$(Get-InterrogationProp $Bundle 'status')"
+                costGuardOutcome  = "$(Get-InterrogationProp $Bundle 'costGuardOutcome')"
+            }
+        }
     }
 
     return $intake

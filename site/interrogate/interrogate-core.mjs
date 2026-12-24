@@ -24,6 +24,78 @@ export const PROV_UNKNOWN = 'unknown';
 export const PROV_UNDECIDED = 'undecided';
 const META_PROVENANCES = new Set([PROV_UNKNOWN, PROV_UNDECIDED]);
 
+export const SOURCE_OBSERVED = 'observed-c11';
+export const SOURCE_HUMAN = 'human';
+export const SOURCE_PRIOR = 'prior';
+export const SOURCE_GAC = 'gac-deduced';
+export const SOURCE_LLM = 'llm-proposed';
+const VALID_DECISION_SOURCES = new Set([SOURCE_OBSERVED, SOURCE_HUMAN, SOURCE_PRIOR, SOURCE_GAC, SOURCE_LLM]);
+
+const STRICT_V1_ESTATE_RE = /^est-[0-9a-f]{8}$/;
+const STRICT_V1_SCOPE_RE = /^(est|sub|hp)-[0-9a-f]{8}$/;
+const SCOPE_V2_RE = /^(est|sub|hp)-[0-9a-z]{4,12}$/;
+
+export const VAR_SCOPE_PREFIX = {
+  cloud: 'est',
+  identityLane: 'est',
+  licenseTier: 'est',
+  licenseSku: 'est',
+  infraPosture: 'est',
+  availabilityClass: 'est',
+  isolationClass: 'est',
+  legacyAuthRequired: 'est',
+  desktopOfficeDeployed: 'est',
+  hasWindowsClientAddOn: 'est',
+  isolationEdges: 'est',
+  sentinelEnabled: 'sub',
+  sentinelDataLakeAttached: 'sub',
+  sentinelGrantMisuseDetected: 'sub',
+  mediaTier: 'sub',
+  cloudOnlyServiceEnabled: 'sub',
+  sharesBoundaryWithStandard: 'sub',
+  endpointPosture: 'sub',
+  poolType: 'hp',
+  hostPlacement: 'hp',
+  maxSessionLimit: 'hp',
+  gpuVendor: 'hp',
+  estimatedHosts: 'hp',
+  hostCount: 'hp',
+  hostAgent: 'hp',
+  appMultiSessionCompat: 'hp',
+  connectivity: 'hp'
+};
+
+export const VALID_USE_CASE_PRIORS = {
+  'task-worker': { poolType: 'pooled', gpuVendor: 'none' },
+  'knowledge-worker': { poolType: 'pooled', gpuVendor: 'none' },
+  developer: { poolType: 'personal', gpuVendor: 'none' },
+  'graphics-power': { gpuVendor: 'nvidia' },
+  'contact-center': { poolType: 'pooled', gpuVendor: 'none' },
+  'external-contractor': { poolType: 'pooled', gpuVendor: 'none' },
+  'external-customer': { poolType: 'pooled', gpuVendor: 'none' },
+  'legacy-app': { poolType: 'personal', appMultiSessionCompat: 'incompatible' },
+  'regulated-data': { isolationClass: 'regulated-itar-cui' }
+};
+
+export const VALID_USE_CASE_IDS = [
+  'task-worker',
+  'knowledge-worker',
+  'developer',
+  'graphics-power',
+  'contact-center',
+  'external-contractor',
+  'external-customer',
+  'legacy-app',
+  'app-near-data',
+  'regulated-data',
+  'temporary-workforce'
+];
+
+const VALID_WAIVER_ROLES = new Set(['security-architect', 'cloud-platform-lead', 'compliance-officer', 'risk-owner']);
+const VALID_WAIVER_EXPIRY_DAYS = new Set([30, 90, 180, 365]);
+const ISO_DATE_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+const SHA256_PREFIXED_RE = /^sha256:[0-9a-f]{64}$/;
+
 const PSEUDONYM_RE = /^(est|sub|hp|st)-[0-9a-z]{4,12}$/;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 const UUID_RE = /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/;
@@ -70,7 +142,17 @@ function jcsEscapeString(s) {
     else if (code === 0x22) out += '\\"';
     else if (code === 0x5c) out += '\\\\';
     else if (code < 0x20) out += '\\u' + code.toString(16).padStart(4, '0');
-    else out += s[i];
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += s[i] + s[i + 1];
+        i += 1;
+      } else {
+        throw new RangeError(`lone UTF-16 high surrogate U+${code.toString(16).toUpperCase()} invalid in RFC 8785 JCS`);
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new RangeError(`lone UTF-16 low surrogate U+${code.toString(16).toUpperCase()} invalid in RFC 8785 JCS`);
+    } else out += s[i];
   }
   return out + '"';
 }
@@ -86,7 +168,7 @@ function jcsFormatNumber(val) {
   return JSON.stringify(val);
 }
 
-function utf16Compare(a, b) {
+export function utf16Compare(a, b) {
   if (a < b) return -1;
   if (a > b) return 1;
   return 0;
@@ -126,10 +208,41 @@ export async function sha256JcsHex(obj) {
   return `sha256:${hex}`;
 }
 
-export async function computeTrackFingerprint(resolvedScopeVectors, activeWaivers) {
+export async function computeDesignFingerprint(resolvedScopeVectors, activeWaivers) {
   const vecSorted = [...(resolvedScopeVectors || [])].sort((a, b) => utf16Compare(jcsDumps(a), jcsDumps(b)));
   const waivSorted = [...(activeWaivers || [])].sort((a, b) => utf16Compare(jcsDumps(a), jcsDumps(b)));
   return sha256JcsHex({ activeWaivers: waivSorted, resolvedScopeVectors: vecSorted });
+}
+
+export async function computeTrackFingerprint(resolvedScopeVectors, activeWaivers) {
+  return computeDesignFingerprint(resolvedScopeVectors, activeWaivers);
+}
+
+export function isWaiverActive(waiver, evaluationDate) {
+  if (!waiver || typeof waiver !== 'object') return false;
+  const approvedOn = waiver.approvedOn;
+  const approverRole = waiver.approverRole;
+  const expiryDays = waiver.expiryDays;
+  const evidenceHash = waiver.evidenceHash;
+  if (typeof approvedOn !== 'string' || !ISO_DATE_RE.test(approvedOn)) return false;
+  if (typeof approverRole !== 'string' || !VALID_WAIVER_ROLES.has(approverRole)) return false;
+  if (typeof expiryDays !== 'number' || !Number.isInteger(expiryDays) || !VALID_WAIVER_EXPIRY_DAYS.has(expiryDays)) return false;
+  if (typeof evidenceHash !== 'string' || !SHA256_PREFIXED_RE.test(evidenceHash)) return false;
+  if (typeof evaluationDate !== 'string' || !ISO_DATE_RE.test(evaluationDate)) return false;
+  const appMs = Date.parse(`${approvedOn}T00:00:00Z`);
+  const evalMs = Date.parse(`${evaluationDate}T00:00:00Z`);
+  if (Number.isNaN(appMs) || Number.isNaN(evalMs)) return false;
+  const checkAppIso = new Date(appMs).toISOString().slice(0, 10);
+  const checkEvalIso = new Date(evalMs).toISOString().slice(0, 10);
+  if (checkAppIso !== approvedOn || checkEvalIso !== evaluationDate) return false;
+  if (appMs > evalMs) return false;
+  const expMs = appMs + (expiryDays * 86400000);
+  if (!Number.isFinite(expMs) || expMs > 253402214400000) return false;
+  return expMs >= evalMs;
+}
+
+export function filterActiveWaivers(waivers, evaluationDate) {
+  return (waivers || []).filter((w) => isWaiverActive(w, evaluationDate)).map((w) => ({ ...w }));
 }
 
 export async function verifyAndParsePack(rawBytes, expectedSha256Hex) {
@@ -607,6 +720,7 @@ export function wave00Size(totalUsers) {
 }
 
 export function sampleBandOrSuppress(exactUsers) {
+  if (typeof exactUsers !== 'number' || !Number.isFinite(exactUsers)) return null;
   if (exactUsers < 10) return null;
   if (exactUsers <= 25) return '10-25';
   if (exactUsers <= 100) return '26-100';
@@ -860,37 +974,758 @@ export function preloadC11Facts(snapshot) {
       if (typeof la.sentinelDataLakeAttached === 'boolean') sSlots['sub.sentinelDataLakeAttached'] = makeObservedSlot(la.sentinelDataLakeAttached);
       const misuse = la.sentinelDataLakeAttached === true
         || (la.sentinelEnabled === false && (licTier === 'e5' || licTier === 'e7') && typeof la.uncappedWorkspaces === 'number' && la.uncappedWorkspaces > 0);
-      sSlots['sub.sentinelGrantMisuseDetected'] = makeObservedSlot(misuse);
+      if (typeof la.sentinelEnabled === 'boolean' || typeof la.sentinelDataLakeAttached === 'boolean') {
+        sSlots['sub.sentinelGrantMisuseDetected'] = makeObservedSlot(misuse);
+      }
     }
     const storage = Array.isArray(sub.storageAccounts) ? sub.storageAccounts : [];
-    if (storage.length) {
-      const tiers = new Set();
-      for (const sa of storage) {
-        const sku = String((sa && sa.sku) || '').toLowerCase();
-        if (sku.includes('premium') || sku.includes('ssd')) tiers.add('ssd');
-        else if (sku.includes('standard') || sku.includes('hdd')) tiers.add('hdd');
+    for (const sa of storage) {
+      if (sa && sa.sku) {
+        const sku = String(sa.sku).toLowerCase();
+        if (sku.includes('hdd') || sku.includes('standard')) {
+          sSlots['sub.mediaTier'] = makeObservedSlot('hdd');
+          break;
+        }
+        if (sku.includes('premium') || sku.includes('ssd')) {
+          sSlots['sub.mediaTier'] = makeObservedSlot('ssd');
+          break;
+        }
       }
-      if (tiers.size === 1) sSlots['sub.mediaTier'] = makeObservedSlot([...tiers][0]);
-      else if (tiers.size > 1) sSlots['sub.mediaTier'] = makeObservedSlot('mixed');
     }
     subscriptions[sub.id] = sSlots;
 
     for (const hp of (Array.isArray(sub.hostPools) ? sub.hostPools : [])) {
       if (!hp || !hp.id) continue;
       const hSlots = {};
-      if (hp.type) hSlots['hp.poolType'] = makeObservedSlot(String(hp.type).toLowerCase());
-      if (hp.hostPlacement) hSlots['hp.hostPlacement'] = makeObservedSlot(String(hp.hostPlacement).toLowerCase());
+      if (hp.type) {
+        const t = String(hp.type).toLowerCase();
+        if (t === 'pooled' || t === 'personal') hSlots['hp.poolType'] = makeObservedSlot(t);
+      }
+      if (hp.hostPlacement) {
+        const pl = String(hp.hostPlacement).toLowerCase();
+        if (pl === 'azure' || pl === 'azure-local') hSlots['hp.hostPlacement'] = makeObservedSlot(pl);
+      }
       if (typeof hp.maxSessionLimit === 'number') hSlots['hp.maxSessionLimit'] = makeObservedSlot(hp.maxSessionLimit);
       const sh = hp.sessionHosts;
       if (sh && typeof sh === 'object') {
-        if (typeof sh.gpuHosts === 'number') hSlots['hp.gpuVendor'] = makeObservedSlot(sh.gpuHosts > 0 ? 'nvidia' : 'none');
-        if (typeof sh.total === 'number') hSlots['hp.estimatedHosts'] = makeObservedSlot(sh.total);
+        if (typeof sh.gpuHosts === 'number' && sh.gpuHosts === 0) hSlots['hp.gpuVendor'] = makeObservedSlot('none');
+        if (typeof sh.total === 'number') hSlots['hp.hostCount'] = makeObservedSlot(sh.total);
       }
       hostPools[hp.id] = hSlots;
     }
   }
 
   return { schema: 'avd-interrogation-preload/v1', estate: estateId, estateSlots, subscriptions, hostPools };
+}
+
+function makeDeclaredSlot(value, provenance, citedRules = [], source = null, confirmed = null) {
+  if (provenance === PROV_OBSERVED || source === SOURCE_OBSERVED) {
+    throw new Error('observed-c11 provenance/source cannot be set via declared slot');
+  }
+  if (source === SOURCE_GAC && provenance !== PROV_GAC) {
+    throw new Error('gac-deduced source requires gac-deduced provenance');
+  }
+  if (source !== null && source !== undefined && !VALID_DECISION_SOURCES.has(source)) {
+    throw new Error(`invalid decision source '${String(source)}'`);
+  }
+  let effSource;
+  let effConfirmed;
+  if (META_PROVENANCES.has(provenance)) {
+    effSource = source || null;
+    effConfirmed = false;
+  } else if (provenance === PROV_PRIOR) {
+    effSource = source || SOURCE_PRIOR;
+    effConfirmed = confirmed !== null && confirmed !== undefined ? Boolean(confirmed) : false;
+  } else if (provenance === PROV_GAC) {
+    effSource = SOURCE_GAC;
+    effConfirmed = true;
+  } else if (provenance === PROV_LLM) {
+    effSource = source || SOURCE_LLM;
+    effConfirmed = confirmed !== null && confirmed !== undefined ? Boolean(confirmed) : false;
+  } else {
+    effSource = source || SOURCE_HUMAN;
+    effConfirmed = confirmed === null || confirmed === undefined ? true : Boolean(confirmed);
+  }
+  return {
+    observed: null,
+    declared: {
+      value,
+      provenance,
+      source: effSource,
+      confirmed: effConfirmed,
+      citedRules: [...(citedRules || [])]
+    }
+  };
+}
+
+export function buildDomainsFromPack(pack) {
+  const domains = {};
+  function addVal(vn, val) {
+    if (val === undefined || val === null) return;
+    if (!Object.prototype.hasOwnProperty.call(domains, vn)) domains[vn] = [];
+    const vk = valueKey(val);
+    if (!domains[vn].some((x) => valueKey(x) === vk)) domains[vn].push(val);
+  }
+  for (const q of (pack && pack.questions) || []) {
+    for (const opt of q.options || []) {
+      for (const [vn, val] of Object.entries(opt.sets || {})) addVal(String(vn), val);
+    }
+  }
+  for (const r of (pack && pack.localRules) || []) {
+    for (const clause of r.when || []) {
+      const vn = String(clause.field);
+      if (clause.op === 'in' && Array.isArray(clause.value)) {
+        for (const item of clause.value) addVal(vn, item);
+      } else {
+        addVal(vn, clause.value);
+      }
+    }
+    for (const fixKey of ['positiveFixture', 'negativeFixture']) {
+      for (const [vn, val] of Object.entries(r[fixKey] || {})) addVal(String(vn), val);
+    }
+  }
+  return domains;
+}
+
+export function compilePackLocalConstraints(pack, includeSoft = false) {
+  const allowedClasses = includeSoft
+    ? new Set(['infeasible', 'ineligible', 'tension'])
+    : new Set(['infeasible', 'ineligible']);
+  const out = [];
+  for (const r of (pack && pack.localRules) || []) {
+    if (!allowedClasses.has(r.class)) continue;
+    const varsUsed = [...new Set((r.when || []).map((c) => String(c.field)))];
+    const whenExpr = Array.isArray(r.when) ? { all: r.when } : r.when;
+    out.push({
+      ruleId: String(r.id),
+      varsUsed,
+      check: (assign) => {
+        const wrapped = {};
+        for (const [k, v] of Object.entries(assign)) wrapped[k] = makeDeclaredSlot(v, PROV_CONFIRMED);
+        return evalExprK3(whenExpr, wrapped) === K_FALSE;
+      }
+    });
+  }
+  return out;
+}
+
+export function applyPersonaPriors(personaIds, assignments, domains) {
+  for (const pid of personaIds || []) {
+    const priors = VALID_USE_CASE_PRIORS[pid] || {};
+    for (const [vn, val] of Object.entries(priors)) {
+      if (!Object.prototype.hasOwnProperty.call(domains, vn)) continue;
+      const existing = assignments[vn];
+      if (existing && (existing.observed || (existing.declared && existing.declared.provenance === PROV_CONFIRMED))) continue;
+      assignments[vn] = makeDeclaredSlot(val, PROV_PRIOR);
+    }
+  }
+}
+
+export function flattenPreloadToAssignments(preload, domains, cohortId, stampId) {
+  const assignments = {};
+  const pinnedBg = {};
+  if (!preload) return { assignments, pinnedBg };
+  function apply(slotMap) {
+    if (!slotMap || typeof slotMap !== 'object') return;
+    for (const [fullKey, slot] of Object.entries(slotMap)) {
+      const obs = slot && slot.observed;
+      if (!obs || obs.value === undefined || obs.value === null) continue;
+      const parts = String(fullKey).split('.');
+      const leaf = parts[parts.length - 1];
+      if (!Object.prototype.hasOwnProperty.call(domains, leaf)) continue;
+      if (!domains[leaf].some((d) => valueKey(d) === valueKey(obs.value))) continue;
+      assignments[leaf] = makeObservedSlot(obs.value);
+      pinnedBg[leaf] = obs.value;
+    }
+  }
+  apply(preload.estateSlots);
+  const subs = preload.subscriptions || {};
+  if (Object.prototype.hasOwnProperty.call(subs, stampId)) apply(subs[stampId]);
+  else if (Object.keys(subs).length === 1) apply(Object.values(subs)[0]);
+  const hps = preload.hostPools || {};
+  if (Object.prototype.hasOwnProperty.call(hps, cohortId)) apply(hps[cohortId]);
+  else if (Object.keys(hps).length === 1) apply(Object.values(hps)[0]);
+  return { assignments, pinnedBg };
+}
+
+export function setDeclaredSlot(assignments, vn, value, epistemicMeta, citedRules = [], source = null, confirmed = null) {
+  if (epistemicMeta === PROV_OBSERVED || source === SOURCE_OBSERVED) {
+    throw new Error('observed-c11 provenance/source cannot be set via setDeclaredSlot');
+  }
+  if (source === SOURCE_GAC && epistemicMeta !== PROV_GAC) {
+    throw new Error('gac-deduced source requires gac-deduced provenance');
+  }
+  const existing = assignments[vn];
+  if (existing && existing.observed) return;
+  assignments[vn] = makeDeclaredSlot(value, epistemicMeta, citedRules, source, confirmed);
+}
+
+function resolveSlotProvenance(assignments, fieldName) {
+  const slot = assignments && Object.prototype.hasOwnProperty.call(assignments, fieldName)
+    ? assignments[fieldName]
+    : null;
+  if (!slot) return { value: null, tag: 'absent', source: null, confirmed: false };
+  const obs = slot.observed;
+  if (obs && typeof obs === 'object' && obs.value !== undefined && obs.value !== null) {
+    return { value: obs.value, tag: PROV_OBSERVED, source: SOURCE_OBSERVED, confirmed: true };
+  }
+  const decl = slot.declared;
+  if (decl && typeof decl === 'object') {
+    const prov = String(decl.provenance || 'absent');
+    if (META_PROVENANCES.has(prov)) return { value: null, tag: prov, source: null, confirmed: false };
+    let effSource;
+    let effConfirmed;
+    if (prov === PROV_PRIOR) {
+      effSource = String(decl.source || SOURCE_PRIOR);
+      effConfirmed = decl.confirmed !== undefined && decl.confirmed !== null ? Boolean(decl.confirmed) : false;
+    } else if (prov === PROV_GAC) {
+      effSource = String(decl.source || SOURCE_GAC);
+      effConfirmed = true;
+    } else if (prov === PROV_LLM) {
+      effSource = String(decl.source || SOURCE_LLM);
+      effConfirmed = decl.confirmed !== undefined && decl.confirmed !== null ? Boolean(decl.confirmed) : false;
+    } else {
+      effSource = String(decl.source || SOURCE_HUMAN);
+      effConfirmed = decl.confirmed === undefined || decl.confirmed === null ? true : Boolean(decl.confirmed);
+    }
+    if (decl.value !== undefined && decl.value !== null) {
+      return { value: decl.value, tag: prov, source: effSource, confirmed: effConfirmed };
+    }
+  }
+  return { value: null, tag: 'absent', source: null, confirmed: false };
+}
+
+export function scopePrefixForVar(varName, varScope) {
+  if (Object.prototype.hasOwnProperty.call(VAR_SCOPE_PREFIX, varName)) return VAR_SCOPE_PREFIX[varName];
+  if (varScope && ['est', 'sub', 'hp'].includes(varScope[varName])) return varScope[varName];
+  return 'hp';
+}
+
+function formatConflictVal(val) {
+  if (val === true) return 'True';
+  if (val === false) return 'False';
+  return String(val);
+}
+
+function orderedUserAssertions(assignments) {
+  const priors = [];
+  const confirmed = [];
+  for (const vn of Object.keys(assignments).sort(utf16Compare)) {
+    const { value, tag } = resolveSlot(assignments, vn);
+    if (value === null || value === undefined) continue;
+    if (tag === PROV_PRIOR) priors.push([vn, value]);
+    else if (tag === PROV_CONFIRMED) confirmed.push([vn, value]);
+  }
+  return priors.concat(confirmed);
+}
+
+export function assignmentsToScopeVectors(cohortId, assignments, varScope = null, bundleVersion = 'v2') {
+  const decisions = [];
+  for (const vn of Object.keys(assignments).sort(utf16Compare)) {
+    const { value, tag, source, confirmed } = resolveSlotProvenance(assignments, vn);
+    if (tag === 'absent') continue;
+    if (bundleVersion === 'v2' && META_PROVENANCES.has(tag)) continue;
+    if (source === SOURCE_LLM && !confirmed) {
+      throw new Error(`unconfirmed llm-proposed value for '${vn}' cannot be exported`);
+    }
+    const decl = assignments[vn] && assignments[vn].declared;
+    const cited = decl && Array.isArray(decl.citedRules) ? [...decl.citedRules] : [];
+    const prefix = scopePrefixForVar(vn, varScope);
+    if (bundleVersion === 'v1') {
+      decisions.push({ cohortId, field: `${prefix}.${vn}`, value, provenance: tag, citedRules: cited });
+    } else {
+      decisions.push({ cohortId, field: `${prefix}.${vn}`, value, source, confirmed, citedRules: cited });
+    }
+  }
+  return decisions;
+}
+
+function cohortLoadBearingVars(pack) {
+  const lb = new Set();
+  for (const q of (pack && pack.questions) || []) {
+    if (q.loadBearing) for (const v of q.binds || []) lb.add(String(v));
+  }
+  for (const r of (pack && pack.localRules) || []) {
+    if (r.class === 'infeasible' || r.class === 'ineligible') {
+      for (const c of r.when || []) lb.add(String(c.field));
+    }
+  }
+  return lb;
+}
+
+export function runDeterministicSolveStep({
+  pack,
+  baseDomains,
+  hardConstraints,
+  pinnedBg = {},
+  cohortId = 'hp-00000001',
+  assignments,
+  retired = [],
+  askedQuestions = new Set(),
+  budget = null,
+  orderingMode = 'active-info-gain',
+  maxRepairIterations = 25,
+  repairCount = 0,
+  autoRepair = false
+}) {
+  const localRules = (pack && pack.localRules) || [];
+  const questions = (pack && pack.questions) || [];
+  const resolvedConflicts = [];
+  let pendingConflict = null;
+  let repairsUsed = repairCount;
+
+  while (true) {
+    const cOrdered = orderedUserAssertions(assignments);
+    const assignMap = {};
+    for (const [k, v] of cOrdered) assignMap[k] = v;
+    const st = existsCompletion(baseDomains, hardConstraints, pinnedBg, assignMap, retired, budget);
+    if (st.status === SAT) break;
+    if (st.status === SAT_UNKNOWN) {
+      return { status: 'incomplete', curDomains: baseDomains, nextQuestion: null, resolvedConflicts, pendingConflict: null, repairCount: repairsUsed };
+    }
+    if (repairsUsed >= maxRepairIterations) {
+      return { status: 'incomplete', curDomains: baseDomains, nextQuestion: null, resolvedConflicts, pendingConflict: null, repairCount: repairsUsed };
+    }
+    const qx = quickXplain(baseDomains, hardConstraints, pinnedBg, cOrdered, retired, budget);
+    if (qx.status === SAT_UNKNOWN) {
+      return { status: 'incomplete', curDomains: baseDomains, nextQuestion: null, resolvedConflicts, pendingConflict: null, repairCount: repairsUsed };
+    }
+    const fd = fastDiag(baseDomains, hardConstraints, pinnedBg, cOrdered, retired, budget);
+    if (fd.status === SAT_UNKNOWN) {
+      return { status: 'incomplete', curDomains: baseDomains, nextQuestion: null, resolvedConflicts, pendingConflict: null, repairCount: repairsUsed };
+    }
+    if (!fd.mcs.length) {
+      return { status: 'blocked', curDomains: baseDomains, nextQuestion: null, resolvedConflicts, pendingConflict: null, repairCount: repairsUsed };
+    }
+    const mcsKeys = new Set(fd.mcs.map(([k]) => k));
+    const remainingAssertions = {};
+    for (const [k, v] of cOrdered) if (!mcsKeys.has(k)) remainingAssertions[k] = v;
+    const retractedVars = [...new Set(fd.mcs.map(([k]) => k))];
+    const prospectiveRetired = [...retired];
+    for (const pair of fd.mcs) {
+      if (!prospectiveRetired.some(([rk, rv]) => rk === pair[0] && valueKey(rv) === valueKey(pair[1]))) {
+        prospectiveRetired.push(pair);
+      }
+    }
+    const replRes = proposeReplacementRepairs(baseDomains, hardConstraints, pinnedBg, remainingAssertions, retractedVars, prospectiveRetired, budget);
+    if (replRes.status === SAT_UNKNOWN) {
+      return { status: 'incomplete', curDomains: baseDomains, nextQuestion: null, resolvedConflicts, pendingConflict: null, repairCount: repairsUsed };
+    }
+    if (!replRes.repairs.length) {
+      return { status: 'blocked', curDomains: baseDomains, nextQuestion: null, resolvedConflicts, pendingConflict: null, repairCount: repairsUsed };
+    }
+    const musVars = new Set(qx.mus.map(([k]) => k));
+    let matchedRules = localRules
+      .filter((r) => (r.class === 'infeasible' || r.class === 'ineligible') && (r.when || []).some((c) => musVars.has(String(c.field))))
+      .map((r) => String(r.id))
+      .sort(utf16Compare);
+    if (!matchedRules.length) {
+      matchedRules = hardConstraints
+        .filter((c) => c.varsUsed.some((u) => musVars.has(u)))
+        .map((c) => String(c.ruleId))
+        .sort(utf16Compare);
+    }
+    if (!matchedRules.length) matchedRules = ['unspecified-rule'];
+
+    const preview = {
+      cohortId,
+      ruleIds: matchedRules,
+      mus: qx.mus.map(([k, v]) => `${k}=${formatConflictVal(v)}`),
+      mcs: fd.mcs.map(([k, v]) => `${k}=${formatConflictVal(v)}`),
+      chosenReplacement: {}
+    };
+
+    if (!autoRepair) {
+      pendingConflict = { preview, mus: qx.mus, mcs: fd.mcs, replacements: replRes.repairs, matchedRules };
+      return { status: 'conflict', curDomains: baseDomains, nextQuestion: null, resolvedConflicts, pendingConflict, repairCount: repairsUsed };
+    }
+
+    const chosen = { ...replRes.repairs[0] };
+    for (const pair of fd.mcs) {
+      if (!retired.some(([rk, rv]) => rk === pair[0] && valueKey(rv) === valueKey(pair[1]))) {
+        retired.push(pair);
+      }
+    }
+    for (const [k, newVal] of Object.entries(chosen)) {
+      setDeclaredSlot(assignments, k, newVal, PROV_CONFIRMED, matchedRules, SOURCE_HUMAN, true);
+    }
+    preview.chosenReplacement = chosen;
+    resolvedConflicts.push(preview);
+    repairsUsed += 1;
+  }
+
+  const curDomains = {};
+  for (const [k, v] of Object.entries(baseDomains)) curDomains[k] = [...v];
+  for (const vn of Object.keys(assignments)) {
+    const { value, tag } = resolveSlot(assignments, vn);
+    if ((tag === PROV_OBSERVED || tag === PROV_CONFIRMED || tag === PROV_PRIOR || tag === PROV_GAC) && value !== null && curDomains[vn]) {
+      curDomains[vn] = [value];
+    }
+  }
+  const gac = pruneDomainsGac(curDomains, hardConstraints);
+  const prunedDomains = gac.domains || curDomains;
+  if (gac.domains) {
+    for (const [vn, vals] of Object.entries(prunedDomains)) {
+      if (vals.length === 1 && !Object.prototype.hasOwnProperty.call(assignments, vn)) {
+        let citing = gac.citedRules[vn] || [];
+        if (!citing.length) {
+          citing = hardConstraints.filter((c) => c.varsUsed.includes(vn)).map((c) => c.ruleId).sort(utf16Compare);
+        }
+        setDeclaredSlot(assignments, vn, vals[0], PROV_GAC, citing, SOURCE_GAC, true);
+      }
+    }
+  }
+
+  const remainingQuestions = questions.filter((q) => !askedQuestions.has(q.id));
+  const nextQuestion = selectNextQuestion(remainingQuestions, assignments, prunedDomains, hardConstraints, orderingMode);
+  return { status: 'ready', curDomains: prunedDomains, nextQuestion, resolvedConflicts, pendingConflict: null, repairCount: repairsUsed };
+}
+
+export async function runInterrogationSession({
+  pack,
+  packSha256,
+  preflight,
+  estateId = 'est-00000001',
+  cohortId = 'hp-00000001',
+  stampId = 'sub-00000001',
+  cohortUsers = 100,
+  personaIds = [],
+  c11Snapshot = null,
+  confirmedProposals = [],
+  answers = null,
+  subsetSplits = null,
+  orderingMode = 'active-info-gain',
+  nowIso = null,
+  maxLeafCohorts = 16,
+  maxRepairIterations = 25,
+  maxSatPerCallMs = 2000,
+  totalSatBudgetMs = 15000,
+  bundleVersion = 'v2',
+  waivers = []
+}) {
+  const effectiveNowIso = nowIso || new Date().toISOString().slice(0, 10);
+  const baseDomains = buildDomainsFromPack(pack);
+  const hardConstraints = compilePackLocalConstraints(pack, false);
+  const lbVars = cohortLoadBearingVars(pack);
+  const questions = pack.questions || [];
+  const localRules = pack.localRules || [];
+  const aggRules = pack.aggregateRules || [];
+  const snap = pack.retailRateSnapshot || {};
+  const activeWaivers = filterActiveWaivers(waivers, effectiveNowIso);
+  const varScope = {};
+  for (const q of questions) for (const v of q.binds || []) varScope[String(v)] = String(q.scope || 'hp');
+
+  if (!preflight || !preflight.allowed) {
+    const exitStatus = (preflight && preflight.exitStatus) || 'incomplete';
+    return {
+      bundle: await buildInterrogationBundle({
+        status: exitStatus,
+        ruleSetSha256: packSha256,
+        cohorts: [],
+        decisions: [],
+        conflicts: [],
+        blockers: [],
+        costGuardOutcome: 'unknown',
+        activeWaivers,
+        version: bundleVersion
+      })
+    };
+  }
+
+  const preload = c11Snapshot ? preloadC11Facts(c11Snapshot) : null;
+  const { assignments: initAssignments, pinnedBg } = flattenPreloadToAssignments(preload, baseDomains, cohortId, stampId);
+  applyPersonaPriors(personaIds, initAssignments, baseDomains);
+
+  for (const prop of confirmedProposals || []) {
+    if (!prop || typeof prop !== 'object') throw new TypeError('invalid proposal entry');
+    if (Object.prototype.hasOwnProperty.call(prop, 'quoteSpan')) {
+      throw new Error('proposal quoteSpan must be stripped before entering interrogation session');
+    }
+    const isV2Ok = prop.confirmed === true && (prop.source === SOURCE_LLM || prop.source === SOURCE_HUMAN);
+    const propSrc = prop.source === undefined ? SOURCE_LLM : prop.source;
+    const isV1Ok = prop.selected === true && prop.provenance === PROV_CONFIRMED && (propSrc === SOURCE_LLM || propSrc === SOURCE_HUMAN);
+    if (!isV2Ok && !isV1Ok) {
+      throw new Error("unconfirmed or invalid-source proposal rejected: proposals require confirmed=true (or selected=true and provenance='confirmed') with source in ('llm-proposed', 'human')");
+    }
+    const vn = String(prop.var || '');
+    const val = prop.value;
+    if (!Object.prototype.hasOwnProperty.call(baseDomains, vn) || Object.prototype.hasOwnProperty.call(pinnedBg, vn)) continue;
+    if (!baseDomains[vn].some((d) => valueKey(d) === valueKey(val))) {
+      throw new Error(`proposal value out of standard domain for '${vn}'`);
+    }
+    if (typeof propSrc !== 'string' || (propSrc !== SOURCE_LLM && propSrc !== SOURCE_HUMAN)) {
+      throw new Error(`invalid proposal source '${String(propSrc)}'`);
+    }
+    setDeclaredSlot(initAssignments, vn, val, PROV_CONFIRMED, [], propSrc, true);
+  }
+
+  const budget = createSatBudget(maxSatPerCallMs, totalSatBudgetMs);
+  const c11Check = existsCompletion(baseDomains, hardConstraints, pinnedBg, {}, [], budget);
+  if (c11Check.status !== SAT) {
+    const exitStatus = c11Check.status === SAT_UNKNOWN ? 'incomplete' : 'blocked';
+    return {
+      bundle: await buildInterrogationBundle({
+        status: exitStatus,
+        ruleSetSha256: packSha256,
+        cohorts: [{ cohortId, stampId, exactUserCount: cohortUsers, outcome: exitStatus === 'blocked' ? 'blocked' : 'unresolved' }],
+        decisions: assignmentsToScopeVectors(cohortId, initAssignments, varScope, bundleVersion),
+        conflicts: [],
+        blockers: [],
+        costGuardOutcome: 'unknown',
+        activeWaivers,
+        version: bundleVersion
+      })
+    };
+  }
+
+  const cohorts = [{
+    cohortId,
+    stampId,
+    exactUserCount: Number(cohortUsers),
+    assignments: initAssignments,
+    retired: [],
+    consumedBreaks: new Set(),
+    askedQuestions: new Set(),
+    outcome: 'allowed'
+  }];
+  const resolvedConflicts = [];
+  let costGuardOutcome = 'non-positive';
+  let costGuardUsed = false;
+  let repairCount = 0;
+  let overallStatus = null;
+
+  for (let idx = 0; idx < cohorts.length && overallStatus === null; idx++) {
+    const cohort = cohorts[idx];
+    while (true) {
+      const step = runDeterministicSolveStep({
+        pack,
+        baseDomains,
+        hardConstraints,
+        pinnedBg,
+        cohortId: cohort.cohortId,
+        assignments: cohort.assignments,
+        retired: cohort.retired,
+        askedQuestions: cohort.askedQuestions,
+        budget,
+        orderingMode,
+        maxRepairIterations,
+        repairCount,
+        autoRepair: true
+      });
+      repairCount = step.repairCount;
+      for (const c of step.resolvedConflicts) resolvedConflicts.push(c);
+      if (step.status !== 'ready') {
+        if (step.status === 'blocked') cohort.outcome = 'blocked';
+        overallStatus = step.status;
+        break;
+      }
+      const nextQ = step.nextQuestion;
+      if (!nextQ) break;
+      cohort.askedQuestions.add(nextQ.id);
+
+      let opt;
+      let subsetUsers = null;
+      if (answers && Object.prototype.hasOwnProperty.call(answers, nextQ.id)) {
+        const ansId = answers[nextQ.id];
+        opt = (nextQ.options || []).find((o) => o.id === ansId);
+        if (!opt) throw new Error(`answer '${ansId}' is not valid for '${nextQ.id}'`);
+        if (subsetSplits && Object.prototype.hasOwnProperty.call(subsetSplits, nextQ.id)) {
+          subsetUsers = Number(subsetSplits[nextQ.id]);
+        }
+      } else {
+        const metaOpt = (nextQ.options || []).find((o) => META_PROVENANCES.has(o.epistemicMeta));
+        if (!metaOpt) break;
+        opt = metaOpt;
+      }
+      const meta = String(opt.epistemicMeta || PROV_CONFIRMED);
+      for (const [vn, val] of Object.entries(opt.sets || {})) {
+        if (META_PROVENANCES.has(meta)) setDeclaredSlot(cohort.assignments, String(vn), null, meta);
+        else setDeclaredSlot(cohort.assignments, String(vn), val, meta, [], SOURCE_HUMAN, true);
+      }
+
+      const bp = nextQ.breakProbe;
+      if (
+        opt.triggersBreakProbe &&
+        bp && bp.supportsSubsetSplit &&
+        !cohort.consumedBreaks.has(bp.predicateId) &&
+        subsetUsers !== null &&
+        subsetUsers > 0 &&
+        subsetUsers < cohort.exactUserCount
+      ) {
+        if (cohorts.length >= maxLeafCohorts) {
+          overallStatus = 'incomplete';
+          break;
+        }
+        cohort.consumedBreaks.add(bp.predicateId);
+        const baseUsers = cohort.exactUserCount - subsetUsers;
+        const existingIds = new Set(cohorts.map((ch) => String(ch.cohortId || '')));
+        if (preload && preload.hostPools && typeof preload.hostPools === 'object') {
+          for (const k of Object.keys(preload.hostPools)) existingIds.add(String(k));
+        }
+        let excIdx = cohorts.length + 1;
+        while (existingIds.has(`hp-${excIdx.toString(16).padStart(8, '0')}`)) {
+          excIdx += 1;
+        }
+        const excId = `hp-${excIdx.toString(16).padStart(8, '0')}`;
+        cohort.exactUserCount = baseUsers;
+        setDeclaredSlot(cohort.assignments, 'appMultiSessionCompat', 'compatible', PROV_CONFIRMED, [], SOURCE_HUMAN, true);
+        const retDicts = cohort.retired.map(([rk, rv]) => ({ cohortId: cohort.cohortId, var: rk, value: rv, scope: varScope[rk] || 'hp' }));
+        const inherited = inheritRetiredOnSplit(retDicts, cohort.cohortId, excId);
+        cohort.retired = inherited.baseRetired.map((d) => [d.var, d.value]);
+        const excAssign = JSON.parse(JSON.stringify(cohort.assignments));
+        setDeclaredSlot(excAssign, 'poolType', 'personal', PROV_CONFIRMED, [], SOURCE_HUMAN, true);
+        setDeclaredSlot(excAssign, 'appMultiSessionCompat', 'incompatible', PROV_CONFIRMED, [], SOURCE_HUMAN, true);
+        cohorts.push({
+          cohortId: excId,
+          stampId: cohort.stampId,
+          exactUserCount: subsetUsers,
+          assignments: excAssign,
+          retired: inherited.excRetired.map((d) => [d.var, d.value]),
+          consumedBreaks: new Set(cohort.consumedBreaks),
+          askedQuestions: new Set(cohort.askedQuestions),
+          outcome: 'conditional'
+        });
+        const cg = evaluateCostGuard(
+          snap,
+          effectiveNowIso,
+          'pooled-to-personal',
+          Math.max(2, Math.ceil((baseUsers + subsetUsers) / 28)),
+          Math.max(2, Math.ceil(baseUsers / 28)),
+          subsetUsers,
+          'v1-premium',
+          baseUsers + subsetUsers,
+          [baseUsers, subsetUsers]
+        );
+        costGuardUsed = true;
+        if (cg.outcome === 'unknown') costGuardOutcome = 'unknown';
+        else if (cg.outcome === 'positive' && costGuardOutcome !== 'unknown') costGuardOutcome = 'positive';
+      }
+    }
+  }
+
+  const storageByStamp = {};
+  if (c11Snapshot && typeof c11Snapshot === 'object') {
+    for (const sub of (Array.isArray(c11Snapshot.subscriptions) ? c11Snapshot.subscriptions : [])) {
+      if (sub && sub.id) {
+        for (const sa of (Array.isArray(sub.storageAccounts) ? sub.storageAccounts : [])) {
+          if (sa && sa.id && PSEUDONYM_RE.test(String(sa.id))) {
+            storageByStamp[String(sub.id)] = String(sa.id);
+            break;
+          }
+        }
+      }
+    }
+  }
+  const aggRecords = cohorts.map((ch) => {
+    const { value: media } = resolveSlot(ch.assignments, 'mediaTier');
+    return {
+      cohortId: ch.cohortId,
+      poolId: ch.cohortId,
+      stampId: ch.stampId,
+      storageAccountId: ch.storageAccountId || storageByStamp[ch.stampId] || 'st-00000001',
+      estimatedHosts: Math.max(2, Math.ceil(ch.exactUserCount / 28)),
+      estimatedSessions: ch.exactUserCount,
+      estimatedUsers: ch.exactUserCount,
+      mediaTier: media || 'ssd'
+    };
+  });
+  for (const arule of aggRules) {
+    const out = evaluateAggregateRule(arule, aggRecords);
+    if (out === 'blocked') overallStatus = overallStatus || 'blocked';
+    else if (out === 'conditional') {
+      for (const ch of cohorts) if (ch.outcome === 'allowed') ch.outcome = 'conditional';
+    }
+  }
+
+  const allDecisions = [];
+  const allBlockers = [];
+  for (const ch of cohorts) {
+    allDecisions.push(...assignmentsToScopeVectors(ch.cohortId, ch.assignments, varScope, bundleVersion));
+    for (const vn of Object.keys(ch.assignments).sort(utf16Compare)) {
+      const { tag } = resolveSlot(ch.assignments, vn);
+      if (META_PROVENANCES.has(tag) && lbVars.has(vn)) {
+        const citing = hardConstraints.filter((c) => c.varsUsed.includes(vn)).map((c) => c.ruleId).sort(utf16Compare);
+        allBlockers.push({ cohortId: ch.cohortId, field: `${scopePrefixForVar(vn, varScope)}.${vn}`, epistemicState: tag, citedRules: citing });
+        if (ch.outcome === 'allowed') ch.outcome = 'unresolved';
+      }
+    }
+    for (const rule of localRules) {
+      if (rule.class === 'tension') {
+        const whenExpr = Array.isArray(rule.when) ? { all: rule.when } : rule.when;
+        if (evalExprK3(whenExpr, ch.assignments) === K_TRUE && ch.outcome === 'allowed') {
+          ch.outcome = 'conditional';
+        }
+      }
+    }
+  }
+
+  if (overallStatus === null) overallStatus = allBlockers.length ? 'aligned-with-blockers' : 'aligned';
+  if (!costGuardUsed) costGuardOutcome = 'non-positive';
+
+  const bundle = await buildInterrogationBundle({
+    status: overallStatus,
+    ruleSetSha256: packSha256,
+    cohorts,
+    decisions: allDecisions,
+    conflicts: resolvedConflicts,
+    blockers: allBlockers,
+    costGuardOutcome,
+    activeWaivers,
+    version: bundleVersion
+  });
+  return { bundle };
+}
+
+function normalizeDecisionForBundle(dec, bundleVersion) {
+  const out = { ...dec };
+  if (bundleVersion === 'v2') {
+    if (Object.prototype.hasOwnProperty.call(out, 'source') && Object.prototype.hasOwnProperty.call(out, 'confirmed')) {
+      delete out.provenance;
+    } else {
+      const prov = String(out.provenance || PROV_CONFIRMED);
+      delete out.provenance;
+      if (META_PROVENANCES.has(prov)) {
+        throw new Error(`decision '${out.field}' with epistemic state '${prov}' belongs in blockers[], not decisions[]`);
+      }
+      if (prov === PROV_OBSERVED) { out.source = SOURCE_OBSERVED; out.confirmed = true; }
+      else if (prov === PROV_GAC) { out.source = SOURCE_GAC; out.confirmed = true; }
+      else if (prov === PROV_PRIOR) { out.source = SOURCE_PRIOR; out.confirmed = false; }
+      else if (prov === PROV_LLM) throw new Error('unconfirmed llm-proposed decision cannot be exported');
+      else { out.source = SOURCE_HUMAN; out.confirmed = true; }
+    }
+    if (!VALID_DECISION_SOURCES.has(out.source)) throw new Error(`invalid decision source '${out.source}'`);
+    if ([SOURCE_OBSERVED, SOURCE_GAC, SOURCE_LLM].includes(out.source) && out.confirmed !== true) {
+      throw new Error(`decision source '${out.source}' requires confirmed=true`);
+    }
+    return {
+      cohortId: out.cohortId,
+      field: out.field,
+      value: out.value,
+      source: out.source,
+      confirmed: Boolean(out.confirmed),
+      citedRules: Array.isArray(out.citedRules) ? [...out.citedRules] : []
+    };
+  }
+  if (!Object.prototype.hasOwnProperty.call(out, 'provenance') && Object.prototype.hasOwnProperty.call(out, 'source')) {
+    const src = String(out.source);
+    const conf = Boolean(out.confirmed);
+    delete out.source;
+    delete out.confirmed;
+    if (src === SOURCE_OBSERVED) out.provenance = PROV_OBSERVED;
+    else if (src === SOURCE_GAC) out.provenance = PROV_GAC;
+    else if (src === SOURCE_PRIOR) out.provenance = conf ? PROV_CONFIRMED : PROV_PRIOR;
+    else out.provenance = PROV_CONFIRMED;
+  } else {
+    delete out.source;
+    delete out.confirmed;
+  }
+  return {
+    cohortId: out.cohortId,
+    field: out.field,
+    value: out.value,
+    provenance: out.provenance,
+    citedRules: Array.isArray(out.citedRules) ? [...out.citedRules] : []
+  };
 }
 
 export async function buildInterrogationBundle({
@@ -901,36 +1736,104 @@ export async function buildInterrogationBundle({
   conflicts = [],
   blockers = [],
   costGuardOutcome = 'unknown',
-  activeWaivers = []
+  activeWaivers = [],
+  version = 'v2'
 }) {
+  if (version !== 'v1' && version !== 'v2') {
+    throw new Error(`unsupported bundle version '${version}'`);
+  }
   let suppressed = 0;
-  const exportedCohorts = [];
+  let exportedCohorts = [];
+  let visibleIds = new Set();
   for (const ch of cohorts) {
-    const band = typeof ch.exactUserCount === 'number' ? sampleBandOrSuppress(ch.exactUserCount) : ch.sampleBand;
+    const band = Object.prototype.hasOwnProperty.call(ch, 'exactUserCount')
+      ? sampleBandOrSuppress(ch.exactUserCount)
+      : ch.sampleBand;
     if (!band || !EXPORT_ALLOWED_BANDS.has(band)) {
       suppressed += 1;
       continue;
     }
+    const cid = String(ch.cohortId);
+    visibleIds.add(cid);
     exportedCohorts.push({
-      cohortId: ch.cohortId,
-      stampId: ch.stampId,
+      cohortId: cid,
+      stampId: String(ch.stampId),
       sampleBand: band,
       outcome: ch.outcome || 'allowed'
     });
   }
-  const trackFingerprint = await computeTrackFingerprint(decisions, activeWaivers);
-  const bundle = {
-    schema: 'avd-interrogation-bundle/v1',
-    status,
-    ruleSetSha256: ruleSetSha256.startsWith('sha256:') ? ruleSetSha256 : `sha256:${ruleSetSha256}`,
-    trackFingerprint,
-    suppressedSmallCohortCount: suppressed,
-    cohorts: exportedCohorts,
-    decisions,
-    conflicts,
-    blockers,
-    costGuardOutcome
-  };
+  const hasSuppressed = suppressed > 0;
+  if (version === 'v1' && hasSuppressed) {
+    throw new Error('Refusing lossy avd-interrogation-bundle/v1 emission when hasSuppressedSmallCohorts is true');
+  }
+  if (hasSuppressed && exportedCohorts.length === 1) {
+    exportedCohorts = [];
+    visibleIds = new Set();
+  }
+
+  const filteredDecisions = decisions.filter((d) => visibleIds.has(String(d.cohortId)));
+  const filteredConflicts = conflicts.filter((c) => visibleIds.has(String(c.cohortId)));
+  const filteredBlockers = blockers.filter((b) => visibleIds.has(String(b.cohortId)));
+
+  const visibleStampIds = new Set(exportedCohorts.map((ch) => ch.stampId));
+  const visibleWaivers = visibleIds.size === 0
+    ? []
+    : (activeWaivers || []).filter((w) => {
+      const sid = String((w && w.scopeId) || '');
+      return sid.startsWith('est-')
+        || (sid.startsWith('sub-') && visibleStampIds.has(sid))
+        || (sid.startsWith('hp-') && visibleIds.has(sid));
+    });
+
+  const normalizedDecisions = filteredDecisions.map((d) => normalizeDecisionForBundle(d, version));
+  const prefixedSha = ruleSetSha256.startsWith('sha256:') ? ruleSetSha256 : `sha256:${ruleSetSha256}`;
+
+  let bundle;
+  if (version === 'v1') {
+    for (const ch of exportedCohorts) {
+      if (!STRICT_V1_SCOPE_RE.test(ch.cohortId)) {
+        throw new Error(`Refusing lossy v1 bundle: cohortId '${ch.cohortId}' is incompatible with 8-hex scopeId`);
+      }
+      if (!STRICT_V1_SCOPE_RE.test(ch.stampId)) {
+        throw new Error(`Refusing lossy v1 bundle: stampId '${ch.stampId}' is incompatible with 8-hex scopeId`);
+      }
+    }
+    for (const [colName, items] of [['decisions', normalizedDecisions], ['conflicts', filteredConflicts], ['blockers', filteredBlockers]]) {
+      for (const item of items) {
+        const cid = String((item && item.cohortId) || '');
+        if (!STRICT_V1_SCOPE_RE.test(cid)) {
+          throw new Error(`Refusing lossy v1 bundle: ${colName}[].cohortId '${cid}' is incompatible with 8-hex scopeId`);
+        }
+      }
+    }
+    const trackFingerprint = await computeDesignFingerprint(normalizedDecisions, visibleWaivers);
+    bundle = {
+      schema: 'avd-interrogation-bundle/v1',
+      status,
+      ruleSetSha256: prefixedSha,
+      trackFingerprint,
+      suppressedSmallCohortCount: 0,
+      cohorts: exportedCohorts,
+      decisions: normalizedDecisions,
+      conflicts: filteredConflicts,
+      blockers: filteredBlockers,
+      costGuardOutcome
+    };
+  } else {
+    const designFingerprint = await computeDesignFingerprint(normalizedDecisions, visibleWaivers);
+    bundle = {
+      schema: 'avd-interrogation-bundle/v2',
+      status,
+      ruleSetSha256: prefixedSha,
+      designFingerprint,
+      hasSuppressedSmallCohorts: hasSuppressed,
+      cohorts: exportedCohorts,
+      decisions: normalizedDecisions,
+      conflicts: filteredConflicts,
+      blockers: filteredBlockers,
+      costGuardOutcome
+    };
+  }
   const issues = lintExportRedaction(bundle);
   if (issues.length) {
     throw new Error(`Export redaction failed: ${issues.join('; ')}`);
@@ -942,15 +1845,73 @@ export function buildIntakeFromBundle(bundle, opts) {
   const issues = lintExportRedaction(bundle);
   if (issues.length) throw new Error(`Bundle rejected by redaction check: ${issues.join('; ')}`);
   const o = opts || {};
+  const version = o.version || 'v2';
+  if (version !== 'v1' && version !== 'v2') throw new Error(`unsupported intake version '${version}'`);
+  const bundleSchema = String((bundle && bundle.schema) || '');
+  if (bundleSchema !== 'avd-interrogation-bundle/v1' && bundleSchema !== 'avd-interrogation-bundle/v2') {
+    throw new Error(`unsupported bundle schema '${bundleSchema}'`);
+  }
+  const hasSuppressed = bundleSchema === 'avd-interrogation-bundle/v2'
+    ? Boolean(bundle.hasSuppressedSmallCohorts)
+    : Number(bundle.suppressedSmallCohortCount || 0) > 0;
+
+  if (bundleSchema === 'avd-interrogation-bundle/v2') {
+    for (const d of bundle.decisions || []) {
+      if (d.source === SOURCE_LLM && d.confirmed !== true) {
+        throw new Error('bundle contains unconfirmed llm-proposed decision');
+      }
+    }
+  }
+
+  if (version === 'v1') {
+    if (hasSuppressed) {
+      throw new Error('Refusing lossy avd-intake/v1 conversion when hasSuppressedSmallCohorts is true');
+    }
+    if (!STRICT_V1_ESTATE_RE.test(String(o.estate || ''))) {
+      throw new Error(`Refusing lossy v1 conversion: estate '${o.estate}' is incompatible with avd-intake/v1 8-hex estateId`);
+    }
+    for (const col of ['cohorts', 'decisions', 'conflicts', 'blockers']) {
+      for (const item of bundle[col] || []) {
+        const cid = String((item && item.cohortId) || '');
+        if (cid && !STRICT_V1_SCOPE_RE.test(cid)) {
+          throw new Error(`Refusing lossy v1 conversion: cohortId '${cid}' is incompatible with avd-intake/v1 8-hex scopeId`);
+        }
+      }
+    }
+    const hasV2Only = bundleSchema === 'avd-interrogation-bundle/v2'
+      || (Array.isArray(o.useCases) && o.useCases.length > 0)
+      || (Array.isArray(o.controlSubstitutes) && o.controlSubstitutes.length > 0);
+    if (!o.allowLossyV1 && hasV2Only) {
+      throw new Error('Refusing lossy v2 -> v1 conversion without allowLossyV1=true');
+    }
+  }
+
+  const cohortsList = Array.isArray(bundle.cohorts) ? bundle.cohorts : [];
+  const stampByCohort = {};
+  const distinctStamps = [];
+  for (const ch of cohortsList) {
+    if (ch && ch.cohortId && ch.stampId) {
+      const chId = String(ch.cohortId);
+      const stId = String(ch.stampId);
+      stampByCohort[chId] = stId;
+      if (!distinctStamps.includes(stId)) distinctStamps.push(stId);
+    }
+  }
+
   const scopeDecls = {};
   const top = {};
   const hostAgents = [];
   let identityConstraints = o.identityConstraints || 'undecided';
   let cloud = o.cloud || '';
-  const validScopeFields = new Set(['isolationClass', 'availabilityClass', 'legacyAuthRequired', 'infraPosture', 'licenseTier', 'licenseSku']);
+  const validScopeFields = ['isolationClass', 'availabilityClass', 'legacyAuthRequired', 'infraPosture', 'licenseTier', 'licenseSku'];
+  const validScopeSet = new Set(validScopeFields);
+  const scopeRe = version === 'v1' ? STRICT_V1_SCOPE_RE : SCOPE_V2_RE;
+
   for (const d of (bundle.decisions || [])) {
     const parts = String(d.field || '').split('.');
+    const prefix = parts.length > 1 ? parts[0] : 'hp';
     const leaf = parts[parts.length - 1];
+    const cid = String(d.cohortId || '');
     if (d.value === null || d.value === undefined) continue;
     if (leaf === 'identityLane' && ['entra-only', 'hybrid-ad', 'entra-ds', 'undecided'].includes(d.value)) {
       identityConstraints = d.value;
@@ -960,51 +1921,114 @@ export function buildIntakeFromBundle(bundle, opts) {
       cloud = d.value;
       continue;
     }
-    if (leaf === 'hostAgent' && !hostAgents.includes(d.value)) {
+    if (leaf === 'hostAgent' && d.value && !hostAgents.includes(d.value)) {
       hostAgents.push(d.value);
       continue;
     }
-    if (validScopeFields.has(leaf) && /^(est|sub|hp)-[0-9a-f]{8}$/.test(d.cohortId)) {
-      if (!scopeDecls[d.cohortId]) scopeDecls[d.cohortId] = { scopeId: d.cohortId };
-      scopeDecls[d.cohortId][leaf] = d.value;
-      if (top[leaf] === undefined) top[leaf] = d.value;
+    if (validScopeSet.has(leaf)) {
+      let targetScopeId = null;
+      if (prefix === 'est') {
+        const est = String(o.estate || '');
+        if (est.startsWith('est-') && scopeRe.test(est)) targetScopeId = est;
+      } else if (prefix === 'sub') {
+        let cand = '';
+        if (Object.prototype.hasOwnProperty.call(stampByCohort, cid)) cand = stampByCohort[cid];
+        else if (cid.startsWith('sub-') && scopeRe.test(cid)) cand = cid;
+        else if (distinctStamps.length === 1) cand = distinctStamps[0];
+        if (cand.startsWith('sub-') && scopeRe.test(cand)) targetScopeId = cand;
+      } else if (prefix === 'hp') {
+        if (cid.startsWith('hp-') && scopeRe.test(cid)) targetScopeId = cid;
+      }
+      if (targetScopeId) {
+        if (!scopeDecls[targetScopeId]) scopeDecls[targetScopeId] = { scopeId: targetScopeId };
+        scopeDecls[targetScopeId][leaf] = d.value;
+        if (top[leaf] === undefined) top[leaf] = d.value;
+      }
     }
   }
+  const wh = o.workingHours || {
+    start: '08:00',
+    end: '17:00',
+    days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+    timeZone: 'UTC'
+  };
   const intake = {
-    schema: 'avd-intake/v1',
+    schema: version === 'v2' ? 'avd-intake/v2' : 'avd-intake/v1',
     estate: o.estate,
     answeredOn: o.answeredOn,
     residency: { required: Boolean(o.residencyRequired), regions: o.residencyRequired ? (o.residencyRegions || []) : [] },
     preferredRegions: o.preferredRegions || [],
     existingHub: o.existingHub || 'none',
     identityConstraints,
-    workingHours: o.workingHours
+    workingHours: wh
   };
   if (cloud) intake.cloud = cloud;
   for (const k of validScopeFields) if (top[k] !== undefined) intake[k] = top[k];
   if (hostAgents.length) intake.hostAgents = hostAgents;
   const declList = Object.values(scopeDecls);
   if (declList.length) intake.scopeDeclarations = declList;
-  if (Array.isArray(o.waivers) && o.waivers.length) intake.waivers = o.waivers;
+  if (Array.isArray(o.waivers) && o.waivers.length) {
+    if (hasSuppressed) {
+      const visCohorts = new Set(cohortsList.map((ch) => String((ch && ch.cohortId) || '')));
+      const visStamps = new Set(cohortsList.map((ch) => String((ch && ch.stampId) || '')));
+      if (visCohorts.size > 0) {
+        const filteredWaivers = o.waivers.filter((w) => {
+          const sid = String((w && w.scopeId) || '');
+          return sid.startsWith('est-')
+            || (sid.startsWith('sub-') && visStamps.has(sid))
+            || (sid.startsWith('hp-') && visCohorts.has(sid));
+        });
+        if (filteredWaivers.length) intake.waivers = filteredWaivers;
+      }
+    } else {
+      intake.waivers = o.waivers;
+    }
+  }
+  if (version === 'v2') {
+    if (Array.isArray(o.useCases) && o.useCases.length) {
+      intake.useCases = [...new Set(o.useCases)];
+    }
+    if (cohortsList.length) intake.sampleBand = String(cohortsList[0].sampleBand);
+    intake.hasSuppressedSmallCohorts = hasSuppressed;
+    if (Array.isArray(o.controlSubstitutes) && o.controlSubstitutes.length) {
+      intake.controlSubstitutes = o.controlSubstitutes;
+    }
+    const designFp = bundle.designFingerprint;
+    if (typeof designFp === 'string' && SHA256_PREFIXED_RE.test(designFp)) {
+      intake.interrogation = {
+        ruleSetSha256: String(bundle.ruleSetSha256),
+        designFingerprint: designFp,
+        status: String(bundle.status),
+        costGuardOutcome: String(bundle.costGuardOutcome)
+      };
+    }
+  }
   return intake;
 }
 
 export function renderDecisionRegisterMarkdown(bundle) {
+  const isV2 = bundle.schema === 'avd-interrogation-bundle/v2';
+  const fpLabel = isV2 ? 'Design fingerprint' : 'Track fingerprint';
+  const fpVal = isV2 ? bundle.designFingerprint : bundle.trackFingerprint;
+  const supVal = isV2 ? bundle.hasSuppressedSmallCohorts : bundle.suppressedSmallCohortCount;
   const lines = [
     '# Deterministic Design Interrogation Decision Register',
     '',
     `- Schema: ${bundle.schema}`,
     `- Status: ${bundle.status}`,
     `- Rule set: ${bundle.ruleSetSha256}`,
-    `- Track fingerprint: ${bundle.trackFingerprint}`,
+    `- ${fpLabel}: ${fpVal}`,
     `- Cost guard outcome: ${bundle.costGuardOutcome}`,
-    `- Suppressed small cohorts (<10 users): ${bundle.suppressedSmallCohortCount}`,
+    `- Suppressed small cohorts (<10 users): ${supVal}`,
     '',
     '## Decisions',
     ''
   ];
   for (const d of (bundle.decisions || [])) {
-    lines.push(`- ${d.cohortId} / ${d.field}: ${String(d.value)} (${d.provenance})`);
+    const provStr = Object.prototype.hasOwnProperty.call(d, 'source')
+      ? `${d.source}, confirmed=${String(Boolean(d.confirmed))}`
+      : String(d.provenance);
+    lines.push(`- ${d.cohortId} / ${d.field}: ${String(d.value)} (${provStr})`);
   }
   lines.push('', '## Discovery Blockers', '');
   if (!(bundle.blockers || []).length) {

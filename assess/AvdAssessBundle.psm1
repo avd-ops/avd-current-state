@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 #
 # Checks a copy of the avd-assess map against its release manifest (datapackage.json, profile
 # avd-assess-bundle/v1), the same checks as tools/avd_assess_bundle.py: the manifest's own hash, its
@@ -23,7 +23,9 @@ $script:Known = @{
     'avd-assess-index' = @(1); 'avd-assess-method' = @(1); 'avd-assess-map' = @(1); 'avd-assess-predicates' = @(1)
     'avd-assess-security-review' = @(1); 'avd-assess-endpoints' = @(1); 'avd-assess-evidence' = @(1)
     'avd-fact-register' = @(1); 'avd-run-use-cases' = @(1); 'avd-current-state-facts' = @(1)
-    'avd-intake' = @(1); 'avd-assessment' = @(1, 2); 'avd-assessment-review' = @(1)
+    'avd-intake' = @(1, 2); 'avd-assessment' = @(1, 2); 'avd-assessment-review' = @(1)
+    'avd-interrogation-bundle' = @(1, 2); 'avd-interrogation-pack' = @(1); 'avd-interrogation-questions' = @(1)
+    'avd-design-philosophy' = @(1)
     'avd-remediation-plan' = @(1); 'avd-benchmark-result' = @(1, 2); 'avd-cloud-environments' = @(1)
     'avd-run-record' = @(1, 2); 'avd-run-cost' = @(1); 'avd-run-journal' = @(1); 'avd-assess-bundle' = @(1)
     'avd-estate-index' = @(1); 'avd-estate-index-response' = @(1); 'avd-estate-card' = @(1); 'avd-estate-views' = @(1)

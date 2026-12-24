@@ -2121,14 +2121,19 @@ function Read-AssessInput {
     if ($IntakeFile) {
         $intakeBytes = [System.IO.File]::ReadAllBytes($IntakeFile)
         $intakeText = [System.Text.Encoding]::UTF8.GetString($intakeBytes).TrimStart([char]0xFEFF)
+        $result.Intake = $intakeText | ConvertFrom-Json
+        $intakeSchema = "$(Get-Prop $result.Intake 'schema' '')"
+        $schemaRel = switch ($intakeSchema) {
+            'avd-intake/v1' { 'contracts/intake.schema.json' }
+            'avd-intake/v2' { 'contracts/intake-v2.schema.json' }
+            default { throw "The intake isn't avd-intake/v1 or avd-intake/v2 (got '$intakeSchema')." }
+        }
         if (Get-Command Test-Json -ErrorAction SilentlyContinue) {
             $errs = $null
-            if (-not (Test-Json -Json $intakeText -SchemaFile (Join-Path $PSScriptRoot 'contracts/intake.schema.json') -ErrorVariable errs -ErrorAction SilentlyContinue)) { throw "The intake isn't valid avd-intake/v1: $errs" }
+            if (-not (Test-Json -Json $intakeText -SchemaFile (Join-Path $PSScriptRoot $schemaRel) -ErrorVariable errs -ErrorAction SilentlyContinue)) { throw "The intake isn't valid ${intakeSchema}: $errs" }
         } else {
             Write-FactsLog 'Windows PowerShell has no Test-Json: the intake is checked for its schema and estate only.' -Level WARN
         }
-        $result.Intake = $intakeText | ConvertFrom-Json
-        if ("$(Get-Prop $result.Intake 'schema' '')" -ne 'avd-intake/v1') { throw "The intake isn't avd-intake/v1." }
         $result.IntakeSha256 = Get-Sha256Hex $intakeBytes
     }
     return $result

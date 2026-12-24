@@ -1,0 +1,429 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://assess.avd-ops.dev/schemas/avd-intake/v2.json",
+  "title": "avd-intake/v2: scoped estate intake and interrogation export (intake.json)",
+  "description": "Contract C19 v2 (additive alongside avd-intake/v1). Extends avd-intake/v1 with useCases[], exported cohort sampleBand (<10 suppressed), hasSuppressedSmallCohorts, per-control controlSubstitutes[], optional interrogation provenance (ruleSetSha256, designFingerprint, status, costGuardOutcome), redaction-safe waivers (approverRole and approvedOn optional for interrogation exports; fail-closed inactive unless both are present), and scopeId pseudonyms compatible with avd-interrogation-bundle/v2. Zero free text, domains, IPs, emails, or tenant identifiers.",
+  "type": "object",
+  "required": ["schema", "estate", "answeredOn", "residency", "preferredRegions", "existingHub", "identityConstraints", "workingHours"],
+  "additionalProperties": false,
+  "$defs": {
+    "region": { "type": "string", "pattern": "^[a-z0-9]{2,40}$", "description": "An Azure region's programmatic name, for example eastus2" },
+    "clock": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+    "estateId": { "type": "string", "pattern": "^est-[0-9a-z]{4,12}$", "description": "Keyed estate pseudonym (8-hex est-[0-9a-f]{8} when bound to a C11 snapshot, or 4..12 alphanumeric est-[0-9a-z]{4,12} for greenfield avd-interrogation-bundle/v2 sessions; non-8-hex IDs fail closed against C11 resources)" },
+    "scopeId": { "type": "string", "pattern": "^(est|sub|hp)-[0-9a-z]{4,12}$", "description": "Keyed scope pseudonym (8-hex (est|sub|hp)-[0-9a-f]{8} when bound to C11 resources, or 4..12 alphanumeric (est|sub|hp)-[0-9a-z]{4,12} for greenfield avd-interrogation-bundle/v2 sessions; non-8-hex IDs fail closed against C11 resources)" },
+    "sha256Prefixed": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "sampleBand": {
+      "enum": ["1-2", "3-9", "10-25", "26-100", "100+"],
+      "description": "Banded sample count for avd-linecheck telemetry summaries"
+    },
+    "exportedBand": {
+      "enum": ["10-25", "26-100", "100+"],
+      "description": "Banded cohort count with small cohorts (<10 users) suppressed per ADR 0062 section 2.4"
+    },
+    "useCaseId": {
+      "enum": [
+        "task-worker",
+        "knowledge-worker",
+        "developer",
+        "graphics-power",
+        "contact-center",
+        "external-contractor",
+        "external-customer",
+        "legacy-app",
+        "app-near-data",
+        "regulated-data",
+        "temporary-workforce"
+      ],
+      "description": "Base persona and overlay IDs from avd-assess use-cases.yaml"
+    },
+    "isolationClass": {
+      "enum": ["standard", "regulated-itar-cui", "sovereign-usgov", "cleanroom", "sovereign-enclave"]
+    },
+    "availabilityClass": {
+      "enum": ["best-effort", "standard-business", "mission-critical-sub-hour", "multi-region-active"]
+    },
+    "legacyAuthRequired": {
+      "enum": ["none", "entra-kerberos-only", "ad-ds-ntlm-ldap", "unknown"]
+    },
+    "infraPosture": {
+      "enum": ["near-zero", "enterprise", "undecided"]
+    },
+    "licenseTier": {
+      "enum": ["floor", "e5", "e7", "unknown"]
+    },
+    "licenseSku": {
+      "enum": ["m365-f1", "m365-f3", "m365-business-premium", "m365-e3", "m365-e5", "m365-e7", "windows-enterprise-or-vda", "rds-cal-sa", "per-user-access", "mixed", "unknown"]
+    },
+    "thirdPartySubstituteList": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["siem", "edr", "dlp", "identity-governance", "alert-paging", "none"] },
+      "anyOf": [
+        { "maxItems": 1 },
+        { "items": { "not": { "const": "none" } } }
+      ]
+    },
+    "controlSubstituteEntry": {
+      "type": "object",
+      "description": "Per-control third-party substitute mapping bound to an explicit checkId and scopeId (ADR 0061 / DAM spec section 3).",
+      "required": ["checkId", "scopeId", "substituteClass"],
+      "additionalProperties": false,
+      "properties": {
+        "checkId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,60}$" },
+        "scopeId": { "$ref": "#/$defs/scopeId" },
+        "substituteClass": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,50}$" },
+        "corroboratedBy": {
+          "enum": ["diagnostic-export", "event-hub", "log-analytics", "mdm-policy", "network-appliance", "attested-only"]
+        }
+      }
+    },
+    "linecheckSymptom": {
+      "enum": ["slow-typing", "frozen-blurry-screen", "teams-audio-video", "disconnects", "sign-in", "printing", "slow-apps"],
+      "description": "Closed symptom chip IDs from avd-linecheck (gaps/client-network.md)"
+    },
+    "userSentimentSummary": {
+      "type": "object",
+      "description": "Banded, PII-free rollup of user experience ratings (1..5) and symptom chips from avd-linecheck exports; never inferred from free text.",
+      "required": ["sampleBand"],
+      "additionalProperties": false,
+      "properties": {
+        "sampleBand": { "$ref": "#/$defs/sampleBand" },
+        "ratingMedian": { "type": "number", "minimum": 1, "maximum": 5 },
+        "lowRatingShare": { "type": "number", "minimum": 0, "maximum": 1, "description": "Share of rated samples with rating <= 2" },
+        "symptoms": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 7,
+          "items": { "$ref": "#/$defs/linecheckSymptom" }
+        }
+      }
+    },
+    "userNetworkEntry": {
+      "type": "object",
+      "description": "One user network vantage point aggregated from avd-linecheck exports or operator testing (gaps/client-network.md).",
+      "required": ["kind", "allowsClientEndpoints", "outboundUdpAllowed", "proxyInPath"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["office", "branch", "home", "guest", "partner", "other"] },
+        "sampleBand": { "$ref": "#/$defs/sampleBand" },
+        "allowsClientEndpoints": { "enum": ["yes", "no", "unknown"] },
+        "outboundUdpAllowed": { "enum": ["yes", "no", "unknown"] },
+        "proxyInPath": { "enum": ["yes", "no", "possible", "unknown"] },
+        "tunnelInPath": { "enum": ["yes", "no", "possible", "unknown"] },
+        "targetRegion": { "$ref": "#/$defs/region" },
+        "targetRegionRttMs": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "jitterMs": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "candidateRegionsRttMs": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/region" },
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 10000 }
+        },
+        "sentiment": { "$ref": "#/$defs/userSentimentSummary" }
+      }
+    },
+    "interrogationMeta": {
+      "type": "object",
+      "description": "Deterministic provenance emitted by the zero-LLM interrogation engine (ADR 0062).",
+      "required": ["ruleSetSha256", "designFingerprint", "status", "costGuardOutcome"],
+      "additionalProperties": false,
+      "properties": {
+        "ruleSetSha256": { "$ref": "#/$defs/sha256Prefixed" },
+        "designFingerprint": { "$ref": "#/$defs/sha256Prefixed" },
+        "status": { "enum": ["unsupported-environment", "blocked", "incomplete", "aligned-with-blockers", "aligned"] },
+        "costGuardOutcome": { "enum": ["positive", "non-positive", "unknown"] }
+      }
+    }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "avd-intake/v2" },
+    "estate": { "$ref": "#/$defs/estateId" },
+    "answeredOn": { "type": "string", "format": "date" },
+    "cloud": {
+      "description": "Fact intake.cloud (optional). Target sovereign or commercial cloud environment (default commercial).",
+      "enum": ["commercial", "usgov"]
+    },
+    "complianceProfile": {
+      "description": "Fact intake.complianceProfile (optional). Regulatory compliance profile governing device redirection and cryptographic defaults (default standard).",
+      "enum": ["standard", "itar-cui"]
+    },
+    "residency": {
+      "type": "object",
+      "description": "Fact intake.residency. Whether data must stay in named regions, and which.",
+      "required": ["required", "regions"],
+      "additionalProperties": false,
+      "properties": {
+        "required": { "type": "boolean" },
+        "regions": { "type": "array", "uniqueItems": true, "maxItems": 10, "items": { "$ref": "#/$defs/region" } }
+      },
+      "if": { "properties": { "required": { "const": true } } },
+      "then": { "properties": { "regions": { "minItems": 1 } } },
+      "else": { "properties": { "regions": { "maxItems": 0 } } }
+    },
+    "preferredRegions": {
+      "type": "array",
+      "description": "Fact intake.preferredRegions. Most preferred first; the users' own latency measurement decides between them.",
+      "uniqueItems": true,
+      "maxItems": 3,
+      "items": { "$ref": "#/$defs/region" }
+    },
+    "existingHub": {
+      "description": "Fact intake.existingHub. The network the landing zone has to join, if any.",
+      "enum": ["none", "azure-hub", "vwan", "other"]
+    },
+    "identityConstraints": {
+      "description": "Fact intake.identityConstraints. The identity lane the estate is held to.",
+      "enum": ["entra-only", "hybrid-ad", "entra-ds", "undecided"]
+    },
+    "workingHours": {
+      "type": "object",
+      "description": "Fact intake.workingHours. When most users work, for power settings.",
+      "required": ["start", "end", "days", "timeZone"],
+      "additionalProperties": false,
+      "properties": {
+        "start": { "$ref": "#/$defs/clock" },
+        "end": { "$ref": "#/$defs/clock" },
+        "days": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] } },
+        "timeZone": { "type": "string", "pattern": "^(UTC|[A-Z][A-Za-z]+(/[A-Z][A-Za-z_+-]+){1,2})$", "description": "An IANA time zone name, for example America/Chicago" }
+      }
+    },
+    "useCases": {
+      "description": "Optional list of persona and overlay IDs from avd-assess use-cases.yaml.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/useCaseId" }
+    },
+    "sampleBand": {
+      "description": "Optional estate cohort size band with small cohorts (<10 users) suppressed (ADR 0062 section 2.4).",
+      "$ref": "#/$defs/exportedBand"
+    },
+    "hasSuppressedSmallCohorts": {
+      "description": "True when one or more small cohorts (<10 users) were withheld from detailed emission (ADR 0062 section 2.4).",
+      "type": "boolean"
+    },
+    "hostSharing": {
+      "description": "Fact intake.hostSharing (optional).",
+      "enum": ["one-org-standard", "needs-admin", "multi-org", "undecided"]
+    },
+    "avdMfa": {
+      "description": "Fact intake.avdMfa (optional).",
+      "enum": ["required", "not-required", "unknown"]
+    },
+    "reportedSymptoms": {
+      "description": "Fact intake.reportedSymptoms (optional). none or unknown stand alone.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["no-resources", "sign-in-fails", "cannot-connect", "disconnects", "slow-logon", "slow-session", "profile-failed", "host-unhealthy", "none", "unknown"] },
+      "anyOf": [
+        { "maxItems": 1 },
+        { "items": { "not": { "enum": ["none", "unknown"] } } }
+      ]
+    },
+    "userNetworks": {
+      "description": "Fact intake.userNetworks (optional).",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/userNetworkEntry" }
+    },
+    "userSentiment": {
+      "description": "Fact intake.userSentiment (optional).",
+      "$ref": "#/$defs/userSentimentSummary"
+    },
+    "appDelivery": {
+      "description": "Fact intake.appDelivery (optional).",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["image", "app-attach", "host-deployment", "app-layering", "user-installed", "undecided"] },
+      "if": { "contains": { "const": "undecided" } },
+      "then": { "maxItems": 1 }
+    },
+    "appCompatibility": {
+      "description": "Fact intake.appCompatibility (optional).",
+      "enum": ["all-tested", "some-untested", "known-blockers", "unknown"]
+    },
+    "profileSolution": {
+      "description": "Fact intake.profileSolution (optional).",
+      "enum": ["fslogix", "other-profile-product", "local-only", "undecided"]
+    },
+    "hostAgents": {
+      "description": "Fact intake.hostAgents (optional). none or unknown stand alone.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["defender-antivirus", "defender-endpoint", "third-party-antivirus", "third-party-edr", "sse-ztna-client", "vpn-client", "web-proxy", "dlp-agent", "none", "unknown"] },
+      "anyOf": [
+        { "maxItems": 1 },
+        { "items": { "not": { "enum": ["none", "unknown"] } } }
+      ]
+    },
+    "clientAgents": {
+      "description": "Fact intake.clientAgents (optional). none or unknown stand alone.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["sse-ztna-client", "vpn-full-tunnel", "vpn-split-tunnel", "web-proxy", "tls-inspection", "none", "unknown"] },
+      "anyOf": [
+        { "maxItems": 1 },
+        { "items": { "not": { "enum": ["none", "unknown"] } } }
+      ]
+    },
+    "agentRdpBypass": {
+      "description": "Fact intake.agentRdpBypass (optional).",
+      "enum": ["both-sides", "client-only", "host-only", "neither", "no-agents", "unknown"]
+    },
+    "m365PlaneScope": {
+      "description": "Fact intake.m365PlaneScope (optional).",
+      "enum": ["in-scope", "managed-separately", "not-used"]
+    },
+    "powerPlatformPlaneScope": {
+      "description": "Fact intake.powerPlatformPlaneScope (optional).",
+      "enum": ["in-scope", "not-used"]
+    },
+    "avdScope": {
+      "description": "Fact intake.avdScope (optional).",
+      "enum": ["in-scope", "not-used"]
+    },
+    "win365Scope": {
+      "description": "Fact intake.win365Scope (optional).",
+      "enum": ["in-scope", "not-used"]
+    },
+    "userLicense": {
+      "description": "Fact intake.userLicense (optional).",
+      "enum": ["m365-or-windows-enterprise", "rds-cal", "per-user-access", "unknown"]
+    },
+    "licenseTier": {
+      "description": "Fact intake.licenseTier (optional).",
+      "$ref": "#/$defs/licenseTier"
+    },
+    "licenseSku": {
+      "description": "Fact intake.licenseSku (optional).",
+      "$ref": "#/$defs/licenseSku"
+    },
+    "infraPosture": {
+      "description": "Fact intake.infraPosture (optional).",
+      "$ref": "#/$defs/infraPosture"
+    },
+    "thirdPartySubstitutes": {
+      "description": "Fact intake.thirdPartySubstitutes (optional). Coarse category substitutes retained for v1 parity; prefer controlSubstitutes for per-control mapping.",
+      "$ref": "#/$defs/thirdPartySubstituteList"
+    },
+    "controlSubstitutes": {
+      "description": "Per-control third-party substitute mappings (ADR 0061 / DAM spec section 3).",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/controlSubstituteEntry" }
+    },
+    "computeCommitments": {
+      "description": "Fact intake.computeCommitments (optional).",
+      "enum": ["reservation", "savings-plan", "both", "none", "unknown"]
+    },
+    "recoveryTime": {
+      "description": "Fact intake.recoveryTime (optional).",
+      "enum": ["under-1h", "1h-to-8h", "8h-to-24h", "over-24h", "undecided"]
+    },
+    "recoveryPoint": {
+      "description": "Fact intake.recoveryPoint (optional).",
+      "enum": ["minutes", "under-24h", "over-24h", "undecided"]
+    },
+    "regionRecovery": {
+      "description": "Fact intake.regionRecovery (optional).",
+      "enum": ["required", "not-required", "undecided"]
+    },
+    "recoveryDependencies": {
+      "description": "Fact intake.recoveryDependencies (optional).",
+      "enum": ["all", "some", "none", "unknown"]
+    },
+    "profileData": {
+      "description": "Fact intake.profileData (optional).",
+      "enum": ["settings-only", "user-data", "unknown"]
+    },
+    "hostPlacement": {
+      "description": "Fact intake.hostPlacement (optional).",
+      "enum": ["azure", "azure-local"]
+    },
+    "profileStorageType": {
+      "description": "Fact intake.profileStorageType (optional).",
+      "enum": ["azure-files", "anf", "local-smb"]
+    },
+    "azureLocal": {
+      "type": "object",
+      "description": "Optional readiness flags for AVD on Azure Local; booleans only.",
+      "additionalProperties": false,
+      "properties": {
+        "clusterRegistered23h2Plus": { "type": "boolean" },
+        "customLocationReady": { "type": "boolean" },
+        "localSmbShareReady": { "type": "boolean" }
+      }
+    },
+    "isolationClass": {
+      "description": "Fact intake.isolationClass (optional).",
+      "$ref": "#/$defs/isolationClass"
+    },
+    "availabilityClass": {
+      "description": "Fact intake.availabilityClass (optional).",
+      "$ref": "#/$defs/availabilityClass"
+    },
+    "legacyAuthRequired": {
+      "description": "Fact intake.legacyAuthRequired (optional).",
+      "$ref": "#/$defs/legacyAuthRequired"
+    },
+    "scopeDeclarations": {
+      "description": "Per-scope intent overrides bound to discovered est-*, sub-*, or hp-* pseudonyms.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["scopeId"],
+        "additionalProperties": false,
+        "properties": {
+          "scopeId": { "$ref": "#/$defs/scopeId" },
+          "isolationClass": { "$ref": "#/$defs/isolationClass" },
+          "availabilityClass": { "$ref": "#/$defs/availabilityClass" },
+          "legacyAuthRequired": { "$ref": "#/$defs/legacyAuthRequired" },
+          "infraPosture": { "$ref": "#/$defs/infraPosture" },
+          "licenseTier": { "$ref": "#/$defs/licenseTier" },
+          "licenseSku": { "$ref": "#/$defs/licenseSku" },
+          "thirdPartySubstitutes": { "$ref": "#/$defs/thirdPartySubstituteList" },
+          "useCases": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/useCaseId" }
+          },
+          "sampleBand": { "$ref": "#/$defs/exportedBand" }
+        }
+      }
+    },
+    "waivers": {
+      "description": "Zero-free-text expiring attestations referencing a salted SHA-256 hash of a local private note. approverRole and approvedOn are optional so redacted interrogation exports omit them (ADR 0062 section 2.4). Fail-closed: any waiver missing approvedOn or approverRole is informational/inactive and never suppresses checks or enters designFingerprint or assessmentScopeDigest; no unsigned exporter-computed expired boolean is permitted.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["checkId", "scopeId", "reasonCode", "expiryDays", "evidenceHash"],
+        "additionalProperties": false,
+        "properties": {
+          "checkId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,60}$" },
+          "scopeId": { "$ref": "#/$defs/scopeId" },
+          "reasonCode": { "enum": ["regulatory-boundary", "third-party-equivalent", "product-unsupported", "accepted-risk", "transitional"] },
+          "compensatingControlClass": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,50}$" },
+          "approverRole": { "enum": ["security-architect", "cloud-platform-lead", "compliance-officer", "risk-owner"] },
+          "expiryDays": { "enum": [30, 90, 180, 365] },
+          "approvedOn": { "type": "string", "format": "date" },
+          "evidenceHash": { "$ref": "#/$defs/sha256Prefixed" }
+        }
+      }
+    },
+    "interrogation": {
+      "$ref": "#/$defs/interrogationMeta"
+    },
+    "extensions": {
+      "type": "object",
+      "description": "Optional, for upper layers only, keyed by namespace (contracts/README.md rule 1). A foundation reader ignores it.",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{1,30}$" }
+    }
+  }
+}

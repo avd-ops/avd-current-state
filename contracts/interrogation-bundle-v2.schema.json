@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://assess.avd-ops.dev/schemas/avd-interrogation-bundle/v2.json",
+  "title": "avd-interrogation-bundle/v2",
+  "description": "Redacted, closed-enum, RFC 8785 JCS export bundle emitted by the zero-LLM deterministic design interrogation engine (avd-ops ADR 0062). Replaces trackFingerprint with designFingerprint, replaces suppressedSmallCohortCount with hasSuppressedSmallCohorts, splits decision provenance into {source, confirmed}, and enforces <10 cohort plus single-remaining-cell complementary suppression.",
+  "type": "object",
+  "required": [
+    "schema",
+    "status",
+    "ruleSetSha256",
+    "designFingerprint",
+    "hasSuppressedSmallCohorts",
+    "cohorts",
+    "decisions",
+    "conflicts",
+    "blockers",
+    "costGuardOutcome"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "pseudonym": { "type": "string", "pattern": "^(est|sub|hp|st)-[0-9a-z]{4,12}$" },
+    "sha256Prefixed": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "exportedBand": { "enum": ["10-25", "26-100", "100+"] },
+    "scalarTokenValue": {
+      "oneOf": [
+        { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        { "type": "number", "minimum": 0, "maximum": 9007199254740991 },
+        { "type": "boolean" }
+      ]
+    },
+    "cohortSummary": {
+      "type": "object",
+      "required": ["cohortId", "stampId", "sampleBand", "outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "cohortId": { "$ref": "#/$defs/pseudonym" },
+        "stampId": { "$ref": "#/$defs/pseudonym" },
+        "sampleBand": { "$ref": "#/$defs/exportedBand" },
+        "outcome": { "enum": ["allowed", "conditional", "unresolved", "blocked"] }
+      }
+    },
+    "decisionEntry": {
+      "type": "object",
+      "required": ["cohortId", "field", "value", "source", "confirmed", "citedRules"],
+      "additionalProperties": false,
+      "properties": {
+        "cohortId": { "$ref": "#/$defs/pseudonym" },
+        "field": { "type": "string", "pattern": "^[a-zA-Z0-9_.]+$" },
+        "value": { "$ref": "#/$defs/scalarTokenValue" },
+        "source": { "enum": ["observed-c11", "human", "prior", "gac-deduced", "llm-proposed"] },
+        "confirmed": { "type": "boolean" },
+        "citedRules": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9-]+$" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "source": { "const": "observed-c11" } } },
+          "then": { "properties": { "confirmed": { "const": true } } }
+        },
+        {
+          "if": { "properties": { "source": { "const": "gac-deduced" } } },
+          "then": { "properties": { "confirmed": { "const": true } } }
+        },
+        {
+          "if": { "properties": { "source": { "const": "llm-proposed" } } },
+          "then": { "properties": { "confirmed": { "const": true } } }
+        }
+      ]
+    },
+    "conflictEntry": {
+      "type": "object",
+      "required": ["cohortId", "ruleIds", "mus", "mcs", "chosenReplacement"],
+      "additionalProperties": false,
+      "properties": {
+        "cohortId": { "$ref": "#/$defs/pseudonym" },
+        "ruleIds": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[a-z0-9-]+$" } },
+        "mus": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9_.=-]+$" } },
+        "mcs": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9_.=-]+$" } },
+        "chosenReplacement": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "pattern": "^[a-zA-Z0-9_.]{1,64}$" },
+          "additionalProperties": { "$ref": "#/$defs/scalarTokenValue" }
+        },
+        "reasonCode": { "enum": ["regulatory-boundary", "third-party-equivalent", "product-unsupported", "accepted-risk", "transitional"] }
+      }
+    },
+    "blockerEntry": {
+      "type": "object",
+      "required": ["cohortId", "field", "epistemicState", "citedRules"],
+      "additionalProperties": false,
+      "properties": {
+        "cohortId": { "$ref": "#/$defs/pseudonym" },
+        "field": { "type": "string", "pattern": "^[a-zA-Z0-9_.]+$" },
+        "epistemicState": { "enum": ["unknown", "undecided"] },
+        "citedRules": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9-]+$" } }
+      }
+    }
+  },
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 256 },
+    "schema": { "const": "avd-interrogation-bundle/v2" },
+    "status": { "enum": ["unsupported-environment", "blocked", "incomplete", "aligned-with-blockers", "aligned"] },
+    "ruleSetSha256": { "$ref": "#/$defs/sha256Prefixed" },
+    "designFingerprint": { "$ref": "#/$defs/sha256Prefixed" },
+    "hasSuppressedSmallCohorts": { "type": "boolean" },
+    "cohorts": { "type": "array", "items": { "$ref": "#/$defs/cohortSummary" } },
+    "decisions": { "type": "array", "items": { "$ref": "#/$defs/decisionEntry" } },
+    "conflicts": { "type": "array", "items": { "$ref": "#/$defs/conflictEntry" } },
+    "blockers": { "type": "array", "items": { "$ref": "#/$defs/blockerEntry" } },
+    "costGuardOutcome": { "enum": ["positive", "non-positive", "unknown"] }
+  }
+}
