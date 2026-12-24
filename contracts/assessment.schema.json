@@ -9,6 +9,7 @@
   "$defs": {
     "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "sha256Prefixed": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "outcome": { "enum": ["pass", "warn", "gap", "unknown", "not-applicable"] },
     "factId": { "type": "string", "pattern": "^(c11|c12|intake|liquidware)\\.[A-Za-z0-9.]{2,80}$" },
     "pillar": { "enum": ["reliability", "security", "cost", "operations", "performance"] },
@@ -82,6 +83,10 @@
           "plane": { "$ref": "#/$defs/plane" },
           "outcome": { "$ref": "#/$defs/outcome" },
           "reason": { "enum": ["unsupported-in-cloud", "not-in-scope", "no-subjects", "azure-local-host", "not-applicable-track", "substituted-third-party", "not-applicable-structural", "not-applicable-declared", "satisfied-by-alternate", "waived"] },
+          "inputProvenance": {
+            "enum": ["observed", "declared-confirmed", "declared-prior", "mixed"],
+            "description": "Origin classification of the inputs driving this check outcome."
+          },
           "facts": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/factId" }, "description": "The check's facts that the inputs actually had" },
           "subjects": {
             "type": "array",
@@ -176,10 +181,26 @@
         }
       }
     },
+    "assessmentScopeDigest": {
+      "$ref": "#/$defs/sha256Prefixed",
+      "description": "SHA-256 of RFC 8785 JCS canonicalized assessment scopes and active waivers computed by avd-current-state."
+    },
+    "interrogation": {
+      "type": "object",
+      "description": "Deterministic interrogation provenance passed through from C19 avd-intake/v2 (ADR 0062).",
+      "required": ["ruleSetSha256", "designFingerprint", "status", "costGuardOutcome"],
+      "additionalProperties": false,
+      "properties": {
+        "ruleSetSha256": { "$ref": "#/$defs/sha256Prefixed" },
+        "designFingerprint": { "$ref": "#/$defs/sha256Prefixed" },
+        "status": { "enum": ["unsupported-environment", "blocked", "incomplete", "aligned-with-blockers", "aligned"] },
+        "costGuardOutcome": { "enum": ["positive", "non-positive", "unknown"] }
+      }
+    },
     "trackFingerprint": {
-      "type": "string",
-      "pattern": "^sha256:[0-9a-f]{64}$",
-      "description": "SHA-256 hash of sorted resolved scope vectors and active waivers to surface track-switching drift between runs (ADR 0061)."
+      "$ref": "#/$defs/sha256Prefixed",
+      "deprecated": true,
+      "description": "Deprecated: replaced by assessmentScopeDigest and interrogation.designFingerprint. Retained as optional for historical avd-assessment/v2 compatibility."
     },
     "provisional": {
       "type": "boolean",

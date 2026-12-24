@@ -4,9 +4,9 @@
 
 # Vendored contract files are hashed byte for byte (contracts/PINS.json).
 contracts/*.json -text
+contracts/*.sha256 -text
 # So is the method (assess/PINS.json), which the facts script checks before -Assess.
-assess/*.json -text
-assess/*.psm1 -text
+assess/* -text
 # So is the check catalog schema (checks/PINS.json).
 checks/check-catalog.schema.json -text
 # So is the portal engine copy (site/assets/engine.lock.json).
@@ -18,5 +18,6 @@ site/assets/fonts/* -text
 
 # Fixtures are compared byte for byte with generated strings.
 tests/portal/fixtures/* -text
-# Vendored interrogation pack is verified byte for byte via SHA-256 before JSON.parse().
-site/interrogate/interrogation-pack.* -text
+# Deterministic interrogation portal files carry SRI sha384 hashes and pinned pack SHA-256.
+site/interrogate/* -text
+*.sha256 -text

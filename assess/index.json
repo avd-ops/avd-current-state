@@ -2,6 +2,36 @@
   "schema": "avd-assess-index/v1",
   "references": [
     {
+      "id": "aca-mcp-authentication",
+      "title": "Azure Container Apps built-in authentication (Easy Auth) for hosted MCP servers",
+      "url": "https://learn.microsoft.com/en-us/azure/container-apps/mcp-authentication",
+      "pin": "Learn git_commit_id 1acac1c9b036dd746d12434c153d93413cd8ad82, updated_at 2026-11-17",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "monitoring",
+        "diagnostics",
+        "security-posture"
+      ],
+      "notes": "Built-in Azure Container Apps authentication (authConfigs@2024-03-01) validating Microsoft Entra ID v2 Bearer tokens in front of a hosted Streamable HTTP MCP server, plus separation of delegated scopes between interactive harnesses and human Workbench callers.",
+      "claims": [
+        {
+          "id": "easy-auth-bearer-return401",
+          "says": "Built-in ACA authentication (`authConfigs@2024-03-01`) with `unauthenticatedClientAction: Return401`, Entra ID `openIdIssuer` v2.0, `allowedAudiences`, and `tokenStore.enabled: false` validates Entra v2 Bearer JWTs without client secrets or federated credentials and injects verified claims into `X-MS-CLIENT-PRINCIPAL`.",
+          "kind": "published"
+        },
+        {
+          "id": "entra-v2-delegated-scopes",
+          "says": "Interactive MCP harness clients should receive least-privilege delegated scopes (`Mcp.Tools.Harness.Read`, `Mcp.Tools.Harness.Propose`) strictly separated from human read/write scopes (`Mcp.Tools.ReadWrite`).",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "accelerated-networking",
       "title": "Accelerated Networking overview",
       "url": "https://learn.microsoft.com/azure/virtual-network/accelerated-networking-overview",
@@ -3682,6 +3712,24 @@
       ]
     },
     {
+      "id": "azure-catalyst-overview",
+      "title": "About Azure Catalyst (formerly Azure Migrate)",
+      "url": "https://learn.microsoft.com/azure/migrate/migrate-services-overview?view=migrate",
+      "pin": "Learn git_commit_id 0b1e89a72d16084da5fb45aa91ec63b1a788076c, updated_at 2026-11-24",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "catalyst-server-db-web-focus",
+          "says": "Azure Catalyst (formerly Azure Migrate) provides free discovery, business-case TCO analysis, readiness, and migration tooling focused on servers, databases, web apps, and Data Box, relying on partner tools for virtual desktop assessment.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "azure-files-backup",
       "title": "About Azure Files backup",
       "url": "https://learn.microsoft.com/azure/backup/azure-file-share-backup-overview",
@@ -4068,6 +4116,24 @@
         {
           "id": "exclude-break-glass",
           "says": "Exclude emergency access accounts and directory synchronization accounts from device-compliance Conditional Access policies.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "caf-assess-cloud-risks",
+      "title": "Cloud Adoption Framework, Assess cloud risks (risk register fields and review cadence)",
+      "url": "https://learn.microsoft.com/azure/cloud-adoption-framework/govern/assess-cloud-risks",
+      "pin": "Learn git_commit_id f2041ecd9edef4dcdb441c4a399aaf9ca03ad40a, updated_at 2026-12-01",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "risk-register-fields",
+          "says": "Track risks with ID, status, category, description, probability, impact (weighted higher), priority, strategy (mitigate, accept, avoid, or transfer), enforcement, owner, and closure date across scheduled and event-based reviews.",
           "kind": "guidance"
         }
       ]
@@ -4519,6 +4585,72 @@
         {
           "id": "groups-not-users",
           "says": "Assign application groups to Entra groups rather than individual users.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "caf-migration-execution",
+      "title": "Cloud Adoption Framework, Migration execution (cutover, validation, stabilization)",
+      "url": "https://learn.microsoft.com/azure/cloud-adoption-framework/migration/execution-cutover",
+      "pin": "Learn git_commit_id 03e79cb5b0c5052f4c94bd1bc1c7a152e13a2896, updated_at 2026-12-01",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "cutover-readiness",
+          "says": "Before execution, confirm the approved migration window, advance stakeholder notice, support coverage and escalation authority, operational Azure dependencies, and change controls including emergency changes.",
+          "kind": "guidance"
+        },
+        {
+          "id": "validation-five-areas",
+          "says": "Confirm migration success across five acceptance areas - business functionality, data integrity, performance, security and access, and operational health - with critical failures blocking acceptance.",
+          "kind": "guidance"
+        },
+        {
+          "id": "stabilization-and-handoff",
+          "says": "Keep enhanced support active until stable, update operational records and runbooks, retain the source through the approved fallback period, verify retention obligations before decommissioning, and close formally.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "caf-migration-roadmap",
+      "title": "Cloud Adoption Framework, Migration roadmap (waves, downtime, data path, failure plan)",
+      "url": "https://learn.microsoft.com/azure/cloud-adoption-framework/migration/roadmap-waves",
+      "pin": "Learn git_commit_id 03e79cb5b0c5052f4c94bd1bc1c7a152e13a2896, updated_at 2026-12-01",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "migration-groups",
+          "says": "Group dependent workloads and components that must move together, including shared services such as DNS, before sequencing migration waves.",
+          "kind": "guidance"
+        },
+        {
+          "id": "wave-sequencing",
+          "says": "Sequence migration waves by fixed business deadlines first, then value, complexity, and available delivery capacity, starting smaller and expanding as predictability improves.",
+          "kind": "guidance"
+        },
+        {
+          "id": "downtime-and-data-path",
+          "says": "Confirm acceptable downtime (planned outage versus near-zero downtime) and validate that the selected transfer path (ExpressRoute, VPN, internet, or Data Box) fits the migration window.",
+          "kind": "guidance"
+        },
+        {
+          "id": "failure-plan-fallback",
+          "says": "Define rollback criteria, decision authority, rollback feasibility or data-loss limits, and fallback period duration balancing validation needs against dual-run cost.",
+          "kind": "guidance"
+        },
+        {
+          "id": "financial-alignment",
+          "says": "Keep the migration roadmap aligned with the approved business case; material shifts in duration or cost reopen the investment review, and near-term waves track in shared plans such as Azure DevOps Boards.",
           "kind": "guidance"
         }
       ]
@@ -5516,6 +5648,29 @@
           "id": "block-consumer-msa",
           "says": "Blocking the consumer Microsoft Account tenant in cross-tenant access policies prevents consumer Copilot sign-in while keeping work-account Copilot Chat available; non-Edge browsers require separate app control.",
           "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "fasttrack-win365-app-assure",
+      "title": "Microsoft FastTrack, Windows 365 and App Assure scope",
+      "url": "https://learn.microsoft.com/microsoft-365/fasttrack/windows-365-and-app-assure",
+      "pin": "Learn git_commit_id 19b2277aae2a7a40d772dac006657c6393f96e80, updated_at 2026-08-18",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "fasttrack-excludes-avd",
+          "says": "FastTrack provides remote onboarding guidance for Windows 365 (Enterprise, Flex, Government) but explicitly does not provide onboarding assistance for Azure Virtual Desktop; VDI/AVD migrations are out of scope.",
+          "kind": "published"
+        },
+        {
+          "id": "app-assure-avd-scope",
+          "says": "App Assure helps remediate valid Windows and Microsoft 365 Apps compatibility issues on AVD, but app inventory and testing remain customer responsibilities.",
+          "kind": "published"
         }
       ]
     },
@@ -9836,6 +9991,24 @@
       ]
     },
     {
+      "id": "vdi-get-started-readiness",
+      "title": "Azure Architecture Center, Get started with virtual desktop architecture design",
+      "url": "https://learn.microsoft.com/azure/architecture/virtual-desktop/virtual-desktop-get-started",
+      "pin": "Learn git_commit_id 90c39c3b51d3f885166ba5bf608ad09e207fcd8b, updated_at 2026-12-01",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "organizational-readiness",
+          "says": "Before virtual desktop rollout, validate AVD prerequisites, Azure landing zone design areas, and Well-Architected Framework guidance for Azure Virtual Desktop workloads.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "vdi-optimization-guide",
       "title": "Optimizing Windows configuration for VDI desktops",
       "url": "https://learn.microsoft.com/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration",
@@ -10234,6 +10407,39 @@
       ]
     },
     {
+      "id": "waf-safe-deployments",
+      "title": "Well-Architected Framework, Safe deployment practices (OE:11)",
+      "url": "https://learn.microsoft.com/azure/well-architected/operational-excellence/safe-deployments",
+      "pin": "Learn git_commit_id f6e2afbcd70b96e8b25b4c6e25c326257539fd0a, updated_at 2026-12-18",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "progressive-exposure-rings",
+          "says": "Use progressive exposure (canary, blue-green, or deployment-stamp rings) with multi-hour or multi-day bake times that widen across phases to cover time zones and normal usage patterns.",
+          "kind": "guidance"
+        },
+        {
+          "id": "health-gated-progression",
+          "says": "Halt rollouts immediately when workload health or user-facing indicators regress; include usage metrics so a lack of reported issues or traffic does not mask hidden failures.",
+          "kind": "guidance"
+        },
+        {
+          "id": "stateful-rollback-complexity",
+          "says": "Rolling back stateful data changes is complex and requires explicit data-handling instructions in safe-deployment procedures rather than assuming simple reversal.",
+          "kind": "guidance"
+        },
+        {
+          "id": "safe-decommissioning",
+          "says": "Treat deletion as irreversible: validate inactivity over a full business cycle, preserve state, disable before deleting, observe a watch window, and then remove residual references.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "wara",
       "title": "Well-Architected Reliability Assessment (WARA)",
       "url": "https://github.com/Azure/Well-Architected-Reliability-Assessment",
@@ -10343,6 +10549,57 @@
           "id": "cross-cloud-anc",
           "says": "Windows 365 Government supports deploying Cloud PCs into Azure Commercial or Azure US Government virtual networks through an Azure Network Connection depending on tenant configuration.",
           "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "win365-operations-guide",
+      "title": "Windows 365 operations guide (daily ownership, cadences, runbook templates)",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/windows-365-operations-guide",
+      "pin": "Learn git_commit_id ee9e74ba30ededdcd61af05e787fec555b0e0221, updated_at 2026-11-23",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "daily-ops-ownership",
+          "says": "Name at least two daily owners responsible for monitoring insights, alerts, distribution-list notifications, service health, and Message Center planned changes.",
+          "kind": "guidance"
+        },
+        {
+          "id": "operational-runbook-cadence",
+          "says": "Operate a recurring daily-to-annual review cadence and adapt standardized operational runbook templates to organizational incident and recovery procedures.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "win365-planning-guide",
+      "title": "Windows 365 Enterprise planning guide (rollout phases, communications, help desk)",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/planning-guide",
+      "pin": "Learn git_commit_id 3c2a17ccae148716fcff2f949ce41dd33574605e, updated_at 2026-02-10",
+      "read": "2026-12-23",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "claims": [
+        {
+          "id": "phased-rollout-smart-metrics",
+          "says": "Roll out in phases starting with feedback-willing pilot users and placing VIPs or executives later, gated by SMART success metrics such as user satisfaction and active usage.",
+          "kind": "guidance"
+        },
+        {
+          "id": "three-phase-comms",
+          "says": "Structure communications across kickoff, pilot, and onboarding phases explaining what is changing, why, rollout timing, connection instructions, and help-desk contact details.",
+          "kind": "guidance"
+        },
+        {
+          "id": "early-helpdesk-involvement",
+          "says": "Engage tiered help-desk and support teams early with scenario-based training and a shared issue-tracking workflow before production rollout begins.",
+          "kind": "guidance"
         }
       ]
     },
@@ -10871,6 +11128,30 @@
   ],
   "observations": [
     {
+      "id": "aca-easy-auth-return401-options-preflight",
+      "claim": "ref:aca-mcp-authentication#easy-auth-bearer-return401",
+      "verdict": "extends",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "observed": "Live ACA validation of avd-swarm-mcp Mode B confirmed authConfigs@2024-03-01 (Return401, tokenStore.enabled: false, zero client secrets) validates Entra v2 Bearer tokens, blocks forged X-MS-CLIENT-PRINCIPAL without Authorization (401), and passes exact 16-hex M365 widget-origin authenticated POST /mcp (200 with Access-Control-Allow-Origin and Vary: Origin). However, ACA Easy Auth intercepts unauthenticated CORS preflight OPTIONS /mcp with 401 (no ACAO header) before reaching the container unless ACA ingress.corsPolicy is configured. A follow-up exact-origin ingress.corsPolicy check (aca-ingress-cors-policy-options-preflight) confirmed unauthenticated OPTIONS /mcp returns 200 before Return401 without weakening auth or duplicating Access-Control-Allow-Origin.",
+      "evidence": [
+        "https://github.com/avd-ops/avd-swarm/blob/e9994067410c0f1efe7287a2f1dfac4f768a2475/templates/mcp-server/main.bicep"
+      ],
+      "date": "2026-12-23"
+    },
+    {
+      "id": "aca-ingress-cors-policy-options-preflight",
+      "claim": "ref:aca-mcp-authentication#easy-auth-bearer-return401",
+      "verdict": "extends",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "observed": "Live ACA re-check of avd-swarm-mcp Mode B with ingress.corsPolicy configured to the exact 16-hex M365 widget origin (allowCredentials: false, exposeHeaders: ['Mcp-Session-Id'], maxAge: 600, no wildcard '*') confirmed ACA Envoy answers unauthenticated browser CORS preflight OPTIONS /mcp with 200 and a single matching Access-Control-Allow-Origin header before Easy Auth Return401. Unauthenticated OPTIONS /mcp from an untrusted origin returned 401 with no ACAO header, authenticated POST /mcp returned 200 with a single exact Access-Control-Allow-Origin header (no duplication with app-layer CORS), and untrusted-origin POST /mcp returned 403.",
+      "evidence": [
+        "https://github.com/avd-ops/avd-swarm/blob/101d5bd0aefe2888110f8d7ea5a1d9fdfc7077b7/templates/mcp-server/main.bicep"
+      ],
+      "date": "2026-12-23"
+    },
+    {
       "id": "agent-update-window-while-hosts-off",
       "claim": "ref:avd-scheduled-agent-updates#hosts-on-during-window",
       "verdict": "extends",
@@ -10894,6 +11175,18 @@
         "https://github.com/avd-ops/avd-landing-zone/blob/91c7acf2924ccf3cf82458b3969c0f3fbb9db2bc/bicep/modules/monitoring.bicep"
       ],
       "date": "2026-10-21"
+    },
+    {
+      "id": "avd-screen-capture-not-in-builtin-settings-catalog",
+      "claim": "ref:screen-capture-protection#host-policy",
+      "verdict": "extends",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "observed": "Live Microsoft Graph /beta/deviceManagement/configurationSettings queries showed the built-in Intune Settings Catalog exposes device_vendor_msft_policy_config_admx_terminalserver_ts_client_clipboard (_1 = disable clipboard redirection) but does not expose AVD-specific fEnableScreenCaptureProtection or directional SCClipLevel under those setting IDs; deploying AVD screen capture protection or directional clipboard restriction requires importing terminalserver-avd.admx into Intune Administrative Templates, GPO, Custom OMA-URI, or golden image registry policy.",
+      "evidence": [
+        "https://github.com/avd-ops/avd-landing-zone/blob/d179954286737c259e677c4280740bef0a51f73c/planes/intune/docs/staff-ai-governance.md"
+      ],
+      "date": "2026-12-23"
     },
     {
       "id": "az-rest-bap-unknown-audience",
@@ -10969,6 +11262,18 @@
         "https://github.com/avd-ops/avd-current-state/blob/aedec88aeb535579dcf11a84aa19e870b8cab0b2/avd_deployment_validator.ps1"
       ],
       "date": "2026-10-21"
+    },
+    {
+      "id": "entra-preauth-scope-union-harness-escalation",
+      "claim": "ref:aca-mcp-authentication#entra-v2-delegated-scopes",
+      "verdict": "extends",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "observed": "Live Entra ID v2 token acquisition against a single-tenant app registration confirmed that listing both harness scopes (Mcp.Tools.Harness.Read, Mcp.Tools.Harness.Propose) and Mcp.Tools.ReadWrite under api.preAuthorizedApplications for the same client causes Entra to emit a combined scp claim containing Mcp.Tools.ReadWrite even when the client requests only api://<appId>/Mcp.Tools.Harness.Read. In avd-swarm-mcp, this triggers a hard 403 harness-scope-escalation. Production harness clients must never be pre-authorized or consented for Mcp.Tools.ReadWrite; mid-run preAuthorizedApplications edits also require ~30-60s propagation unless paired with an oauth2PermissionGrants record.",
+      "evidence": [
+        "https://github.com/avd-ops/avd-swarm/blob/e9994067410c0f1efe7287a2f1dfac4f768a2475/mcp_server/avd_swarm_mcp/http_server.py"
+      ],
+      "date": "2026-12-23"
     },
     {
       "id": "estimate-before-deploy",
@@ -11381,6 +11686,18 @@
       "date": "2026-10-20"
     },
     {
+      "id": "trv2-settings-catalog-required-children",
+      "claim": "ref:entra-tenant-restrictions-v2#client-side-enforcement",
+      "verdict": "extends",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "observed": "Live Microsoft Graph /beta/deviceManagement/configurationPolicies validation showed configuretenantrestrictions_1 requires all 7 dependent child instances (payloadcloudid, payloadtenantid, payloadpolicyid, enforcefirewall, payloadhostnamesid, payloadsubdomainsupportedhostnamesid, payloadiprangesid; minDeviceOccurrence: 1). Omitting any of the 4 optional fields (which accept \"\" or []) fails with HTTP 400 BadRequest. Live Graph also confirmed Edge DnsOverHttpsMode lives under microsoft_edgev83diff~policy~microsoft_edge_dnsoverhttpsmode with Choice child ..._dnsoverhttpsmode_off, not microsoft_edge~policy~...",
+      "evidence": [
+        "https://github.com/avd-ops/avd-landing-zone/blob/d179954286737c259e677c4280740bef0a51f73c/planes/intune/docs/staff-ai-governance.md"
+      ],
+      "date": "2026-12-23"
+    },
+    {
       "id": "tuning-levers-set-by-hand",
       "claim": "ref:waf-performance-checklist#PE:05",
       "verdict": "extends",
@@ -11479,6 +11796,18 @@
         "https://github.com/avd-ops/avd-landing-zone/blob/150331e37d66370438bdd7867398693eaa0935aa/scripts/image/Test-GoldenImage.ps1"
       ],
       "date": "2026-10-20"
+    },
+    {
+      "id": "win11-multisession-pilot-intune-enrollment-and-sxs",
+      "claim": "ref:intune-avd-multisession#enrollment-prerequisites",
+      "verdict": "extends",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "observed": "Live Win11 multi-session AVD pilot (Standard_D2as_v6, Entra-joined, Available, dynamic device group member, login.microsoftonline.com and graph.microsoft.com reachable) found 4 AVD SxS binaries under C:\\Program Files\\Microsoft RDInfra (rdpinit.exe, rdpshell.exe, rdpstartup.exe, rdpstartuplauncher.exe; rdpvchost.exe, rdpclipcdv.exe, rdpinputcdv.exe absent). Within a ~7-minute poll and sync window, Graph managedDevices and dsregcmd MdmUrl stayed false and TenantRestrictions (TRv2) keys had not landed despite Edge policy keys and fDisableClip=1 being present. Confirming Intune MDM enrollment and TRv2 landing requires an explicit managedDevices / MdmUrl gate.",
+      "evidence": [
+        "https://github.com/avd-ops/avd-landing-zone/blob/7bf16e4b03f54a514a365315ff2b174578b9c93f/planes/intune/docs/staff-ai-governance.md"
+      ],
+      "date": "2026-12-23"
     },
     {
       "id": "win11-patchmode-automatic-by-os",
@@ -11621,6 +11950,10 @@
     {
       "id": "m365-scope",
       "title": "what a Microsoft 365 VDI productivity assessment can judge, and from where"
+    },
+    {
+      "id": "migration-delivery",
+      "title": "AVD migration delivery seam, capacity states, dual-run cliffs, and stateful rollback"
     },
     {
       "id": "migration-readiness",

@@ -1083,4 +1083,34 @@ Describe 'Entra Kerberos storage principal readiness' {
     $dLegacy = New-KerbTestPackage -Name 'krb-legacy' -ServicePrincipals $legacy
     (Invoke-Facts -Packages $dLegacy -Key $script:krbKey -Out (Join-Path $TestDrive 'out-krb-legacy')).Data.entra.kerberosStoragePrincipalsReady | Should -Be 2
   }
+
+  It 'with -Assess -IntakePath accepts C19 avd-intake/v2 and emits schema-valid C21 with interrogation and assessmentScopeDigest' {
+    $pkV2 = Join-Path $TestDrive 'packages_v2'
+    New-TestCollector $pkV2 | Out-Null
+    $keyV2 = Join-Path $TestDrive 'vault_v2/.brain/facts.key'
+    $snapRun = Invoke-Facts -Packages $pkV2 -Key $keyV2 -NewKey -Out (Join-Path $TestDrive 'snap_v2')
+    $estId = $snapRun.Data.estate
+    $intakeDoc = Get-Content -LiteralPath (Join-Path $script:root 'tests/portal/fixtures/intake-v2.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $intakeDoc.estate = $estId
+    $intakeDoc.controlSubstitutes[0].scopeId = $estId
+    $intakeV2 = Join-Path $TestDrive 'intake-v2.json'
+    $intakeDoc | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $intakeV2 -Encoding UTF8
+    $out = Join-Path $TestDrive 'assess_v2'
+    & $script:facts -PackagePath $pkV2 -KeyPath $keyV2 -OutputPath $out -Assess -IntakePath $intakeV2 6>&1 | Out-Null
+    $report = @(Get-ChildItem $out -Filter 'avd-assessment-*.json')
+    $report.Count | Should -Be 1
+    $text = Get-Content -LiteralPath $report[0].FullName -Raw -Encoding UTF8
+    $errs = $null
+    Test-Json -Json $text -SchemaFile (Join-Path $script:root 'contracts/assessment.schema.json') -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    $doc = $text | ConvertFrom-Json
+    $doc.assessmentScopeDigest | Should -Match '^sha256:[0-9a-f]{64}$'
+    $doc.PSObject.Properties.Name | Should -Not -Contain 'trackFingerprint'
+    $doc.interrogation.status | Should -Be 'aligned'
+    $doc.interrogation.costGuardOutcome | Should -Be 'non-positive'
+    $doc.interrogation.designFingerprint | Should -Match '^sha256:[0-9a-f]{64}$'
+    $defRow = @($doc.results | Where-Object { $_.check -eq 'asm-defender-servers' })[0]
+    $defRow.outcome | Should -Be 'not-applicable'
+    $defRow.reason | Should -Be 'substituted-third-party'
+    $defRow.inputProvenance | Should -Be 'declared-confirmed'
+  }
 }
