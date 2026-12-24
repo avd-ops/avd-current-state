@@ -3,7 +3,7 @@
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
   "version": "5.4.0",
-  "created": "2026-12-24T13:13:07-06:00",
+  "created": "2026-12-24T14:11:41-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.",
   "licenses": [
@@ -19,7 +19,7 @@
     }
   ],
   "avdAssess": {
-    "commit": "9d953686b9360379e22bf682b6a8c26072e1465c",
+    "commit": "b9ee28ccc23226c9f39e8881dd589bdf88608517",
     "tag": "v5.4.0",
     "profile": "avd-assess-bundle/v1"
   },
@@ -88,8 +88,8 @@
       "path": "contracts/README.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 9745,
-      "hash": "sha256:aabbaf0e225a1d3c86a1cd6f836e06a85e3431d1c26616ec62b7d47739e5395c"
+      "bytes": 10874,
+      "hash": "sha256:8de0055848b446b909af2f23f6f668466d3be0592411f368cd917f841f449973"
     },
     {
       "name": "c26-bindings",
@@ -147,6 +147,16 @@
       "hash": "sha256:66d22f29d5af63d2694acc83d53b156f3fd529adbc1d36581ca997807368ee82",
       "schemaString": "avd-benchmark-result/v2",
       "jsonSchema": "contracts/schemas/benchmark-result.schema.json"
+    },
+    {
+      "name": "example-assess-design-philosophy",
+      "path": "contracts/examples/assess/design-philosophy.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 1013,
+      "hash": "sha256:7242c25f450d63486b11d2b2e0b9a6b578f2f8e81e18c84114d3c978d2ef5649",
+      "schemaString": "avd-design-philosophy/v1",
+      "jsonSchema": "contracts/schemas/design-philosophy.schema.json"
     },
     {
       "name": "example-assess-endpoints",
@@ -599,6 +609,14 @@
       "mediatype": "application/json",
       "bytes": 5957,
       "hash": "sha256:a6c6c61512acf6eff1c340001a39edb5e27268f316b0bbac33ff1b4fcb511f6f"
+    },
+    {
+      "name": "schema-design-philosophy",
+      "path": "contracts/schemas/design-philosophy.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 4945,
+      "hash": "sha256:5e0fcd0ce6255d54f0c28917769add115bbbcaad3cda3a5329087b567df8ac1c"
     },
     {
       "name": "schema-estate-card",
@@ -1693,16 +1711,16 @@
       "path": "tools/AvdAssessBundle.psm1",
       "format": "psm1",
       "mediatype": "text/plain",
-      "bytes": 16429,
-      "hash": "sha256:4ac45b409b7b1084436ac138177a7a6d82c8816a94f269f3a97091f4bad0d834"
+      "bytes": 16464,
+      "hash": "sha256:99f4c0999222d30a536047f46d6432858469dc7e62467578fe4858822e26dcd4"
     },
     {
       "name": "tool-avd-assess-bundle-py",
       "path": "tools/avd_assess_bundle.py",
       "format": "py",
       "mediatype": "text/x-python",
-      "bytes": 14760,
-      "hash": "sha256:7d647275961d7aa9a9db90dff4012ed771cb2bbed293a253a21fc8f141daa429"
+      "bytes": 14794,
+      "hash": "sha256:f374148f73cb6e95049068fce78300c838c02f81975ce54f6be7c0d454aee596"
     },
     {
       "name": "tool-c36-validators-py",
