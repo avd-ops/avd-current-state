@@ -2,8 +2,8 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "5.4.0",
-  "created": "2026-12-24T14:11:41-06:00",
+  "version": "5.5.0",
+  "created": "2026-12-25T23:31:51-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.",
   "licenses": [
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "b9ee28ccc23226c9f39e8881dd589bdf88608517",
-    "tag": "v5.4.0",
+    "commit": "f8bb90a7852847f1366da1997096773056efa541",
+    "tag": "v5.5.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -88,16 +88,16 @@
       "path": "contracts/README.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 10874,
-      "hash": "sha256:8de0055848b446b909af2f23f6f668466d3be0592411f368cd917f841f449973"
+      "bytes": 11476,
+      "hash": "sha256:1cef7eb02d010f15998a2c7d1f3af7f867bd4a693ed4497c3edc27b4ac7351a7"
     },
     {
       "name": "c26-bindings",
       "path": "contracts/c26-bindings.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 2753,
-      "hash": "sha256:536bdd5c0b33360f40921e6183f74d38e5e7f2b4ef9fb14165e2deb4ac0d3197",
+      "bytes": 3052,
+      "hash": "sha256:aa935085aefcc6485b19ccd2bc477cde92fad7439c8d1f62480b38fbb954953b",
       "schemaString": "avd-c26-bindings/v1",
       "jsonSchema": "contracts/schemas/c26-bindings.schema.json",
       "idPaths": []
@@ -107,8 +107,8 @@
       "path": "contracts/cloud-environments.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 11096,
-      "hash": "sha256:f1910eae622d2793c8d783a9d5a20aa7a4f184207e3d62468d6e0e44e612bc55",
+      "bytes": 11094,
+      "hash": "sha256:27dcee23ce0f8bf2bd5aa8acfc7053f62a53c24f3f6efc3d59d6b51b6acbe024",
       "schemaString": "avd-cloud-environments/v1",
       "jsonSchema": "contracts/schemas/cloud-environments.schema.json",
       "idPaths": [
@@ -269,6 +269,16 @@
       "jsonSchema": "contracts/schemas/assess-method.schema.json"
     },
     {
+      "name": "example-assess-migration-scenarios",
+      "path": "contracts/examples/assess/migration-scenarios.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 2286,
+      "hash": "sha256:589e8dd66337a4daf00da471b7fc3193b6778b5e233ca21787902fb9fe2ec0d5",
+      "schemaString": "avd-assess-migration-scenarios/v1",
+      "jsonSchema": "contracts/schemas/migration-scenarios.schema.json"
+    },
+    {
       "name": "example-assess-networking-outputs",
       "path": "contracts/examples/assess/networking-outputs.example.json",
       "format": "json",
@@ -317,6 +327,16 @@
       "hash": "sha256:e8fa0dba9f45a9b2ff4dee4fc3092eb82829ae6859a437df4a075af2bc20bece",
       "schemaString": "avd-assessment-review/v1",
       "jsonSchema": "contracts/schemas/assessment-review.schema.json"
+    },
+    {
+      "name": "example-assess-routing",
+      "path": "contracts/examples/assess/routing.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 2144,
+      "hash": "sha256:701c8a2644479cf7a0cc0e95f3b28df74642e101dbcebc52802e29cd751cbe5c",
+      "schemaString": "avd-assess-routing/v1",
+      "jsonSchema": "contracts/schemas/assess-routing.schema.json"
     },
     {
       "name": "example-assess-security-outputs",
@@ -503,24 +523,24 @@
       "path": "contracts/schemas/assess-endpoints.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 8678,
-      "hash": "sha256:7de7b97fdf1bf0734dbf83929f40a2f60ae7861b5ca1eb4c71245a6e7d21170c"
+      "bytes": 8701,
+      "hash": "sha256:7746a3571bed039be86839211017f71778cbdae531bc0faeee14ad79d5b3db4f"
     },
     {
       "name": "schema-assess-index",
       "path": "contracts/schemas/assess-index.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 9270,
-      "hash": "sha256:9946a45f09ae3a445b900f74e02066655627e44278548c3f3cf2a20c2a5d383f"
+      "bytes": 9415,
+      "hash": "sha256:a519bbde3b68fc1c2ffc73fd9eb53e99fc8e1cf189719f8d54099639145cab06"
     },
     {
       "name": "schema-assess-map",
       "path": "contracts/schemas/assess-map.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 11565,
-      "hash": "sha256:15ca0d802d488480ba3c67dd3b7e55e9d93c0ad4ef93d3effc0754eb9c99f144"
+      "bytes": 14193,
+      "hash": "sha256:069d40a458fec922af8b05bd8fad9e23b1b78379aa7005ada6d6930d51139f53"
     },
     {
       "name": "schema-assess-method",
@@ -537,6 +557,14 @@
       "mediatype": "application/json",
       "bytes": 4168,
       "hash": "sha256:db1275935b461cc1496627d51f4510740a393e3a2f20e42056f5bb4052c0613a"
+    },
+    {
+      "name": "schema-assess-routing",
+      "path": "contracts/schemas/assess-routing.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 3705,
+      "hash": "sha256:2b272c14ed287fd9e6c99dd8cf7db474bfb8d0db7f8ad1a92a759f5716c4a2b3"
     },
     {
       "name": "schema-assess-security-review",
@@ -747,6 +775,14 @@
       "hash": "sha256:b8aa9dea2e7c8907dbf91485673a51befb7e6ac2335b8fd7053ae9395bd5fcee"
     },
     {
+      "name": "schema-migration-scenarios",
+      "path": "contracts/schemas/migration-scenarios.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 7790,
+      "hash": "sha256:2b9d89f1856b7b2fcc432de4dbab73778e662d99dbff383559c084b231507a44"
+    },
+    {
       "name": "schema-networking-outputs",
       "path": "contracts/schemas/networking-outputs.schema.json",
       "format": "json",
@@ -815,8 +851,8 @@
       "path": "contracts/schemas/source-inventory.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 3572,
-      "hash": "sha256:aa66560873462d5411ed9fd9408dfd7c45046dd1af69764db7319440b6c583ae"
+      "bytes": 5409,
+      "hash": "sha256:04b9d7c10b5a4aa2aabb0c7c781b3ad3a13aee8bf430008eb8fc3caaeee66dd3"
     },
     {
       "name": "schema-ticket-ref",
@@ -849,6 +885,20 @@
       "mediatype": "text/markdown",
       "bytes": 11003,
       "hash": "sha256:4dd57268bf7ded42cb93c11d4299cb269f795d66aeadcc73736a0ca3c2c311f2"
+    },
+    {
+      "name": "endpoints-usgov",
+      "path": "endpoints-usgov.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 20922,
+      "hash": "sha256:5782a035bdae1640d7cf320ca3e4c620931c27f304abd6f2f43ffdd89fb1d830",
+      "schemaString": "avd-assess-endpoints/v1",
+      "jsonSchema": "contracts/schemas/assess-endpoints.schema.json",
+      "idPaths": [
+        "/lists/*/id",
+        "/endpoints/*/id"
+      ]
     },
     {
       "name": "endpoints",
@@ -1155,8 +1205,16 @@
       "path": "gaps/migration-readiness.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 3700,
-      "hash": "sha256:a652d7511ab4a336509f75ac77eda106489776ae9bac3a510fe67d1d2082d3fd"
+      "bytes": 6659,
+      "hash": "sha256:3aad8fb0a20210a45c5ec0c3c01ad2f6beb250b8a2016e73214d55c5d4cb2f88"
+    },
+    {
+      "name": "gap-migration-scenarios",
+      "path": "gaps/migration-scenarios.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 2548,
+      "hash": "sha256:89bc8a2afaa6a3a9182ffd9201593a2e8c54da44f90010fe8701ef0f4d174d5c"
     },
     {
       "name": "gap-monitoring-scope",
@@ -1347,8 +1405,8 @@
       "path": "index.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 540608,
-      "hash": "sha256:8ee02c058f42e7af2cb5c43402997f39f3ddd248c0aa3bbd26bf57a6d994dd43",
+      "bytes": 571943,
+      "hash": "sha256:7fd749ac7adfc64a4cd6ddbf12b194e22b75a5ea1699bf2ee97647f5b394d649",
       "schemaString": "avd-assess-index/v1",
       "jsonSchema": "contracts/schemas/assess-index.schema.json",
       "idPaths": [
@@ -1381,16 +1439,16 @@
       "path": "llms.txt",
       "format": "txt",
       "mediatype": "text/plain",
-      "bytes": 4114,
-      "hash": "sha256:a0bb8891db614a77e51bb35d70c5a99a928480aad6201ff5c9366fcec6e23ac2"
+      "bytes": 4427,
+      "hash": "sha256:cf2069473e868a4fe27c40e8bf7b7570a1f84ce69630e402c1bc4c0a9f2a42d8"
     },
     {
       "name": "map",
       "path": "map.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 340678,
-      "hash": "sha256:d4a2cfef9b8abb1c84d12c83884edd9027e2a38d39a43c69fa17f573116b41f9",
+      "bytes": 381411,
+      "hash": "sha256:05cbdc129f4d674438d0993562630b8723c2f0d005200e01167402ce5b0491ae",
       "schemaString": "avd-assess-map/v1",
       "jsonSchema": "contracts/schemas/assess-map.schema.json",
       "idPaths": [
@@ -1404,7 +1462,9 @@
         "/designTracks/traps/*/id",
         "/designTracks/priors/*/id",
         "/designTracks/e5Controls/*/id",
-        "/designConstraints/rules/*/id"
+        "/designConstraints/rules/*/id",
+        "/migrationScenarios/rules/*/id",
+        "/migrationScenarios/archetypes/*/id"
       ]
     },
     {
@@ -1489,8 +1549,8 @@
       "path": "methods/intune.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 6399,
-      "hash": "sha256:c6d5e5feeb560e53db3e435a67ee922c28f688b2c64d9ba46d3563a8d0e7a51c"
+      "bytes": 6788,
+      "hash": "sha256:149377f2d30d9543102f757f970ec228c5a899c10dbdf3e025af308eb96d1de1"
     },
     {
       "name": "method-m365",
@@ -1499,6 +1559,14 @@
       "mediatype": "text/markdown",
       "bytes": 3623,
       "hash": "sha256:b3978899b8a70db13b0b74d3b7800914f24f302ff5492765fe1dcf2e52f221fb"
+    },
+    {
+      "name": "method-migration",
+      "path": "methods/migration.md",
+      "format": "md",
+      "mediatype": "text/markdown",
+      "bytes": 3957,
+      "hash": "sha256:3ed4c7722ef9d8f903debbb22824727f4986b282a487f07478663402b7b88771"
     },
     {
       "name": "method-network",
@@ -1650,6 +1718,19 @@
       "hash": "sha256:a7cadfbab1e114071b70516135da2a45a516f958738bdf0c2f63ea47c677a9c1"
     },
     {
+      "name": "routing",
+      "path": "routing.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 37155,
+      "hash": "sha256:86764fef7b7916bc8317a5f893052714bd385470c6ba6550fd9c9d4918286e23",
+      "schemaString": "avd-assess-routing/v1",
+      "jsonSchema": "contracts/schemas/assess-routing.schema.json",
+      "idPaths": [
+        "/routes/*/id"
+      ]
+    },
+    {
       "name": "security-review",
       "path": "security-review.json",
       "format": "json",
@@ -1711,16 +1792,24 @@
       "path": "tools/AvdAssessBundle.psm1",
       "format": "psm1",
       "mediatype": "text/plain",
-      "bytes": 16464,
-      "hash": "sha256:99f4c0999222d30a536047f46d6432858469dc7e62467578fe4858822e26dcd4"
+      "bytes": 16493,
+      "hash": "sha256:2659d2b2e36ab0556003d29bed41b456c2bc2355a347733f7ec2d10d5f4d6a69"
+    },
+    {
+      "name": "tool-assess-query-py",
+      "path": "tools/assess_query.py",
+      "format": "py",
+      "mediatype": "text/x-python",
+      "bytes": 54718,
+      "hash": "sha256:42969bbe681e3dbe1362526de374a1b5620f704995da66abe90f731d688eca5e"
     },
     {
       "name": "tool-avd-assess-bundle-py",
       "path": "tools/avd_assess_bundle.py",
       "format": "py",
       "mediatype": "text/x-python",
-      "bytes": 14794,
-      "hash": "sha256:f374148f73cb6e95049068fce78300c838c02f81975ce54f6be7c0d454aee596"
+      "bytes": 14821,
+      "hash": "sha256:71afde0383aa99467e595ff97b424ea6360070cfcff372b9080afddf9fe7acb9"
     },
     {
       "name": "tool-c36-validators-py",

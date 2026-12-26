@@ -21,7 +21,7 @@ $script:BundleProfile = 'avd-assess-bundle/v1'
 # The schema strings this module was written for, by name and the majors it reads (as the Python verifier).
 $script:Known = @{
     'avd-assess-index' = @(1); 'avd-assess-method' = @(1); 'avd-assess-map' = @(1); 'avd-assess-predicates' = @(1)
-    'avd-assess-security-review' = @(1); 'avd-assess-endpoints' = @(1); 'avd-assess-evidence' = @(1)
+    'avd-assess-security-review' = @(1); 'avd-assess-endpoints' = @(1); 'avd-assess-routing' = @(1); 'avd-assess-evidence' = @(1)
     'avd-fact-register' = @(1); 'avd-run-use-cases' = @(1); 'avd-current-state-facts' = @(1)
     'avd-intake' = @(1, 2); 'avd-assessment' = @(1, 2); 'avd-assessment-review' = @(1)
     'avd-interrogation-bundle' = @(1, 2); 'avd-interrogation-pack' = @(1); 'avd-interrogation-questions' = @(1)
