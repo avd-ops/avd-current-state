@@ -2,6 +2,56 @@
   "schema": "avd-assess-index/v1",
   "references": [
     {
+      "id": "aca-auth-configs",
+      "title": "Microsoft.App/containerApps/authConfigs (2024-03-01) template reference",
+      "url": "https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2024-03-01/containerapps/authconfigs",
+      "pin": "Learn git_commit_id 34186641da814105fd2729b572f9fe866f2cc961, updated_at 2026-10-20",
+      "read": "2026-12-25",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "monitoring",
+        "diagnostics",
+        "security-posture"
+      ],
+      "notes": "ARM/Bicep/Terraform schema for Azure Container Apps built-in authentication (authConfigs@2024-03-01). Companion to ref:aca-authentication#client-principal-headers and ref:aca-mcp-authentication#easy-auth-bearer-return401.",
+      "claims": [
+        {
+          "id": "easy-auth-return401-tokenstore",
+          "says": "Microsoft.App/containerApps/authConfigs@2024-03-01 defines globalValidation.unauthenticatedClientAction (including Return401), identityProviders.azureActiveDirectory.registration.openIdIssuer, identityProviders.azureActiveDirectory.validation.allowedAudiences, and login.tokenStore.enabled.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "aca-authentication",
+      "title": "Authentication and authorization in Azure Container Apps",
+      "url": "https://learn.microsoft.com/en-us/azure/container-apps/authentication",
+      "pin": "Learn git_commit_id 6158e16a3f9971ac62dab6d51ccc20794a1ca85a, updated_at 2026-12-01",
+      "read": "2026-12-25",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "monitoring",
+        "diagnostics",
+        "security-posture"
+      ],
+      "notes": "Platform-level built-in authentication architecture and forwarded identity headers for Azure Container Apps. Companion to ref:aca-auth-configs#easy-auth-return401-tokenstore and ref:aca-mcp-authentication#easy-auth-bearer-return401.",
+      "claims": [
+        {
+          "id": "client-principal-headers",
+          "says": "Azure Container Apps built-in authentication injects authenticated user identity headers (including X-MS-CLIENT-PRINCIPAL-NAME and X-MS-CLIENT-PRINCIPAL-ID) into requests forwarded to the container.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "aca-mcp-authentication",
       "title": "Azure Container Apps built-in authentication (Easy Auth) for hosted MCP servers",
       "url": "https://learn.microsoft.com/en-us/azure/container-apps/mcp-authentication",
@@ -17,16 +67,16 @@
         "diagnostics",
         "security-posture"
       ],
-      "notes": "Built-in Azure Container Apps authentication (authConfigs@2024-03-01) validating Microsoft Entra ID v2 Bearer tokens in front of a hosted Streamable HTTP MCP server, plus separation of delegated scopes between interactive harnesses and human Workbench callers.",
+      "notes": "Authentication models for MCP servers hosted on Azure Container Apps, distinguishing standalone container apps using Microsoft Entra ID Bearer tokens from dynamic sessions using API key headers. For the authConfigs@2024-03-01 schema properties and forwarded identity headers, see ref:aca-auth-configs#easy-auth-return401-tokenstore and ref:aca-authentication#client-principal-headers.",
       "claims": [
         {
           "id": "easy-auth-bearer-return401",
-          "says": "Built-in ACA authentication (`authConfigs@2024-03-01`) with `unauthenticatedClientAction: Return401`, Entra ID `openIdIssuer` v2.0, `allowedAudiences`, and `tokenStore.enabled: false` validates Entra v2 Bearer JWTs without client secrets or federated credentials and injects verified claims into `X-MS-CLIENT-PRINCIPAL`.",
+          "says": "Standalone Container Apps MCP servers use built-in Microsoft Entra ID authentication to validate Bearer tokens at the platform edge, distinct from the x-ms-apikey header used by dynamic sessions MCP servers.",
           "kind": "published"
         },
         {
           "id": "entra-v2-delegated-scopes",
-          "says": "Interactive MCP harness clients should receive least-privilege delegated scopes (`Mcp.Tools.Harness.Read`, `Mcp.Tools.Harness.Propose`) strictly separated from human read/write scopes (`Mcp.Tools.ReadWrite`).",
+          "says": "Automated MCP harness clients should receive least-privilege read/propose delegated scopes strictly separated from human read/write scopes.",
           "kind": "guidance"
         }
       ]
@@ -560,14 +610,14 @@
       "id": "aprl-desktop-virtualization",
       "title": "Azure Proactive Resiliency Library v2, Microsoft.DesktopVirtualization",
       "url": "https://github.com/Azure/Azure-Proactive-Resiliency-Library-v2",
-      "pin": "https://github.com/Azure/Azure-Proactive-Resiliency-Library-v2/tree/153914b153d9a6c67c4591055f3ebae433a0d175/azure-resources/DesktopVirtualization",
-      "read": "2026-10-20",
+      "pin": "https://github.com/Azure/Azure-Proactive-Resiliency-Library-v2/tree/78db959ac5d70f09953e7bd50e7261f0168fbece/azure-resources/DesktopVirtualization",
+      "read": "2026-12-26",
       "license": "MIT",
       "areas": [
         "collection",
         "assessment"
       ],
-      "notes": "Reliability only. Each recommendation has a Resource Graph query under kql/ named by its ID. WARA runs these (ref:wara). Claim IDs are APRL's own public IDs.",
+      "notes": "Reliability only. Each recommendation has a Resource Graph query under kql/ named by its ID. WARA runs these (ref:wara). Claim IDs are APRL's own public IDs. Upstream marks 38721758-2cc2-4d6b-b7b7-8b47dadbf7df (Azure Site Recovery) recommendationMetadataState Disabled; claim ID is kept here for index continuity.",
       "claims": [
         {
           "id": "499769ae-67c9-492e-9ca5-cfd4cece5209",
@@ -1219,6 +1269,33 @@
       ]
     },
     {
+      "id": "avd-app-attach-partners",
+      "title": "Deliver applications from partner solutions to Azure Virtual Desktop with App Attach",
+      "url": "https://learn.microsoft.com/azure/virtual-desktop/app-attach-partner-solutions",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-24",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "migration",
+        "app-delivery"
+      ],
+      "claims": [
+        {
+          "id": "approved-app-attach-partners",
+          "says": "Liquidware FlexApp, Numecent Cloudpager, and Omnissa App Volumes are approved partner application delivery solutions integrated with AVD App Attach.",
+          "kind": "published"
+        },
+        {
+          "id": "control-plane-and-named-pipe-integration",
+          "says": "Partner App Attach integrations require Desktop Virtualization App Attach Contributor RBAC for proxy objects and a host agent receiving signed CMS entitlements over a named pipe from RDAgentBootLoader.exe.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "avd-authentication",
       "title": "Supported identities and authentication methods for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/authentication",
@@ -1281,6 +1358,11 @@
         {
           "id": "in-session-passwordless",
           "says": "In-session passwordless sign-in redirects WebAuthn requests to the local device on supported builds and is turned off with the WebAuthn redirection RDP property.",
+          "kind": "published"
+        },
+        {
+          "id": "no-cross-cloud-b2b",
+          "says": "External identity access to AVD does not support cross-cloud invites; invited Entra users must reside in the same Azure cloud.",
           "kind": "published"
         }
       ]
@@ -1390,6 +1472,10 @@
       "pillars": [
         "hybrid",
         "networking-azure"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
       ],
       "notes": "Covers AVD on Azure Local host pool separation, supported operating systems, Connected Machine agent requirement, three-part billing, and profile storage.",
       "claims": [
@@ -1624,6 +1710,10 @@
       "areas": [
         "assessment"
       ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "claims": [
         {
           "id": "premium-ssd-os-disk",
@@ -1815,6 +1905,10 @@
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
       ],
       "claims": [
         {
@@ -2447,6 +2541,11 @@
           "id": "eligible-windows-client-skus",
           "says": "Eligible internal Windows 10 and 11 Enterprise AVD licenses are Microsoft 365 E3, E5, A3, A5, F3, Business Premium, Student Use Benefit, Windows Enterprise E3 or E5, Windows Education A3 or A5, and Windows VDA per user; Microsoft 365 F1 is not listed as eligible on its own.",
           "kind": "published"
+        },
+        {
+          "id": "mto-license-per-tenant",
+          "says": "In a multitenant organization, AVD licenses assigned in one tenant do not confer AVD access rights in another tenant; each target tenant requires user licensing.",
+          "kind": "published"
         }
       ]
     },
@@ -2491,6 +2590,10 @@
       "pillars": [
         "governance",
         "intune"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
       ],
       "claims": [
         {
@@ -2564,6 +2667,38 @@
         {
           "id": "all-apps-conflicts",
           "says": "Policies on all cloud apps also hit AVD; check them for device compliance (which Entra joined hosts may not meet), location rules (the IP differs between the two apps) and blocks on the Windows 365 app that Windows App also signs in to.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "avd-move-resources",
+      "title": "Move Azure Virtual Desktop resources between regions",
+      "url": "https://learn.microsoft.com/azure/virtual-desktop/move-resources",
+      "pin": "Learn git_commit_id ec0c680142f45947b0691d842131822e8708beac, updated_at 2025-06-25",
+      "read": "2026-12-24",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "migration",
+        "reliability"
+      ],
+      "claims": [
+        {
+          "id": "no-arm-resource-move",
+          "says": "Moving AVD resources between regions does not perform an ARM resource move; operators export a template, delete originals, and redeploy.",
+          "kind": "published"
+        },
+        {
+          "id": "session-hosts-must-recreate",
+          "says": "Existing session hosts attached to a moved host pool stop working and must be recreated in the target region.",
+          "kind": "published"
+        },
+        {
+          "id": "move-as-a-set",
+          "says": "A host pool, its application groups, workspaces, and assigned scaling plans must move together and remain in the same region.",
           "kind": "published"
         }
       ]
@@ -3085,6 +3220,10 @@
         "assessment",
         "collection"
       ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "notes": "The lists themselves stay on Learn: cite the claim and read the page at the pin, never copy the tables.",
       "claims": [
         {
@@ -3199,6 +3338,10 @@
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
       ],
       "notes": "The AVD product team's own security page. The Well-Architected AVD security page resolves to the same article and commit. The review checklist's G items (ref:review-checklists-avd) link into its sections.",
       "claims": [
@@ -3643,6 +3786,10 @@
       "areas": [
         "collection"
       ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "claims": [
         {
           "id": "run-on-host",
@@ -3712,6 +3859,41 @@
       ]
     },
     {
+      "id": "avdaccelerator",
+      "title": "Azure Virtual Desktop Landing Zone Accelerator (Azure/avdaccelerator)",
+      "url": "https://github.com/Azure/avdaccelerator",
+      "pin": "https://github.com/Azure/avdaccelerator/tree/9b253190637bb394e41a881f6d6b3ca4e7d3100f",
+      "read": "2026-12-26",
+      "license": "MIT (CLA required for contributions)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "governance",
+        "networking-azure",
+        "reliability"
+      ],
+      "notes": "Inspected at commit 9b253190 (maintained through Dec 2026); open issue 877 outlines freezing the v1 accelerator baseline and adopting FederalAVD's engine as the next major generation.",
+      "claims": [
+        {
+          "id": "caf-lza-baseline",
+          "says": "Implements the Cloud Adoption Framework Enterprise-Scale AVD baseline across ARM, Bicep, Terraform, and Portal UI for workspace, host pool, scaling plan, VNet, FSLogix storage, and Key Vault resources.",
+          "kind": "guidance"
+        },
+        {
+          "id": "brownfield-and-workbooks",
+          "says": "Includes modular brownfield templates (Start VM on Connect, scaling tool, session host add-ons), custom image build pipelines, and monitoring workbooks for error reporting and tracking.",
+          "kind": "guidance"
+        },
+        {
+          "id": "federalavd-migration-plan",
+          "says": "Maintainer roadmap (issue 877) freezes the legacy v1 implementation while transitioning the AVD Accelerator deployment engine to the FederalAVD architecture across Commercial, Government, Secret, and Top Secret clouds.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "azure-catalyst-overview",
       "title": "About Azure Catalyst (formerly Azure Migrate)",
       "url": "https://learn.microsoft.com/azure/migrate/migrate-services-overview?view=migrate",
@@ -3725,6 +3907,67 @@
         {
           "id": "catalyst-server-db-web-focus",
           "says": "Azure Catalyst (formerly Azure Migrate) provides free discovery, business-case TCO analysis, readiness, and migration tooling focused on servers, databases, web apps, and Data Box, relying on partner tools for virtual desktop assessment.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "azure-federalavd",
+      "title": "Azure FederalAVD (AVD Landing Zone Accelerator reference templates)",
+      "url": "https://github.com/Azure/FederalAVD",
+      "pin": "https://github.com/Azure/FederalAVD/tree/c14ad92291c83b05949767d5864adcf1eaf47ebc",
+      "read": "2026-12-26",
+      "license": "MIT (CLA required for contributions)",
+      "areas": [
+        "collection",
+        "assessment",
+        "benchmarks"
+      ],
+      "pillars": [
+        "governance",
+        "security-posture",
+        "networking-azure",
+        "identity"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "notes": "Pinned upstream Azure/FederalAVD ARM and Bicep reference templates used for zero-coupling subscription-scoped AVD deployments (avd-ops ADRs 0051 and 0064). Inspected at commit c14ad922 across Commercial, Government, Secret, and Top Secret paths; community-maintained MIT automation, not a separately supported Microsoft product.",
+      "claims": [
+        {
+          "id": "poc-subscription-deploy",
+          "says": "deployments/hostpoolPoc/hostpoolPoc.json deploys a standalone subscription-scoped AVD PoC host pool, virtual network, NAT gateway, session host, and optional Log Analytics workspace into a dedicated resource group.",
+          "kind": "published"
+        },
+        {
+          "id": "monitoring-log-analytics-default",
+          "says": "Enabling monitoring in hostpoolPoc.json provisions a Log Analytics workspace and diagnostic settings without applying a fractional lab daily ingestion cap.",
+          "kind": "published"
+        },
+        {
+          "id": "automated-hsm-encryption",
+          "says": "deployments/automatedHostPools/automatedHostPool.json defaults disk encryption to CustomerManagedHSM when disk encryption is enabled.",
+          "kind": "published"
+        },
+        {
+          "id": "deployment-paths",
+          "says": "Provides modular poc, standard, and custom-image deployment paths via ARM, Bicep, PowerShell, and Azure Template Specs across four cloud boundaries, restricting automated host pools to Azure Commercial preview.",
+          "kind": "guidance"
+        },
+        {
+          "id": "airgap-and-freshness",
+          "says": "Supports disconnected cloud boundaries using locally published Template Specs and bundled artifacts backed by scheduled freshness CI (monitor-artifact-freshness.yml).",
+          "kind": "guidance"
+        },
+        {
+          "id": "secure-baseline-defaults",
+          "says": "Portal host pool forms default to Trusted Launch, Secure Boot, vTPM, encryption at host, AVD Insights, private endpoints, disabled PaaS public network access, and Key Vault purge protection.",
+          "kind": "guidance"
+        },
+        {
+          "id": "cla-contribution-gate",
+          "says": "MIT-licensed project requiring contributors to accept the Microsoft Contributor License Agreement (CLA) before merging pull requests.",
           "kind": "published"
         }
       ]
@@ -3849,6 +4092,9 @@
         "networking-azure",
         "capacity"
       ],
+      "clouds": [
+        "usgov"
+      ],
       "notes": "Microsoft's overview and requirements for deploying Azure Virtual Desktop in Azure US Government (AzureUSGovernment) and Microsoft 365 GCC High.",
       "claims": [
         {
@@ -3888,6 +4134,9 @@
         "networking-azure",
         "security-posture"
       ],
+      "clouds": [
+        "usgov"
+      ],
       "notes": "Private DNS zone names for Azure Private Link in Azure Government (AzureUSGovernment) across AVD, Azure Files, Blob Storage and Key Vault.",
       "claims": [
         {
@@ -3910,6 +4159,9 @@
       "pillars": [
         "governance",
         "security-posture"
+      ],
+      "clouds": [
+        "usgov"
       ],
       "notes": "Verified live 2026-12-22 for ADR 0061 sovereign-enclave environment gate; AVD is GA in Azure Government Secret (DoD IL6), an air-gapped cloud outside public portal reach.",
       "claims": [
@@ -4021,6 +4273,44 @@
         {
           "id": "msrc-stop-and-report",
           "says": "Discovering a vulnerability in Microsoft online services requires stopping post-exploit activity immediately and reporting through MSRC.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "azure-sub-tenant-transfer",
+      "title": "Transfer an Azure subscription to a different Microsoft Entra directory",
+      "url": "https://learn.microsoft.com/azure/role-based-access-control/transfer-subscription",
+      "pin": "Learn git_commit_id d9cecb42b2ece3013e83d668c0de34bdaf1e245e, updated_at 2026-12-18",
+      "read": "2026-12-24",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "migration",
+        "governance",
+        "identity"
+      ],
+      "claims": [
+        {
+          "id": "csp-unsupported",
+          "says": "Transferring an Azure subscription to a different Microsoft Entra directory is not supported for Cloud Solution Provider (CSP) subscriptions.",
+          "kind": "published"
+        },
+        {
+          "id": "rbac-and-mi-break",
+          "says": "Transferring a subscription to another Entra directory permanently deletes all RBAC role assignments and custom roles and breaks system-assigned and user-assigned managed identities.",
+          "kind": "published"
+        },
+        {
+          "id": "keyvault-and-files-impact",
+          "says": "Directory transfer requires updating Key Vault tenant bindings (with unrecoverable risk for active CMK dependencies), recreating Azure Files ACLs, and disabling and re-enabling Entra Kerberos.",
+          "kind": "published"
+        },
+        {
+          "id": "entra-ds-not-transferable",
+          "says": "Microsoft Entra Domain Services managed domains cannot be transferred to a different Entra directory.",
           "kind": "published"
         }
       ]
@@ -4790,6 +5080,10 @@
       "areas": [
         "collection",
         "assessment"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
       ],
       "notes": "The page's Log Analytics example reads WVDConnections.UdpUse; the table reference lists TransportType and no UdpUse (obs:transport-column-names-disagree).",
       "claims": [
@@ -5575,9 +5869,9 @@
     {
       "id": "entra-kerberos-usgov",
       "title": "Microsoft Entra Kerberos authentication for Azure Files in Azure Government",
-      "url": "https://learn.microsoft.com/azure/storage/files/storage-files-identity-ad-ds-enable",
+      "url": "https://learn.microsoft.com/azure/storage/files/storage-files-identity-auth-hybrid-identities-enable",
       "pin": "Learn git_commit_id a8cb63811efc91b0376718adcc72740c70cfc558, updated_at 2026-11-26",
-      "read": "2026-12-22",
+      "read": "2026-12-25",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "collection",
@@ -5587,11 +5881,14 @@
         "identity",
         "profiles"
       ],
-      "notes": "Entra Kerberos configuration and sovereign endpoints (login.microsoftonline.us, graph.microsoft.us) for Azure Files profile containers in Azure US Government. This pinned URL covers AD DS enablement (noting AzureUSGovernment sign-in); see ref:files-entra-kerberos for Entra Kerberos setup (cloud-only identities remain public cloud only).",
+      "clouds": [
+        "usgov"
+      ],
+      "notes": "Microsoft Entra Kerberos for Azure Files in Azure US Government (hybrid identities; cloud-only identities remain public cloud only per ref:files-entra-kerberos#cloud-only-and-hybrid). Sovereign Entra/Graph endpoints are pinned in ref:azure-government-avd#usgov-portal-and-arm and ref:intune-usgov-endpoints#graph-usgov-endpoint.",
       "claims": [
         {
           "id": "usgov-kerberos-endpoints",
-          "says": "Entra Kerberos for Azure Files in Azure US Government authenticates against login.microsoftonline.us and graph.microsoft.us and requires the storage account service principal to be excluded from MFA Conditional Access policies targeting all cloud apps.",
+          "says": "Microsoft Entra Kerberos for Azure Files supports hybrid identities in Azure US Government and requires excluding the storage account's Microsoft Entra app from MFA Conditional Access policies.",
           "kind": "published"
         }
       ]
@@ -5647,6 +5944,45 @@
         {
           "id": "block-consumer-msa",
           "says": "Blocking the consumer Microsoft Account tenant in cross-tenant access policies prevents consumer Copilot sign-in while keeping work-account Copilot Chat available; non-Edge browsers require separate app control.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "euc-score",
+      "title": "EUC Score Freeware and Methodology (eucscore.com)",
+      "url": "https://eucscore.com/freeware/index.html",
+      "pin": "https://web.archive.org/web/20250618150305/https://eucscore.com/freeware/index.html",
+      "archive": "https://web.archive.org/web/20250618150305/https://eucscore.com/freeware/index.html",
+      "read": "2026-12-26",
+      "license": "Freeware Community / Commercial Enterprise EULA (closed binaries, link-only)",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "ux-measurement",
+        "capacity"
+      ],
+      "notes": "No public GitHub repository or Microsoft Learn page exists; pinned via an immutable Wayback snapshot of eucscore.com/freeware/index.html. Closed executables are never bundled (ADR 0021).",
+      "claims": [
+        {
+          "id": "simloads-and-data-miner",
+          "says": "Distributes versioned freeware installer packages containing Primary Base Simloads, Personas, Score Simloads, an activity recorder, Simload Runner, and stand-alone Data Miner machine telemetry collection.",
+          "kind": "guidance"
+        },
+        {
+          "id": "perceptual-ux-video-method",
+          "says": "Combines simulated user workloads and system telemetry with endpoint screen-video capture to quantify perceived remote end-user experience across EUC platforms.",
+          "kind": "guidance"
+        },
+        {
+          "id": "community-eligibility-and-sharing",
+          "says": "Free Community subscription on eucscore.com requires public zero-cost result sharing and limits eligibility to organizations at or below 50 PCs or users and at or below 1M USD annual revenue; larger or commercial EUC use requires an Enterprise subscription.",
+          "kind": "guidance"
+        },
+        {
+          "id": "closed-binary-exclusion",
+          "says": "Closed-source vendor binaries and installers remain external operator-supplied prerequisites and are excluded from avd-assess release bundles.",
           "kind": "guidance"
         }
       ]
@@ -5755,6 +6091,10 @@
       "pillars": [
         "identity",
         "profiles"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
       ],
       "notes": "The page the review checklist's D02.01 links to. The landing zone uses it for cloud-only users (obs:smb-channel-aes128-gcm-needed, obs:fslogix-cloud-only-users-work).",
       "claims": [
@@ -6220,6 +6560,10 @@
         "identity",
         "profiles"
       ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "claims": [
         {
           "id": "cloud-only-supported",
@@ -6229,6 +6573,16 @@
         {
           "id": "host-settings",
           "says": "Each host needs cloud Kerberos ticket retrieval turned on and credential keys loaded from the profile, set in the image, Intune or Group Policy.",
+          "kind": "published"
+        },
+        {
+          "id": "kerberos-rc4-to-aes-sha1",
+          "says": "Starting with the April 2026 Windows Server update, default Kerberos encryption changes from RC4 to AES-SHA1, requiring SMB profile shares to upgrade to AES-SHA1.",
+          "kind": "published"
+        },
+        {
+          "id": "cloud-only-commercial-only",
+          "says": "Azure Files Entra Kerberos supports hybrid identities in Commercial, US Government, and 21Vianet, but cloud-only and external identities are supported in Commercial cloud only.",
           "kind": "published"
         }
       ]
@@ -6814,6 +7168,11 @@
           "id": "personal-cleanup-rules",
           "says": "Deleting a personal VM leaves its Intune device record, which the tenant's device cleanup rules remove.",
           "kind": "published"
+        },
+        {
+          "id": "no-cloning-enrolled-devices",
+          "says": "Intune does not support cloning already-enrolled physical or virtual devices because replicated enrollment and identity tokens break sync.",
+          "kind": "published"
         }
       ]
     },
@@ -7014,6 +7373,9 @@
       "pillars": [
         "intune",
         "networking-azure"
+      ],
+      "clouds": [
+        "usgov"
       ],
       "notes": "Microsoft Intune GCC High and DoD portal (intune.microsoft.us) and Microsoft Graph US Government endpoint (graph.microsoft.us) requirements for managing AVD session hosts and Cloud PCs.",
       "claims": [
@@ -7490,32 +7852,51 @@
         "assessment",
         "benchmarks"
       ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "notes": "The page lists the calling and video sites known to work by default, among them several contact center platforms; we keep only the fact that such a list exists, not the names.",
       "claims": [
         {
           "id": "video-playback",
           "says": "Video playback redirection sends the video bitstream of supported web pages to the local device to decode and render; protected content isn't supported.",
-          "kind": "published"
+          "kind": "published",
+          "clouds": [
+            "commercial"
+          ]
         },
         {
           "id": "call-redirection",
           "says": "Call redirection offloads WebRTC-based calls in the browser from the remote session to the local device; once connected, call quality depends on the calling provider.",
-          "kind": "published"
+          "kind": "published",
+          "clouds": [
+            "commercial"
+          ]
         },
         {
           "id": "supported-sites",
           "says": "Redirection works by default only on a published list of sites; others are added to an allow list, which enables redirection but doesn't guarantee it works.",
-          "kind": "published"
+          "kind": "published",
+          "clouds": [
+            "commercial"
+          ]
         },
         {
           "id": "service-manual-update",
           "says": "The multimedia redirection service on the host doesn't update itself; the browser extension does.",
-          "kind": "published"
+          "kind": "published",
+          "clouds": [
+            "commercial"
+          ]
         },
         {
           "id": "local-device-requirements",
           "says": "The local Windows device must run a supported Windows client and meet the same hardware requirements as Teams on a Windows PC.",
-          "kind": "published"
+          "kind": "published",
+          "clouds": [
+            "commercial"
+          ]
         },
         {
           "id": "not-in-government",
@@ -7539,6 +7920,44 @@
           "id": "subnet-egress",
           "says": "A NAT Gateway gives a subnet outbound internet connectivity from static public IPs and allows no unsolicited inbound traffic.",
           "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "nvidia-noca",
+      "title": "NVIDIA-Labs Open Computer Agent (NVIDIA/NOCA)",
+      "url": "https://github.com/NVIDIA/NOCA",
+      "pin": "https://github.com/NVIDIA/NOCA/tree/0807956d52a0da2664259973ceb5d1e9122dd00f",
+      "read": "2026-12-26",
+      "license": "Apache-2.0",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "ux-measurement",
+        "security-posture"
+      ],
+      "notes": "Inspected at commit 0807956d (v0.0.2). Experimental AI computer-use agent toolkit; referenced strictly for Windows host-controller hardening patterns without adopting its Python/VLM runtime.",
+      "claims": [
+        {
+          "id": "not-vdi-capacity-benchmark",
+          "says": "Experimental computer-use agent research toolkit rather than a multi-session VDI capacity or remoting protocol benchmark; its controller patterns inform desktop safety boundaries without importing its runtime (ADR 0045).",
+          "kind": "guidance"
+        },
+        {
+          "id": "windows-hwnd-process-generation",
+          "says": "Binds Windows UIA and visual window locators to HWND plus PID and process_generation derived from GetProcessTimes creation FILETIME, preventing PID-reuse confusion across target resolution.",
+          "kind": "guidance"
+        },
+        {
+          "id": "desktop-and-input-cleanup",
+          "says": "Enforces Per-Monitor-V2 DPI awareness, checks visible window stations and OpenInputDesktop == Default before capture or SendInput, and tracks held buttons or keys in an owner-bound cleanup ledger.",
+          "kind": "guidance"
+        },
+        {
+          "id": "password-redaction-fail-closed",
+          "says": "Treats UIA IsPassword and unreadable protection state as fail-closed protected elements, redacting text/value fields and refusing value-mutation capabilities.",
+          "kind": "guidance"
         }
       ]
     },
@@ -7598,6 +8017,39 @@
       ]
     },
     {
+      "id": "osworld-v2",
+      "title": "OSWorld-V2 Desktop Agent Benchmark (xlang-ai/OSWorld-V2)",
+      "url": "https://github.com/xlang-ai/OSWorld-V2",
+      "pin": "https://github.com/xlang-ai/OSWorld-V2/tree/d1f4b375a118065825e157b940282bcde0af6cd5",
+      "read": "2026-12-26",
+      "license": "Apache-2.0",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "ux-measurement",
+        "use-cases"
+      ],
+      "notes": "Inspected at commit d1f4b375 (osworld-v2.1 release). Referenced for declarative task manifests and execution-based evaluators; VLM agent inference loops are excluded from VDI UX timing.",
+      "claims": [
+        {
+          "id": "pinned-task-releases",
+          "says": "Separates code, versioned task JSON manifests, and gated asset bundles under immutable release tags (such as osworld-v2.1) with pinned VM image references for repeatable runs.",
+          "kind": "guidance"
+        },
+        {
+          "id": "local-mirrored-services",
+          "says": "Uses locally hosted website mirrors and deterministic environment setup scripts with execution-based post-task state evaluators instead of fragile text-only checks.",
+          "kind": "guidance"
+        },
+        {
+          "id": "vlm-timing-exclusion",
+          "says": "Vision-language model planning latency measures AI agent reasoning rather than remoting protocol responsiveness and must be excluded from VDI UX latency baselines (ADR 0041).",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "perfmon-troubleshooting",
       "title": "Troubleshoot issues using Performance Monitor (Windows Server)",
       "url": "https://learn.microsoft.com/troubleshoot/windows-server/support-tools/troubleshoot-issues-performance-monitor",
@@ -7622,6 +8074,39 @@
         {
           "id": "patterns-over-days",
           "says": "Log counters over one or two working days, then look for patterns by day and hour rather than reacting to one reading.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "phoronix-test-suite",
+      "title": "Phoronix Test Suite (phoronix-test-suite/phoronix-test-suite)",
+      "url": "https://github.com/phoronix-test-suite/phoronix-test-suite",
+      "pin": "https://github.com/phoronix-test-suite/phoronix-test-suite/tree/30d8c85fe95db91ac830f4cfebf80e1716983578",
+      "read": "2026-12-26",
+      "license": "GPL-3.0",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "capacity",
+        "ux-measurement"
+      ],
+      "notes": "Inspected at commit 30d8c85f (10.8.6). Referenced as prior art for test-profile separation and raw distribution reporting; GPL-3.0 code is not copied.",
+      "claims": [
+        {
+          "id": "profile-and-cli-separation",
+          "says": "Separates declarative XML/script test profiles and suites from the local CLI execution engine and supports unattended batch-run benchmarking across OS platforms.",
+          "kind": "guidance"
+        },
+        {
+          "id": "distribution-result-storage",
+          "says": "Records raw per-run results and system hardware/software inventory for side-by-side distribution comparisons via OpenBenchmarking.org rather than collapsing runs into a single scalar.",
+          "kind": "guidance"
+        },
+        {
+          "id": "lacks-remote-protocol-timing",
+          "says": "Measures local compute and OS workload performance on the machine under test and lacks dual-ended client-to-host remote display protocol timing required for VDI UX (ADR 0011).",
           "kind": "guidance"
         }
       ]
@@ -7742,6 +8227,9 @@
       "pillars": [
         "governance",
         "networking-azure"
+      ],
+      "clouds": [
+        "usgov"
       ],
       "notes": "Sovereign BAP and Dataverse endpoints (gov.api.bap.microsoft.us, high.api.bap.microsoft.us, *.crm9.dynamics.com) and connector availability in US Government clouds.",
       "claims": [
@@ -8008,8 +8496,8 @@
       "id": "rdp-printer-redirection",
       "title": "Configure printer redirection over the Remote Desktop Protocol",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/redirection-configure-printers",
-      "pin": "Learn git_commit_id bd89aaafddced43fb195f25fc927a1eecaa75ec2, updated_at 2026-12-18",
-      "read": "2026-12-22",
+      "pin": "Learn git_commit_id a8ba69719e43e1fa71868ed458352bb79eb39753, updated_at 2026-12-22",
+      "read": "2026-12-25",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -8030,7 +8518,7 @@
         },
         {
           "id": "enable-on-hosts-control-on-pool",
-          "says": "Enable printer redirection on session hosts through Intune or Group Policy, then control it with the host pool RDP properties.",
+          "says": "Enable printer redirection on session hosts through Intune or Group Policy, then control it with the host pool Direct Stream (RDP) properties.",
           "kind": "guidance"
         },
         {
@@ -8121,6 +8609,10 @@
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
       ],
       "claims": [
         {
@@ -8262,6 +8754,10 @@
       "pillars": [
         "endpoints"
       ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "claims": [
         {
           "id": "windows-app-replaces",
@@ -8400,8 +8896,8 @@
       "id": "review-checklists-avd",
       "title": "Azure review checklists, Azure Virtual Desktop",
       "url": "https://github.com/Azure/review-checklists",
-      "pin": "https://github.com/Azure/review-checklists/blob/f131b93418892102b00c247fd9cf685e3d356522/checklists/avd_checklist.en.json",
-      "read": "2026-10-29",
+      "pin": "https://github.com/Azure/review-checklists/blob/e193027afbdd1d4adf19ad3f09e6e67057b13bfe/checklists/avd_checklist.en.json",
+      "read": "2026-12-26",
       "license": "MIT",
       "areas": [
         "assessment"
@@ -9098,6 +9594,10 @@
       "areas": [
         "assessment"
       ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "notes": "The setting lives on the session host (Intune or Group Policy), with Intune MAM and Conditional Access for mobile and web clients. It isn't visible from the control plane.",
       "claims": [
         {
@@ -9506,6 +10006,9 @@
       "pillars": [
         "protocol",
         "endpoints"
+      ],
+      "clouds": [
+        "usgov"
       ],
       "notes": "WebRTC Redirector and SlimCore VDI optimization availability and Multimedia Redirection (MMR) limitations in GCC High and DoD environments.",
       "claims": [
@@ -10479,6 +10982,10 @@
       "areas": [
         "assessment"
       ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "claims": [
         {
           "id": "needs-capture-protection",
@@ -10523,11 +11030,11 @@
       ]
     },
     {
-      "id": "win365-gov",
-      "title": "Windows 365 Government overview and networking requirements",
-      "url": "https://learn.microsoft.com/windows-365/enterprise/set-up-tenants-windows-365-gcc",
-      "pin": "Learn git_commit_id 4c7b203f6d6a8a7b51a186cfc079da1c62d93adf, updated_at 2025-01-17",
-      "read": "2026-12-21",
+      "id": "win365-gov-overview",
+      "title": "What is Windows 365 Government",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/introduction-windows-365-government",
+      "pin": "Learn git_commit_id c50abd7897178d991555572bbd3143bf77ac8094, updated_at 2026-08-26",
+      "read": "2026-12-25",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "collection",
@@ -10538,16 +11045,146 @@
         "networking-azure",
         "capacity"
       ],
-      "notes": "Windows 365 Government architecture, Azure Network Connection (ANC) requirement, and capability differences compared to commercial Windows 365 Enterprise.",
+      "clouds": [
+        "usgov"
+      ],
+      "notes": "Windows 365 Government offerings matrix mapping GCC and GCC High tenants to infrastructure, FedRAMP High authorization, and DoD Impact Levels.",
+      "claims": [
+        {
+          "id": "gcch-offerings-il4",
+          "says": "Windows 365 Government for GCCH and Windows 365 Flex for GCCH run on Azure Government infrastructure with a GCC High tenant, FedRAMP High authorization, and Impact Level 4.",
+          "kind": "published"
+        },
+        {
+          "id": "gcc-offerings-il2",
+          "says": "Windows 365 Enterprise for FedRAMP, Windows 365 Flex for FedRAMP, and Windows 365 Government for GCC target GCC tenants with FedRAMP High authorization and Impact Level 2.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "win365-gov-requirements",
+      "title": "Requirements for Windows 365 (including Windows 365 Government)",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/requirements",
+      "pin": "Learn git_commit_id 86ad7dff1efc212b09e59e501b123c85dc17b3f6, updated_at 2026-10-15",
+      "read": "2026-12-25",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "intune",
+        "networking-azure",
+        "capacity"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "notes": "Azure subscription requirements, Microsoft Hosted Network behavior, and supported Azure regions for Windows 365 Enterprise, Flex (formerly Frontline), and Government.",
+      "claims": [
+        {
+          "id": "mhn-no-azure-sub-required",
+          "says": "Microsoft Entra joined Cloud PCs on a Microsoft Hosted Network require no Azure subscription; Windows 365 Government applies Enterprise requirements and requires an Azure Government subscription only for hybrid join, customer-provided networks (ANC), or custom images.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
+        },
+        {
+          "id": "gcc-gcch-regions-enterprise-flex-dedicated",
+          "says": "For GCC and GCC High, Windows 365 Enterprise and Windows 365 Flex in Dedicated mode support provisioning in Azure Government regions US Gov Arizona, US Gov Virginia, and US Gov Texas.",
+          "kind": "published",
+          "clouds": [
+            "usgov"
+          ]
+        },
+        {
+          "id": "flex-shared-single-region",
+          "says": "Windows 365 Flex in Shared mode requires selecting one Azure region rather than multi-region selection and is not listed in the Windows 365 Government GCC or GCC High region table.",
+          "kind": "published",
+          "clouds": [
+            "commercial"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "win365-gov",
+      "title": "Windows 365 Government overview and networking requirements",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/set-up-tenants-windows-365-gcc",
+      "pin": "Learn git_commit_id 4c7b203f6d6a8a7b51a186cfc079da1c62d93adf, updated_at 2025-01-17",
+      "read": "2026-12-25",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "intune",
+        "networking-azure",
+        "capacity"
+      ],
+      "clouds": [
+        "usgov"
+      ],
+      "notes": "GCC tenant mapping guidance for optional custom images and Azure Network Connections (ANC); explicitly does not apply to GCC High. See win365-gov-overview, win365-gov-requirements, and win365-whats-new-gov-mhn for current GCC High MHN and Flex parity.",
       "claims": [
         {
           "id": "anc-required-no-mhn",
-          "says": "Windows 365 Government requires an Azure Network Connection (ANC) into an Azure subscription virtual network and does not support Microsoft Hosted Network (MHN) or Windows 365 Frontline shared/shift Cloud PCs.",
+          "says": "Superseded inaccurate claim that Windows 365 Government required an Azure Network Connection (ANC) and lacked Microsoft Hosted Network (MHN) and Frontline/Flex support; see win365-gov-requirements and win365-whats-new-gov-mhn for current GCC High parity.",
+          "kind": "published",
+          "deprecated": {
+            "since": "5.5.0",
+            "replacedBy": "ref:win365-gov-requirements#mhn-no-azure-sub-required"
+          }
+        },
+        {
+          "id": "gcc-mhn-default-optional-anc",
+          "says": "For Microsoft Entra joined Cloud PCs using gallery images, Microsoft Hosted Network is supported without an Azure Government subscription; custom images and Azure Network Connections are optional and require GCC tenant mapping.",
           "kind": "published"
         },
         {
           "id": "cross-cloud-anc",
-          "says": "Windows 365 Government supports deploying Cloud PCs into Azure Commercial or Azure US Government virtual networks through an Azure Network Connection depending on tenant configuration.",
+          "says": "Windows 365 Government GCC tenants can map a Commercial tenant to an Azure Government subscription to deploy Cloud PCs into Azure Government virtual networks via an Azure Network Connection; those GCC setup instructions do not apply to GCC High.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "win365-migration-api",
+      "title": "Migration to Windows 365 (Migration API)",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/migration-to-windows365",
+      "pin": "Learn git_commit_id f5d60b87978dc12f91b478c4c441f3f7670662cf, updated_at 2025-10-21",
+      "read": "2026-12-24",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "migration",
+        "intune"
+      ],
+      "claims": [
+        {
+          "id": "vhd-snapshot-only-constraints",
+          "says": "Windows 365 Migration API requires fixed-format VHD snapshots of deallocated Gen2 Azure VMs with OS disk only, healthy Azure VM agent, and all third-party agents uninstalled.",
+          "kind": "published"
+        },
+        {
+          "id": "commercial-enterprise-no-cross-tenant",
+          "says": "Windows 365 Migration API supports Enterprise Cloud PCs in Commercial cloud only initially, disallows cross-tenant storage access, and allows one imported VHD per user at a time.",
+          "kind": "published"
+        },
+        {
+          "id": "graph-api-no-intune-ux",
+          "says": "Snapshot-based provisioning is enforced through Microsoft Graph API with no Intune admin UI and requires partner or custom orchestration.",
           "kind": "published"
         }
       ]
@@ -10600,6 +11237,34 @@
           "id": "early-helpdesk-involvement",
           "says": "Engage tiered help-desk and support teams early with scenario-based training and a shared issue-tracking workflow before production rollout begins.",
           "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "win365-whats-new-gov-mhn",
+      "title": "What is new in Windows 365 Enterprise and Windows 365 Flex",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/whats-new",
+      "pin": "Learn git_commit_id a8ba69719e43e1fa71868ed458352bb79eb39753, updated_at 2026-12-22",
+      "read": "2026-12-25",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "intune",
+        "networking-azure",
+        "capacity"
+      ],
+      "clouds": [
+        "usgov"
+      ],
+      "notes": "Release notes documenting Windows 365 Government Microsoft Hosted Network (MHN) multi-region selection and US Gov Texas availability for GCC and GCC High.",
+      "claims": [
+        {
+          "id": "gcch-mhn-multi-region",
+          "says": "As of March 2026, Windows 365 Government supports Microsoft Hosted Network (MHN) with multi-region selection for both GCC and GCC High alongside US Gov Texas region availability.",
+          "kind": "published"
         }
       ]
     },
@@ -10898,6 +11563,16 @@
           "id": "fslogix-preinstalled",
           "says": "FSLogix comes preinstalled on the multi-session marketplace images, and FSLogix profile containers are recommended for non-persistent hosts.",
           "kind": "published"
+        },
+        {
+          "id": "approved-providers-only",
+          "says": "Production use of Windows Enterprise multi-session is permitted only through Microsoft AVD or Approved Providers Citrix and Omnissa.",
+          "kind": "published"
+        },
+        {
+          "id": "no-inplace-sku-upgrade",
+          "says": "Existing Windows Pro or Enterprise VMs cannot be upgraded in place to Windows Enterprise multi-session.",
+          "kind": "published"
         }
       ]
     },
@@ -11129,7 +11804,7 @@
   "observations": [
     {
       "id": "aca-easy-auth-return401-options-preflight",
-      "claim": "ref:aca-mcp-authentication#easy-auth-bearer-return401",
+      "claim": "ref:aca-auth-configs#easy-auth-return401-tokenstore",
       "verdict": "extends",
       "evidenceKind": "operational",
       "replication": "single",
@@ -11141,7 +11816,7 @@
     },
     {
       "id": "aca-ingress-cors-policy-options-preflight",
-      "claim": "ref:aca-mcp-authentication#easy-auth-bearer-return401",
+      "claim": "ref:aca-auth-configs#easy-auth-return401-tokenstore",
       "verdict": "extends",
       "evidenceKind": "operational",
       "replication": "single",
@@ -11287,6 +11962,38 @@
         "https://github.com/avd-ops/avd-swarm/blob/005fe3becdb3bc22a8ad3e2523dfee608f870a9d/spend/README.md"
       ],
       "date": "2026-10-20"
+    },
+    {
+      "id": "federalavd-poc-monitoring-quota-rest-patch",
+      "claim": "ref:azure-federalavd#monitoring-log-analytics-default",
+      "verdict": "extends",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "clouds": [
+        "commercial"
+      ],
+      "observed": "Across three live hostpoolPoc deployments with enableMonitoring=true, enforcing a 0.05 GB/day lab ingestion cap requires an ARM REST PATCH (api-version=2023-09-01) or Azure CLI --quota 0.05 because Az.OperationalInsights Set-AzOperationalInsightsWorkspace -DailyQuotaGb accepts Nullable<Int32> and rejects fractional caps below 1 GB/day. Permanent lab teardown also requires force-delete (-ForceDelete / force=true) to avoid 14-day soft-delete retention blocking repeat runs.",
+      "evidence": [
+        "https://github.com/avd-ops/avd-ops/blob/946b09f6cbdbcbe42d60117a30b495e8350ad0cf/scripts/deploy/FederalAvdDeploy.psm1",
+        "https://github.com/avd-ops/avd-ops/blob/c3ae160fde839f31fb877da66aeae197153806e6/docs/knowledge/decisions/0064-federalavd-paste-back-deploy-stepper.md"
+      ],
+      "date": "2026-12-26"
+    },
+    {
+      "id": "federalavd-poc-repeatable-c21-parity",
+      "claim": "ref:azure-federalavd#poc-subscription-deploy",
+      "verdict": "agrees",
+      "evidenceKind": "operational",
+      "replication": "single",
+      "clouds": [
+        "commercial"
+      ],
+      "observed": "Three consecutive fresh deployments of pinned Azure/FederalAVD hostpoolPoc.json (1x Standard_D2as_v6, centralus, deployFSLogixStorage=false, enableMonitoring=true capped 0.05 GB/day) via avd-ops Invoke-FederalAvdDeploy.ps1 reached Available state in ~22-29 min each, refused all four negative guards, produced identical C21 (method v11 f6be422: cost 0.688 [6/9], operations 1.000 [2/11], performance 1.000 [2/11], reliability 0.667 [3/16], security 0.821 [12/27]; 17 pass / 5 warn / 3 gap / 45 unknown) and C34 (9 pass / 3 warn / 1 fail [sec-ctrl-defender-servers] / 7 unknown) scores via avd-current-state, and tore down to zero leftovers (Run 3 primary Step 7 exit 0, zero fallback).",
+      "evidence": [
+        "https://github.com/avd-ops/avd-ops/blob/c3ae160fde839f31fb877da66aeae197153806e6/scripts/deploy/Invoke-FederalAvdDeploy.ps1",
+        "https://github.com/avd-ops/avd-ops/blob/c3ae160fde839f31fb877da66aeae197153806e6/docs/knowledge/decisions/0064-federalavd-paste-back-deploy-stepper.md"
+      ],
+      "date": "2026-12-26"
     },
     {
       "id": "files-backup-key-access-off",
@@ -11724,15 +12431,18 @@
     },
     {
       "id": "usgov-capability-gaps-not-applicable",
-      "claim": "ref:win365-gov#anc-required-no-mhn",
+      "claim": "ref:win365-gov-requirements#gcc-gcch-regions-enterprise-flex-dedicated",
       "verdict": "extends",
       "evidenceKind": "design",
       "replication": "none",
-      "observed": "When assessing an Azure US Government (usgov) estate, checks for features that are unavailable in Azure Government (such as Multimedia Redirection, Windows 365 Microsoft Hosted Network, Windows 365 Frontline and Bastion Developer SKU) evaluate to not-applicable with reason unsupported-in-cloud so sovereign estates are not penalized in pillar or plane scores.",
+      "clouds": [
+        "usgov"
+      ],
+      "observed": "When assessing an Azure US Government (usgov, GCC High) estate, checks for features that are unavailable in Azure Government (such as Multimedia Redirection, Bastion Developer SKU, Confidential VMs, and Windows 365 Flex Shared mode where not listed for GCC/GCCH) evaluate to not-applicable with reason unsupported-in-cloud so sovereign estates are not penalized in pillar or plane scores. Windows 365 Enterprise, Flex Dedicated mode, and Microsoft Hosted Network (MHN) are supported in GCC High and are evaluated normally.",
       "evidence": [
         "https://github.com/avd-ops/avd-ops/blob/c40b00afcc3c7cd03d24d4c60b15b9f90eaee5fd/docs/govcloud-support-spec.md"
       ],
-      "date": "2026-11-09"
+      "date": "2026-12-25"
     },
     {
       "id": "usgov-itar-redirection-default",
@@ -11740,6 +12450,9 @@
       "verdict": "extends",
       "evidenceKind": "design",
       "replication": "none",
+      "clouds": [
+        "usgov"
+      ],
       "observed": "While commercial estates keep clipboard, printer, smart card, WebAuthn and camera redirection enabled by default for usability and score them as warn, estates with complianceProfile set to itar-cui disable clipboard, drive, USB and printer redirection by default and evaluate enabled redirection as a high-severity gap.",
       "evidence": [
         "https://github.com/avd-ops/avd-ops/blob/c40b00afcc3c7cd03d24d4c60b15b9f90eaee5fd/docs/govcloud-support-spec.md"
@@ -11958,6 +12671,10 @@
     {
       "id": "migration-readiness",
       "title": "migration readiness and profile transition paths"
+    },
+    {
+      "id": "migration-scenarios",
+      "title": "composable migration scenarios across platforms, clouds, and control planes"
     },
     {
       "id": "monitoring-scope",
