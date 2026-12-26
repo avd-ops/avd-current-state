@@ -757,37 +757,56 @@ test('Gate 13: browser CSP, _headers frame-ancestors, exact SRI sha384 hashes, b
   assert.match(html, /http-equiv="Content-Security-Policy"/);
   assert.match(html, /default-src 'none'/);
   assert.match(html, /script-src 'self'/);
+  assert.match(html, /style-src 'self'/);
   assert.match(html, /object-src 'none'/);
+  assert.doesNotMatch(html, /'unsafe-inline'/, 'index.html CSP must not allow unsafe-inline');
   assert.match(headers, /frame-ancestors 'none'/);
   assert.match(headers, /\/interrogate\/\*/);
+  assert.match(headers, /\/assess\/interrogate\/\*/);
+  assert.doesNotMatch(headers, /'unsafe-inline'/, '_headers must not allow unsafe-inline');
 
-  // Every script and modulepreload must carry an exact sha384 SRI integrity hash.
+  const switcher = (html.match(/<nav class="switcher"[^>]*>([\s\S]*?)<\/nav>/) || [])[1] || '';
+  assert.equal(
+    switcher,
+    '<a href="https://avd-ops.dev/">Docs</a><a href="https://avd-ops.app/workbench/">Workbench</a><a href="https://avd-ops.app/deploy/">Deploy</a><a href="https://avd-ops.app/assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="https://avd-ops.app/status/">Status</a>',
+    'switcher links must include Workbench after Docs and canonical Assess/Status URLs'
+  );
+
+  // Every script, modulepreload, and local stylesheet must carry an exact sha384 SRI integrity hash.
   const refs = [...html.matchAll(/<(?:script|link)\b[^>]+(?:src|href)="([^"]+)"[^>]*>/g)];
   let sriCount = 0;
   for (const m of refs) {
     const tag = m[0];
     const target = m[1];
-    if (!target.endsWith('.js') && !target.endsWith('.mjs')) continue;
+    if (!target.endsWith('.js') && !target.endsWith('.mjs') && !(target.endsWith('.css') && !target.startsWith('../assets/'))) continue;
     const integrity = (tag.match(/integrity="(sha384-[A-Za-z0-9+/=]+)"/) || [])[1];
     assert.ok(integrity, `Missing sha384 SRI on ${target}`);
     const resolved = join(root, 'site/interrogate', target);
-    assert.ok(existsSync(resolved), `Missing script ${resolved}`);
+    assert.ok(existsSync(resolved), `Missing asset ${resolved}`);
     const actual = 'sha384-' + createHash('sha384').update(readFileSync(resolved)).digest('base64');
     assert.equal(integrity, actual, `SRI mismatch for ${target}`);
     sriCount += 1;
   }
-  assert.equal(sriCount, 4, 'Expected 4 SRI-pinned scripts/modulepreloads');
+  assert.equal(sriCount, 5, 'Expected 5 SRI-pinned assets (4 scripts/modulepreloads + interrogate.css)');
+
+  const definedTokens = new Set([...read('site/assets/avd-ops.css').matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
 
   // Strict DOM, storage, eval, and style bans.
-  for (const f of ['site/interrogate/index.html', 'site/interrogate/interrogation-pack-pin.mjs', 'site/interrogate/interrogate-core.mjs', 'site/interrogate/interrogate-ui.mjs']) {
+  for (const f of ['site/interrogate/index.html', 'site/interrogate/interrogate.css', 'site/interrogate/interrogation-pack-pin.mjs', 'site/interrogate/interrogate-core.mjs', 'site/interrogate/interrogate-ui.mjs']) {
     const src = read(f);
     assert.doesNotMatch(src, /[^\x00-\x7e]/, `${f}: ASCII only`);
     assert.doesNotMatch(src, /\b(colour|organis|behaviour|licence|analys(e|ing)\b|catalogue|centre)\w*/i, `${f}: American English`);
     assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage|\beval\s*\(|new Function/, `${f}: banned API`);
     if (f.endsWith('.html')) {
+      assert.doesNotMatch(src, /<style\b/i, `${f}: no inline <style> tags`);
       assert.doesNotMatch(src, /style="/, `${f}: no inline style attributes`);
-      const styleBlock = (src.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || '';
-      assert.doesNotMatch(styleBlock, /#[0-9a-fA-F]{3,6}\b|:root|@font-face/, `${f}: use avd-ops tokens only`);
+    }
+    if (f.endsWith('.css')) {
+      assert.equal(readBytes(f).includes(0x0d), false, `${f}: LF only (zero \\r bytes)`);
+      assert.doesNotMatch(src, /#[0-9a-fA-F]{3,6}\b|:root|@font-face/, `${f}: use avd-ops tokens only`);
+      for (const [, tok] of src.matchAll(/var\((--[\w-]+)/g)) {
+        assert.ok(definedTokens.has(tok), `${f}: ${tok} is not an avd-ops token`);
+      }
     }
     if (f.endsWith('.mjs')) {
       assert.match(src.split('\n')[0], /Personal project, not for production, as is; not affiliated with the author's employer or Microsoft\./, f);

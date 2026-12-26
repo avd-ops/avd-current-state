@@ -3,34 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';">
 <title>Deterministic Design Interrogation</title>
 <meta name="description" content="Zero-LLM deterministic AVD design interrogation workbench (ADR 0062). Verifies the rule pack via WebCrypto SHA-256 before parsing. Volatile in-memory state only.">
 <link rel="icon" href="../assets/brand/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../assets/avd-ops.css">
 <link rel="stylesheet" href="../assets/avd-ops-portal.css">
 <link rel="stylesheet" href="../assets/avd-ops-shell.css">
+<link rel="stylesheet" href="interrogate.css" integrity="sha384-q6NcumA7CGtgDmYNX4EPhHGbQYGblQ5h9WbS9kgV2DF3dCT9vD38SgHNTjSuuxiz">
 <link rel="modulepreload" href="interrogation-pack-pin.mjs" integrity="sha384-yAXbGdnTKx8v+nTC0/86ZBylGEnik1DN0gPTQlZz5LXvQQHUktcEv9RgODJPBxKL">
 <link rel="modulepreload" href="interrogate-core.mjs" integrity="sha384-pdp+6V2xBtwnnOy6fkoMM1Rgkifr37sMAxUq+37ud9EmrqscsVi2rJGtwA5ZV5Zd">
 <script src="../assets/theme.js" integrity="sha384-kW6r/mEL/CXegMIkORXtyivdPziClUfON6lgutaB1iHYXe0KrGO6h5WPO51lwLAE"></script>
-<style>
-  .shell main{padding-block:0}
-  .portal header.bar .iconbtn,.portal header.bar .iconbtn:hover:not(:disabled){padding:0;background:transparent;color:var(--shell-fg);border-color:var(--shell-line)}
-  .portal header.bar .iconbtn:hover:not(:disabled){background:var(--shell-hover)}
-  .ig-wrap{max-width:var(--page);margin:0 auto;padding:24px max(var(--gutter),env(safe-area-inset-left,0px))}
-  .ig-card{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);padding:var(--space-4);margin-top:var(--space-3)}
-  .q-card{border-left:3px solid var(--accent);padding-left:var(--space-3);margin-bottom:var(--space-3)}
-  .actions{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin-top:var(--space-3)}
-  .use-cases-grid{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-2)}
-  .good{color:var(--good)}
-  .poor{color:var(--bad)}
-  .credit{margin:0;padding:0 0 calc(24px + env(safe-area-inset-bottom,0px));font:600 .8rem var(--mono);letter-spacing:.04em;color:var(--fg)}
-  .credit a{color:inherit}
-</style>
 </head>
 <body class="portal shell">
 <header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
-<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="https://avd-ops.app/deploy/">Deploy</a><a href="../portal/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="../status/">Status</a></nav>
+<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="https://avd-ops.app/workbench/">Workbench</a><a href="https://avd-ops.app/deploy/">Deploy</a><a href="https://avd-ops.app/assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="https://avd-ops.app/status/">Status</a></nav>
 <details class="notice" id="disclaimer"><summary><strong class="long">Personal project. Not for production. No warranty.</strong><strong class="short">Not for production</strong></summary>
 <div class="full"><ul><li><strong>Personal project, not for production.</strong> Provided as is, without warranty of any kind (<a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>).</li>
 <li>Not affiliated with, endorsed by or supported by the author's employer, and not an official Microsoft product.</li>
