@@ -1,0 +1,13 @@
+/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT. */
+.shell main{padding-block:0}
+.portal header.bar .iconbtn,.portal header.bar .iconbtn:hover:not(:disabled){padding:0;background:transparent;color:var(--shell-fg);border-color:var(--shell-line)}
+.portal header.bar .iconbtn:hover:not(:disabled){background:var(--shell-hover)}
+.ig-wrap{max-width:var(--page);margin:0 auto;padding:24px max(var(--gutter),env(safe-area-inset-left,0px))}
+.ig-card{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);padding:var(--space-4);margin-top:var(--space-3)}
+.q-card{border-left:3px solid var(--accent);padding-left:var(--space-3);margin-bottom:var(--space-3)}
+.actions{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin-top:var(--space-3)}
+.use-cases-grid{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-2)}
+.good{color:var(--good)}
+.poor{color:var(--bad)}
+.credit{margin:0;padding:0 0 calc(24px + env(safe-area-inset-bottom,0px));font:600 .8rem var(--mono);letter-spacing:.04em;color:var(--fg)}
+.credit a{color:inherit}
