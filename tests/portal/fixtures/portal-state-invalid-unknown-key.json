@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "avdcs-portal-state/v1",
+  "step": "collect",
+  "settings": {},
+  "answers": {},
+  "notes": {},
+  "intakeBuilt": false,
+  "unexpectedField": "rejected"
+}

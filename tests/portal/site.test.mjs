@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const pages = ['site/index.html', 'site/portal/index.html', 'site/status/index.html'];
-const scripts = ['site/portal/portal-config.js', 'site/portal/assess-catalog.js', 'site/portal/assess-core.js', 'site/portal/portal.js', 'site/status/status.js'];
+const scripts = ['site/assets/portal-theme.js', 'site/portal/portal-config.js', 'site/portal/assess-catalog.js', 'site/portal/assess-core.js', 'site/portal/portal.js', 'site/status/status.js'];
 
 test('the notice comes before the step list, and each script carries it', () => {
   const html = read('site/portal/index.html');
@@ -31,30 +31,57 @@ test('the avd-ops design system is vendored at one version and nothing else is l
   for (const [, src] of read('site/assets/avd-ops.css').matchAll(/url\("([^"]+)"\)/g)) assert.ok(existsSync(join(root, 'site/assets', src)), src);
   for (const [f, re] of [['site/assets/avd-ops-shell.css', /^\/\* avd-ops app shell (v\d+\.\d+\.\d+) /], ['site/assets/theme.js', /^\/\* avd-ops theme and drawer (v\d+\.\d+\.\d+) /]]) assert.equal(v(f, re), base, f);
   const defined = new Set([...read('site/assets/avd-ops.css').matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
-  for (const page of ['site/portal/index.html', 'site/status/index.html']) {
+  for (const [page, cssFile] of [['site/portal/index.html', 'site/portal/portal.css'], ['site/status/index.html', 'site/status/status.css']]) {
     const html = read(page);
     assert.match(html, /<body class="portal shell">/, page);
+    assert.doesNotMatch(html, /<style\b/i, `${page}: no inline <style> blocks`);
     assert.doesNotMatch(html, /style="/, `${page}: no inline styles`);
-    const style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
-    assert.doesNotMatch(style, /#[0-9a-fA-F]{3,6}\b|:root|@font-face/, `${page}: colors and fonts come from avd-ops.css`);
-    for (const [, t] of style.matchAll(/var\((--[\w-]+)/g)) assert.ok(defined.has(t), `${page}: ${t} is not an avd-ops token`);
+    const css = read(cssFile);
+    assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|:root|@font-face/i, `${cssFile}: hex-free, token-only CSS`);
+    for (const [, t] of css.matchAll(/var\((--[\w-]+)/g)) assert.ok(defined.has(t), `${cssFile}: ${t} is not an avd-ops token`);
   }
 });
 
-test('no request to another site: every src and stylesheet is local, the scripts never call the network', () => {
+test('no request to another site: every src and stylesheet is local, SRI pinned, defer set, and scripts have zero banned sinks', () => {
   for (const f of pages) {
-    for (const [, url] of read(f).matchAll(/<(?:script|link|img)[^>]+(?:src|href)="([^"]+)"/g)) {
+    const html = read(f);
+    for (const [, url] of html.matchAll(/<(?:script|link|img)[^>]+(?:src|href)="([^"]+)"/g)) {
       assert.doesNotMatch(url, /^(https?:)?\/\//, `${f}: ${url}`);
       assert.ok(existsSync(join(root, dirname(f), url.split('#')[0])), `${f}: ${url} resolves`);
+    }
+    if (f === 'site/portal/index.html' || f === 'site/status/index.html') {
+      assert.doesNotMatch(html, /\.\.\/assets\/theme\.js/, `${f}: must use portal-theme.js, not legacy theme.js`);
+      for (const m of html.matchAll(/<(?:script|link)\b([^>]+)>/g)) {
+        const attrs = m[1];
+        const refMatch = attrs.match(/(?:src|href)="([^"]+)"/);
+        if (!refMatch) continue;
+        const target = refMatch[1];
+        if (/rel="icon"/.test(attrs)) continue;
+        const sri = (attrs.match(/integrity="(sha384-[A-Za-z0-9+/=]+)"/) || [])[1];
+        assert.ok(sri, `${f}: missing sha384 integrity on ${target}`);
+        assert.match(attrs, /crossorigin="anonymous"/, `${f}: missing crossorigin="anonymous" on ${target}`);
+        const resolved = join(root, dirname(f), target.split('#')[0]);
+        const actual = 'sha384-' + createHash('sha384').update(readFileSync(resolved)).digest('base64');
+        assert.equal(sri, actual, `${f}: SRI mismatch for ${target}`);
+        if (/src=/.test(attrs) && target !== '../assets/portal-theme.js') {
+          assert.match(attrs, /\bdefer\b/, `${f}: body script ${target} must have defer`);
+        }
+      }
     }
   }
   for (const f of scripts.concat(readdirSync(join(root, 'site/assets/engine')).map((e) => `site/assets/engine/${e}`))) {
     const js = read(f);
     assert.doesNotMatch(js, /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|\beval\s*\(|new Function/, f);
     assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/, `${f}: text goes in with textContent`);
+    if (f !== 'site/assets/engine/redact.js' && f !== 'site/assets/engine/core.js') {
+      assert.doesNotMatch(js, /\.style\.\w+\s*=|setAttribute\(\s*['"]style['"]|<img[^>]+src=["']?(?:data:|blob:)/i, `${f}: zero style or data/blob img sinks`);
+    }
   }
+  const pTheme = read('site/assets/portal-theme.js');
+  assert.doesNotMatch(pTheme, /applyAdopter|PALETTES|FONTS|createElement\(\s*['"]style['"]\s*\)|customCss|wireCustomizer/, 'portal-theme.js must be CSP-safe');
+  assert.doesNotMatch(read('site/portal/portal.js'), /localStorage\.setItem\(\s*['"]avdcs-portal-v1['"]/, 'portal.js must not persist avdcs-portal-v1');
   const urls = [...read('site/portal/assess-core.js').matchAll(/https?:\/\/[^\s'"`]+/g)].map((m) => m[0]);
-  assert.deepEqual([...new Set(urls)], ['https://github.com/avd-ops/avd-current-state.git'], 'the only URL is the clone in the commands');
+  assert.deepEqual([...new Set(urls)].sort(), ['https://github.com/avd-ops/avd-current-state', 'https://github.com/avd-ops/avd-current-state.git'], 'only allowlisted repo URLs in assess-core.js');
 });
 
 test('American English and ASCII in the page and the scripts', () => {
@@ -69,7 +96,7 @@ test('American English and ASCII in the page and the scripts', () => {
 // Deploy and Assess switcher (Assess is this page) and the theme button, but no side list or menu.
 test('the portal opens in the avd-ops shell bar, with the credit line', () => {
   const html = read('site/portal/index.html');
-  assert.match(html, /<link rel="stylesheet" href="\.\.\/assets\/avd-ops-shell\.css">\s*<script src="\.\.\/assets\/theme\.js"><\/script>/);
+  assert.match(html, /<link rel="stylesheet" href="\.\.\/assets\/avd-ops-shell\.css"[^>]*>\s*<link rel="stylesheet" href="portal\.css"[^>]*>\s*<script src="\.\.\/assets\/portal-theme\.js"[^>]*><\/script>/);
   const bar = (html.match(/<header class="bar">([\s\S]*?)<\/header>/) || [])[1] || '';
   assert.match(bar, /<a class="brand" href="https:\/\/avd-ops\.dev\/"><img class="mark" src="\.\.\/assets\/brand\/mark\.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops<\/span><span class="tag">See, then act<\/span><\/span><\/a>/, 'brand as in the horizontal lockup');
   // The research notice sits in the bar (design system 2.3.0): a pill that opens to the full text.
@@ -79,9 +106,14 @@ test('the portal opens in the avd-ops shell bar, with the credit line', () => {
   assert.match(notice, /MIT License/);
   assert.match(notice, /Not affiliated with, endorsed by or supported by the author's employer/);
   assert.match(notice, /Not a certification, a compliance attestation or a security audit\./);
-  assert.match(bar, /<a href="https:\/\/avd-ops\.dev\/">Docs<\/a><a href="https:\/\/avd-ops\.app\/deploy\/">Deploy<\/a><a href="\.\/" aria-current="page">Assess<\/a><a href="https:\/\/avd-ops\.app\/benchmark\/">Benchmark<\/a><a href="https:\/\/avd-ops\.dev\/blog\/index\.html">Blog<\/a><a href="https:\/\/avd-ops\.app\/status\/">Status<\/a>/);
-  const statusBar = (read('site/status/index.html').match(/<header class="bar">([\s\S]*?)<\/header>/) || [])[1] || '';
-  assert.match(statusBar, /<a href="https:\/\/avd-ops\.dev\/">Docs<\/a><a href="https:\/\/avd-ops\.app\/deploy\/">Deploy<\/a><a href="https:\/\/avd-ops\.app\/assess\/">Assess<\/a><a href="https:\/\/avd-ops\.app\/benchmark\/">Benchmark<\/a><a href="https:\/\/avd-ops\.dev\/blog\/index\.html">Blog<\/a><a href="\.\/" aria-current="page">Status<\/a>/);
+  assert.match(bar, /<a href="https:\/\/avd-ops\.dev\/">Docs<\/a><a href="https:\/\/avd-ops\.app\/workbench\/">Workbench<\/a><a href="https:\/\/avd-ops\.app\/deploy\/">Deploy<\/a><a href="\.\/" aria-current="page">Assess<\/a><a href="https:\/\/avd-ops\.app\/benchmark\/">Benchmark<\/a><a href="https:\/\/avd-ops\.dev\/blog\/index\.html">Blog<\/a><a href="https:\/\/avd-ops\.app\/status\/">Status<\/a>/);
+  assert.match(html, /https:\/\/avd-ops\.app\/interrogate\//);
+  const statusHtml = read('site/status/index.html');
+  const statusBar = (statusHtml.match(/<header class="bar">([\s\S]*?)<\/header>/) || [])[1] || '';
+  assert.match(statusBar, /<a href="https:\/\/avd-ops\.dev\/">Docs<\/a><a href="https:\/\/avd-ops\.app\/workbench\/">Workbench<\/a><a href="https:\/\/avd-ops\.app\/deploy\/">Deploy<\/a><a href="https:\/\/avd-ops\.app\/assess\/">Assess<\/a><a href="https:\/\/avd-ops\.app\/benchmark\/">Benchmark<\/a><a href="https:\/\/avd-ops\.dev\/blog\/index\.html">Blog<\/a><a href="\.\/" aria-current="page">Status<\/a>/);
+  assert.match(statusHtml, /href="\.\.\/portal\/"/);
+  assert.match(statusHtml, /href="https:\/\/avd-ops\.app\/workbench\/"/);
+  assert.doesNotMatch(statusHtml, /\/assistant\//);
   const rootHtml = read('site/index.html');
   assert.match(rootHtml, /avd-ops\.app\/assess\//);
   assert.match(rootHtml, /content="0; url=portal\/"/);
@@ -89,7 +121,6 @@ test('the portal opens in the avd-ops shell bar, with the credit line', () => {
   assert.match(bar, /class="iconbtn theme"/);
   assert.match(html, /Assessment Report \(<code>assessment\.json<\/code><span class="dev-id">, C21<\/span>\)/);
   assert.match(html, /Discovery Intake \(<code>intake\.json<\/code><span class="dev-id">, C19<\/span>\)/);
-  const statusHtml = read('site/status/index.html');
   assert.match(statusHtml, /class="iconbtn dev"/);
   assert.match(statusHtml, /Five-Plane Architecture<span class="dev-id"> \(Decision 0009\)<\/span>/);
   assert.match(statusHtml, /Estate Facts<span class="dev-id"> \(C11\)<\/span>/);
@@ -130,7 +161,7 @@ test('the portal engine copy matches engine.lock.json, needs nothing unlisted, a
     }
   }
   const html = read('site/portal/index.html');
-  const at = (src) => html.indexOf(`<script src="${src}"></script>`);
+  const at = (src) => html.indexOf(`src="${src}"`);
   assert.ok(at('../assets/engine/core.js') >= 0, 'core.js is loaded');
   for (const [f, need] of needs) assert.ok(at(`../assets/engine/${need}`) >= 0 && at(`../assets/engine/${need}`) < at(`../assets/engine/${f}`), `${need} loads before ${f}`);
   for (const f of Object.keys(lock.files)) assert.ok(at(`../assets/engine/${f}`) >= at('../assets/engine/core.js') && at(`../assets/engine/${f}`) < at('assess-core.js'), `${f} loads after core.js and before assess-core.js`);
@@ -157,7 +188,7 @@ test('the portal is a wizard: every step has its screen, a title and one purpose
   for (const s of ['settings-panel', 'report-panel']) assert.match(html, new RegExp(`<section class="sheet hidden" id="${s}" role="dialog" aria-modal="true"`), s);
 });
 
-test('the status dashboard parses C11+C21+C25 contracts and provides the avd-sandbox preset', () => {
+test('the status dashboard parses C11+C21+C25 contracts and provides the lab bundle preset', () => {
   const html = read('site/status/index.html');
   const js = read('site/status/status.js');
   assert.match(html, /id="load-sandbox-bundle-btn"/);

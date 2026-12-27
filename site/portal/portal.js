@@ -1,7 +1,7 @@
 /* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    portal.js: the assessment portal's page wiring (docs/assessment-portal-spec.md). The logic lives in
-   assess-core.js; this file reads the form, shows results and keeps progress in this browser's local storage.
-   It makes no network request: downloads are local blob URLs. */
+   assess-core.js; this file reads the form, shows results and keeps progress in memory (with explicit local
+   JSON export/import via avdcs-portal-state/v1). It makes no network request: downloads are local blob URLs. */
 (function () {
   'use strict';
   const core = window.AssessCore;
@@ -27,16 +27,53 @@
     { id: 'plan', stage: 'plan', label: 'Remediation' }];
   const IDS = STEPS.map((s) => s.id);
   const NAMES = { collect: 'Collect', discover: 'Discover', analyze: 'Analyze', review: 'Review', plan: 'Plan' };
-  const KEY = 'avdcs-portal-v1';
+  const LEGACY_KEY = 'avdcs-portal-v1';
 
-  // Progress, settings, answers and notes stay in this browser. Pastes are never stored: only the parsed state
-  // lines, which hold counts and the estate pseudonym.
+  // Progress, settings, answers and notes stay in memory only for this visit (never persisted in localStorage).
   let state = { step: 'collect', settings: {}, collect: null, facts: null, analyze: null, answers: {}, notes: {}, intakeBuilt: false };
-  try { const saved = JSON.parse(localStorage.getItem(KEY) || 'null'); if (saved && typeof saved === 'object') state = Object.assign(state, saved); } catch (e) { /* storage blocked: start fresh */ }
-  // Saved before the wizard, progress named a stage; Discover's first screen stands for the whole stage.
-  if (state.stage) { state.step = state.stage === 'discover' ? 'regions' : state.stage; delete state.stage; }
   const stageOf = () => (STEPS.find((s) => s.id === state.step) || STEPS[0]).stage;
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* storage blocked: progress lasts this visit */ } };
+  const save = () => {};
+
+  function showLegacyStateNotice() {
+    let rawLegacy = null;
+    try { rawLegacy = localStorage.getItem(LEGACY_KEY); } catch (e) { rawLegacy = null; }
+    if (!rawLegacy) return;
+    let exportJson = '';
+    try {
+      const parsed = core.parseSafeJson(rawLegacy, core.PORTAL_STATE_MAX_BYTES);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (parsed.stage && !parsed.step) { parsed.step = parsed.stage === 'discover' ? 'regions' : parsed.stage; delete parsed.stage; }
+        exportJson = core.exportPortalState(parsed, { redact: engine.redact }).json;
+      }
+    } catch (e) { exportJson = ''; }
+    try { localStorage.removeItem(LEGACY_KEY); } catch (e) { /* storage blocked */ }
+
+    const box = document.createElement('div');
+    box.className = 'errors';
+    box.setAttribute('role', 'status');
+    const msg = document.createElement('p');
+    msg.textContent = 'Browser localStorage persistence (avdcs-portal-v1) has been retired and cleared for privacy. Export your progress as JSON in Settings if you want to save it between visits.';
+    box.append(msg);
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    if (exportJson) {
+      const dl = document.createElement('a');
+      dl.className = 'btnlink secondary';
+      dl.download = 'avdcs-portal-state-legacy.json';
+      dl.href = URL.createObjectURL(new Blob([exportJson], { type: 'application/json' }));
+      dl.textContent = 'Download cleared legacy state JSON';
+      acts.append(dl);
+    }
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'secondary';
+    dismiss.textContent = 'Dismiss';
+    dismiss.addEventListener('click', () => box.remove());
+    acts.append(dismiss);
+    box.append(acts);
+    document.querySelector('.wz-main').prepend(box);
+  }
+  showLegacyStateNotice();
 
   // ---- Settings ----
   const SETTINGS = ['subscriptions', 'validationSubscription', 'resourceGroup'];
@@ -89,10 +126,45 @@
     });
   }
   $('reset').addEventListener('click', () => {
-    if (!window.confirm('Clear the saved progress, answers, notes and settings from this browser?')) return;
-    try { localStorage.removeItem(KEY); } catch (e) { /* nothing saved */ }
+    if (!window.confirm('Clear the in-memory progress, answers, notes and settings?')) return;
+    try { localStorage.removeItem(LEGACY_KEY); } catch (e) { /* nothing saved */ }
     location.reload();
   });
+  if ($('state-export')) {
+    $('state-export').addEventListener('click', () => {
+      try {
+        const exported = core.exportPortalState(state, { redact: engine.redact });
+        blobLink('state-export-download', exported.json, 'application/json');
+        $('state-export-download').click();
+        if ($('state-io-status')) $('state-io-status').textContent = 'Exported redacted avdcs-portal-state/v1 JSON.';
+      } catch (e) {
+        if ($('state-io-status')) $('state-io-status').textContent = e.message;
+      }
+    });
+  }
+  if ($('state-import')) {
+    $('state-import').addEventListener('change', async () => {
+      if ($('state-io-status')) $('state-io-status').textContent = '';
+      try {
+        const f = await readFile($('state-import'), core.PORTAL_STATE_MAX_BYTES);
+        const text = new TextDecoder().decode(f.buffer);
+        const imported = core.importPortalState(text);
+        if (!imported.state) throw new Error(imported.error);
+        state = imported.state;
+        for (const id of SETTINGS) $(id).value = state.settings[id] || '';
+        for (const i of document.querySelectorAll('#planes input')) {
+          i.checked = !Array.isArray(state.settings.planes) || !state.settings.planes.length || state.settings.planes.includes(i.value);
+        }
+        renderCommands(); fillDiscover(); renderCollect(); renderAnalyze();
+        if (state.review && state.review.reviewedOn) $('reviewedOn').value = state.review.reviewedOn;
+        renderReview(); go(state.step, false);
+        if ($('state-io-status')) $('state-io-status').textContent = `Loaded ${f.name} (${kb(f.size)}).`;
+      } catch (e) {
+        if ($('state-io-status')) $('state-io-status').textContent = e.message;
+      }
+      $('state-import').value = '';
+    });
+  }
 
   // ---- Run in (avd-ops docs/design-system.md, "Run in") ----
   // Kept under one key for every avd-ops portal, in this browser only; blocked storage means the default.
@@ -196,25 +268,25 @@
   function renderAnalyze() {
     renderResult('analyze-result', 'analyze-paste-stop', state.analyze ? core.summarizeAnalyze(state.analyze) : null);
   }
-  // The last output read at each stage, with its secrets masked, for a report. Kept in memory only: a reload drops it.
+  // The last output read at each stage, masked via assess-core + redact.js, for a report. Raw paste is dropped immediately.
   const pasted = {};
   function takePaste(id, stage) {
-    const text = $(id).value;
-    pasted[stage] = engine.redact ? engine.redact.maskSecrets(text).text : '';
-    return text;
+    const raw = $(id).value;
+    $(id).value = '';
+    const masked = core.maskSensitiveText(raw, { preserveHashes: true });
+    pasted[stage] = engine.redact ? engine.redact.maskSecrets(masked).text : masked;
+    return core.latestStates(raw);
   }
   $('collect-read').addEventListener('click', () => {
-    const s = core.latestStates(takePaste('collect-paste', 'collect'));
+    const s = takePaste('collect-paste', 'collect');
     state.collect = s.collect || null; state.facts = s.facts || null;
     const sum = core.summarizeCollect(state.collect, state.facts);
     if (sum.estate) { state.answers.estate = sum.estate; $('estate').value = sum.estate; }
-    $('collect-paste').value = '';
     save(); renderCollect(); renderSteps();
     if (!state.collect) renderResult('collect-result', 'collect-paste-stop', sum);
   });
   $('analyze-read').addEventListener('click', () => {
-    state.analyze = core.latestStates(takePaste('analyze-paste', 'analyze')).analyze || null;
-    $('analyze-paste').value = '';
+    state.analyze = takePaste('analyze-paste', 'analyze').analyze || null;
     save(); renderAnalyze(); renderSteps();
     if (!state.analyze) renderResult('analyze-result', 'analyze-paste-stop', core.summarizeAnalyze(null));
   });
@@ -245,8 +317,12 @@
   function finalReport() {
     const r = buildReport();
     if (!r) return null;
-    const body = engine.redact.redact($('report-body').value, core.reportOptions(state.settings, reportTerms())).text;
-    return { title: r.title, body };
+    const opts = core.reportOptions(state.settings, reportTerms());
+    const preTitle = core.maskSensitiveText(r.title, { preserveHashes: true });
+    const preBody = core.maskSensitiveText($('report-body').value, { preserveHashes: true });
+    const title = engine.redact.redact(preTitle, opts).text;
+    const body = engine.redact.redact(preBody, opts).text;
+    return { title, body };
   }
   function toggleReport(open) {
     if (open && !sheetOpen()) opener = document.activeElement;
@@ -269,7 +345,12 @@
     const r = finalReport();
     if (!r) return;
     let link;
-    try { link = engine.redact.issueUrl(core.repoWebUrl(), r.title, r.body); } catch (e) { $('report-status').textContent = e.message; return; }
+    try {
+      const repoUrl = core.repoWebUrl();
+      if (new URL(repoUrl).origin !== 'https://github.com') throw new Error('Issue reports only open on https://github.com.');
+      link = engine.redact.issueUrl(repoUrl, r.title, r.body);
+      if (new URL(link.url).origin !== 'https://github.com') throw new Error('Issue link origin mismatch.');
+    } catch (e) { $('report-status').textContent = e.message; return; }
     window.open(link.url, '_blank', 'noopener');
     $('report-status').textContent = link.trimmed ? `The report was too long for a GitHub link, so part of it was cut (${link.trimmed} lines). Copy the report and paste it into the issue if they matter.` : 'Opened GitHub in a new tab.';
   });
@@ -393,11 +474,12 @@
   const DISPOSITIONS = [['fix', 'Fix'], ['accept', 'Accept'], ['defer', 'Defer']];
   let priorReview = null;
 
-  function readFile(input) {
+  function readFile(input, maxBytes) {
+    const limit = maxBytes || core.STATUS_MAX_BYTES;
     return new Promise((resolve, reject) => {
       const f = input.files && input.files[0];
       if (!f) return reject(new Error('No file chosen.'));
-      if (f.size > 5 * 1024 * 1024) return reject(new Error('That file is larger than an assessment report should be (5 MB).'));
+      if (f.size > limit) return reject(new Error(`That file is larger than the ${Math.round(limit / 1024)} KB limit.`));
       const r = new FileReader();
       r.onload = () => resolve({ name: f.name, size: f.size, buffer: r.result });
       r.onerror = () => reject(new Error('The browser could not read the file.'));
@@ -408,7 +490,7 @@
     const files = input.files ? [...input.files] : [];
     if (!files.length) return Promise.reject(new Error('No file chosen.'));
     return Promise.all(files.map((f) => new Promise((resolve, reject) => {
-      if (f.size > 5 * 1024 * 1024) return reject(new Error('That file is larger than an avd-linecheck export should be (5 MB).'));
+      if (f.size > core.STATUS_MAX_BYTES) return reject(new Error('That file is larger than an avd-linecheck export should be (2 MB).'));
       const r = new FileReader();
       r.onload = () => resolve({ name: f.name, size: f.size, buffer: r.result });
       r.onerror = () => reject(new Error('The browser could not read the file.'));
@@ -467,8 +549,11 @@
     $('prior-error').textContent = ''; $('prior-name').textContent = '';
     try {
       const f = await readFile($('prior-file'));
-      let doc; try { doc = JSON.parse(new TextDecoder().decode(f.buffer)); } catch (e) { throw new Error('This isn\'t JSON.'); }
-      if (!doc || doc.schema !== 'avd-assessment-review/v1') throw new Error('This isn\'t an avd-assessment-review/v1 file.');
+      let doc;
+      try { doc = core.parseSafeJson(new TextDecoder().decode(f.buffer), core.STATUS_MAX_BYTES); } catch (e) {
+        throw new Error(e && /depth|prototype|bytes/i.test(e.message) ? e.message : 'This isn\'t JSON.');
+      }
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.schema !== 'avd-assessment-review/v1') throw new Error('This isn\'t an avd-assessment-review/v1 file.');
       const r = rv();
       if (r.assessment && doc.estate !== r.assessment.estate) throw new Error('This review is for another estate.');
       priorReview = doc; r.prior = `${f.name}, ${kb(f.size)}`;

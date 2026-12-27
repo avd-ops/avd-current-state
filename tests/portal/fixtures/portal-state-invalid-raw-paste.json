@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "avdcs-portal-state/v1",
+  "step": "collect",
+  "settings": {},
+  "answers": {},
+  "notes": {
+    "other": "Bearer supersecretbearertokenvalue123456"
+  },
+  "intakeBuilt": false
+}

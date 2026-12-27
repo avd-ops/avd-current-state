@@ -17,6 +17,18 @@
   }
 
   const REPO_URL = 'https://github.com/avd-ops/avd-current-state.git';
+  const APPROVED_REPOS = ['https://github.com/avd-ops/avd-current-state'];
+  const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+  const PORTAL_STATE_MAX_BYTES = 524288;
+  const STATUS_MAX_BYTES = 2097152;
+  const MAX_JSON_DEPTH = 32;
+  const PROTO_KEYS = ['__proto__', 'constructor', 'prototype'];
+  const PUBLIC_GUIDS = new Set([
+    '00000000-0000-0000-0000-000000000000',
+    '00000003-0000-0000-c000-000000000000',
+    '9cdead84-a844-4324-93f2-b2e6bb768d07',
+    'acdd72a7-3385-48ef-bd42-f606fba81ae7'
+  ]);
   const STAGES = ['collect', 'facts', 'analyze'];
   const STATUSES = ['done', 'partial', 'failed'];
   const PLANES = ['azure', 'entra', 'intune', 'm365', 'power-platform'];
@@ -45,6 +57,100 @@
   const ESTATE_RE = /^est-[0-9a-f]{8}$/;
   const TZ_RE = /^(UTC|[A-Z][A-Za-z]+(\/[A-Z][A-Za-z_+-]+){1,2})$/;
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+  function utf8ByteLength(text) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(String(text)).length;
+    return unescape(encodeURIComponent(String(text))).length;
+  }
+
+  function assertSafeJsonStructure(value, maxDepth) {
+    const limit = typeof maxDepth === 'number' && maxDepth > 0 ? maxDepth : MAX_JSON_DEPTH;
+    const stack = [{ node: value, depth: 0 }];
+    while (stack.length) {
+      const cur = stack.pop();
+      const node = cur.node;
+      if (node === null || typeof node !== 'object') continue;
+      if (cur.depth > limit) throw new Error(`JSON nesting depth exceeds ${limit}.`);
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) stack.push({ node: node[i], depth: cur.depth + 1 });
+        continue;
+      }
+      const keys = Object.getOwnPropertyNames(node);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (PROTO_KEYS.includes(k)) throw new Error(`Forbidden prototype key "${k}" in JSON.`);
+        stack.push({ node: node[k], depth: cur.depth + 1 });
+      }
+    }
+    return value;
+  }
+
+  function parseSafeJson(text, maxBytes) {
+    const raw = String(text === undefined || text === null ? '' : text);
+    const limit = typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : STATUS_MAX_BYTES;
+    if (utf8ByteLength(raw) > limit) throw new Error(`JSON payload exceeds ${limit} bytes.`);
+    const parsed = JSON.parse(raw);
+    return assertSafeJsonStructure(parsed, MAX_JSON_DEPTH);
+  }
+
+  function isPrivateIpv4(a, b) {
+    return a === 10 || a === 127 || a === 0 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127);
+  }
+
+  function maskSensitiveText(text, opts) {
+    const o = opts || {};
+    const preserveHashes = o.preserveHashes === true;
+    let out = String(text === undefined || text === null ? '' : text);
+    if (!out) return '';
+    out = out
+      .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '<private-key>')
+      .replace(/((?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)"(?:\\.|[^"\r\n])*"/gi, '$1"<secret>"')
+      .replace(/((?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)'(?:\\.|[^'\r\n])*'/gi, "$1'<secret>'")
+      .replace(/((?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)(?!<)[^\s"',;]+/gi, '$1<secret>')
+      .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, '<token>')
+      .replace(/\b(Bearer\s+)(?!<)[A-Za-z0-9._~+/=-]{16,}/gi, '$1<token>')
+      .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|xox[baprs]-[0-9A-Za-z-]{10,})\b/g, '<token>')
+      .replace(/([?&]sig=)(?!<)[^&\s"']+/gi, '$1<secret>')
+      .replace(/((?:AccountKey|SharedAccessKey|SharedAccessSignature)=)(?!<)[^;\s"']+/gi, '$1<secret>')
+      .replace(/((?:deployment[_ -]?token|SWA_CLI_DEPLOYMENT_TOKEN)["']?\s*[=:\s]\s*["']?)(?!<)[^\s"',;]{16,}/gi, '$1<secret>')
+      .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, (s) => (/[0-9]/.test(s) && /[a-z]/.test(s) && /[A-Z]/.test(s) && (/=$/.test(s) || !/\//.test(s)) ? '<secret>' : s));
+    if (!preserveHashes) {
+      out = out.replace(/(?<![A-Za-z0-9_:-])([0-9a-f]{32,128})(?![A-Za-z0-9_-])/gi, '<secret>');
+    }
+    out = out
+      .replace(/(\/(?:subscriptions|tenants)\/)(?!<)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '$1<id>')
+      .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, (g) => (PUBLIC_GUIDS.has(g.toLowerCase()) ? g : '<id>'))
+      .replace(/\b(?!contoso\.onmicrosoft\b)([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)(\.onmicrosoft\.(?:com|us))\b/gi, '<tenant>$2')
+      .replace(/\b([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:scloud|ic\.gov))\b/gi, '<domain>')
+      .replace(/\b[A-Za-z0-9._%+#-]+@(?!contoso\.com\b|example\.com\b)((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b/gi, '<email>')
+      .replace(/(\/(?:Users|home)\/)(?!<)([A-Za-z0-9._-]+)/g, '$1<user>')
+      .replace(/([A-Za-z]:\\Users\\)(?!<)([^\\\s"']+)/g, '$1<user>')
+      .replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(\/\d{1,2})?\b/g, (ip, a, b, c, d) => {
+        const nums = [a, b, c, d].map(Number);
+        if (nums.some((x) => x > 255)) return ip;
+        const bare = `${nums[0]}.${nums[1]}.${nums[2]}.${nums[3]}`;
+        if (isPrivateIpv4(nums[0], nums[1]) || bare === '168.63.129.16') return ip;
+        return '<ip>';
+      })
+      .replace(/(^|[^A-Za-z0-9:])((?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?:\/\d{1,3})?)(?=$|[^A-Za-z0-9:])/gi, (all, pre, addr) => {
+        const lower = addr.toLowerCase();
+        if (lower === '::1' || lower === '::' || !/[a-f]/i.test(addr) && !addr.includes('::') && (addr.match(/:/g) || []).length < 3) return all;
+        return pre + '<ip>';
+      });
+    if (Array.isArray(o.privateNames) && o.privateNames.length) {
+      for (const rawName of o.privateNames) {
+        const name = String(rawName || '').trim();
+        if (name.length < 3 || /^contoso\.com$/i.test(name) || /^10\.x$/i.test(name) || name === '<tenant-id>') continue;
+        const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        out = out.replace(new RegExp(esc, 'gi'), '<private-name>');
+      }
+    }
+    return out;
+  }
 
   // ---- State lines ------------------------------------------------------------------------------------
 
@@ -124,16 +230,28 @@
     return String(text || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
   }
 
-  // A copy published into the operator's own subscription (avd_portal_publish.ps1) pins the repo and the tag or
-  // commit its commands run (site/portal/portal-config.js). The values are checked with the engine's blocks.js
-  // before they reach a command; anything else keeps the default, and the keys that were refused are reported.
+  // A copy published into the operator's own subscription (avd_portal_publish.ps1) pins the repo and the
+  // commit SHA its commands run (site/portal/portal-config.js). Only allowlisted repos and 40-char lowercase
+  // hex commit SHAs are accepted; anything else keeps the default, and refused keys are reported.
   let source = { repoUrl: '', ref: '' };
-  function setSource(cfg, blocks) {
+  function setSource(cfg, blocks, opts) {
     const c = cfg && typeof cfg === 'object' ? cfg : {};
+    const allow = Array.isArray(opts && opts.allowedRepos) && opts.allowedRepos.length
+      ? opts.allowedRepos.map((u) => String(u).replace(/\/+$/, '').replace(/\.git$/, ''))
+      : APPROVED_REPOS;
     const ignored = [];
     source = { repoUrl: '', ref: '' };
-    if (c.repoUrl !== undefined) { if (blocks && blocks.isRepoUrl(c.repoUrl)) source.repoUrl = c.repoUrl.replace(/\/+$/, ''); else ignored.push('repoUrl'); }
-    if (c.ref !== undefined) { if (blocks && blocks.isRef(c.ref)) source.ref = c.ref; else ignored.push('ref'); }
+    if (c.repoUrl !== undefined) {
+      const cleaned = maskSensitiveText(String(c.repoUrl || ''), { preserveHashes: true }).replace(/\/+$/, '');
+      const canonical = cleaned.replace(/\.git$/, '');
+      if (blocks && blocks.isRepoUrl(cleaned) && allow.includes(canonical)) source.repoUrl = cleaned;
+      else ignored.push('repoUrl');
+    }
+    if (c.ref !== undefined) {
+      const refVal = typeof c.ref === 'string' ? c.ref.trim() : '';
+      if (blocks && blocks.isRef(refVal) && COMMIT_SHA_RE.test(refVal)) source.ref = refVal;
+      else ignored.push('ref');
+    }
     if (source.ref && !source.repoUrl) { source.ref = ''; ignored.push('ref'); }
     return { repoUrl: source.repoUrl, ref: source.ref, ignored };
   }
@@ -144,13 +262,14 @@
   // output folder (~/clouddrive survives the session when it exists), and a sign-in check.
   function preamble(opts) {
     const o = opts || {};
-    // A published copy's commands use their own clone, so the default clone (and the README's blocks) keep
-    // following the default branch; a ref the repo doesn't have stops the block instead of running other code.
-    const clone = source.repoUrl
+    const canonical = source.repoUrl ? source.repoUrl.replace(/\/+$/, '').replace(/\.git$/, '') : '';
+    const safeRepo = source.repoUrl && APPROVED_REPOS.includes(canonical) ? source.repoUrl : '';
+    const safeRef = safeRepo && COMMIT_SHA_RE.test(source.ref || '') ? source.ref : '';
+    const clone = safeRepo
       ? [
         "$repo = Join-Path $HOME 'avd-current-state-pinned'",
-        `if (Test-Path (Join-Path $repo '.git')) { git -C $repo remote set-url origin ${psQuote(source.repoUrl)}; git -C $repo ${source.ref ? 'fetch --quiet --tags origin' : 'pull --ff-only --quiet'} } else { git clone --quiet ${psQuote(source.repoUrl)} $repo }`
-      ].concat(source.ref ? [`git -C $repo checkout --quiet --detach ${psQuote(source.ref)}; if ($LASTEXITCODE) { throw ${psQuote(`This copy of the portal runs ${source.ref} from ${source.repoUrl}, and the clone could not check it out.`)} }`] : [])
+        `if (Test-Path (Join-Path $repo '.git')) { git -C $repo remote set-url origin ${psQuote(safeRepo)}; git -C $repo ${safeRef ? 'fetch --quiet --tags origin' : 'pull --ff-only --quiet'} } else { git clone --quiet ${psQuote(safeRepo)} $repo }`
+      ].concat(safeRef ? [`git -C $repo checkout --quiet --detach ${psQuote(safeRef)}; if ($LASTEXITCODE) { throw ${psQuote(`This copy of the portal runs ${safeRef} from ${safeRepo}, and the clone could not check it out.`)} }`] : [])
       : [
         "$repo = Join-Path $HOME 'avd-current-state'",
         `if (Test-Path (Join-Path $repo '.git')) { git -C $repo pull --ff-only --quiet } else { git clone --quiet ${REPO_URL} $repo }`
@@ -321,7 +440,10 @@
   // Parses an avd-linecheck JSON export (either avd-assess-user-network/v1, raw schemaVersion 1, or an array of them).
   function parseLinecheckExport(text, defaultKind) {
     let parsed;
-    try { parsed = JSON.parse(String(text || '')); } catch (e) { return { entries: [], error: 'This isn\'t JSON. Load an avd-linecheck export or intake JSON file.' }; }
+    try { parsed = parseSafeJson(String(text || ''), STATUS_MAX_BYTES); } catch (e) {
+      if (e && /depth|prototype|bytes/i.test(e.message)) return { entries: [], error: e.message };
+      return { entries: [], error: 'This isn\'t JSON. Load an avd-linecheck export or intake JSON file.' };
+    }
     const list = Array.isArray(parsed) ? parsed : [parsed];
     if (!list.length) return { entries: [], error: 'The JSON file holds no avd-linecheck entries.' };
     const entries = [];
@@ -468,26 +590,27 @@
   function buildIntake(a) {
     const errors = [];
     const err = (field, message) => errors.push({ field, message });
-    const ans = a || {};
-    const estate = String(ans.estate || '').trim();
+    const ans = a && typeof a === 'object' ? a : {};
+    const cleanStr = (v) => maskSensitiveText(String(v === undefined || v === null ? '' : v), { preserveHashes: true }).trim();
+    const estate = cleanStr(ans.estate);
     if (!ESTATE_RE.test(estate)) err('estate', 'The estate pseudonym comes from the Collect stage (est- and eight hex digits).');
-    const answeredOn = String(ans.answeredOn || '');
+    const answeredOn = cleanStr(ans.answeredOn);
     if (!DATE_RE.test(answeredOn)) err('answeredOn', 'Answered on must be a date.');
     const required = ans.residencyRequired === true;
-    const resRegions = required ? [...new Set(regionList(ans.residencyRegions))] : [];
+    const resRegions = required ? [...new Set(regionList(cleanStr(ans.residencyRegions)))] : [];
     if (required && !resRegions.length) err('residencyRegions', 'Name at least one region data must stay in.');
     if (resRegions.length > 10) err('residencyRegions', 'Ten regions at most.');
-    const preferred = [...new Set(regionList(ans.preferredRegions))];
+    const preferred = [...new Set(regionList(cleanStr(ans.preferredRegions)))];
     if (preferred.length > 3) err('preferredRegions', 'Three preferred regions at most, most preferred first.');
     for (const r of resRegions.concat(preferred)) if (!REGION_RE.test(r)) err(resRegions.includes(r) ? 'residencyRegions' : 'preferredRegions', `"${r}" is not a region's programmatic name (for example eastus2).`);
     if (!HUBS.includes(ans.existingHub)) err('existingHub', 'Pick the network the landing zone joins.');
     if (!IDENTITY.includes(ans.identityConstraints)) err('identityConstraints', 'Pick the identity lane.');
-    const start = String(ans.start || ''), end = String(ans.end || '');
+    const start = cleanStr(ans.start), end = cleanStr(ans.end);
     if (!CLOCK_RE.test(start)) err('start', 'Start must be a time like 07:00.');
     if (!CLOCK_RE.test(end)) err('end', 'End must be a time like 19:00.');
     const days = DAYS.filter((d) => (ans.days || []).includes(d));
     if (!days.length) err('days', 'Pick at least one working day.');
-    const timeZone = String(ans.timeZone || '').trim();
+    const timeZone = cleanStr(ans.timeZone);
     if (!TZ_RE.test(timeZone)) err('timeZone', 'Use a time zone name like America/Chicago, or UTC.');
     const m365PlaneScope = String(ans.m365PlaneScope || '').trim();
     if (m365PlaneScope && !PLANE_SCOPES.includes(m365PlaneScope)) err('m365PlaneScope', 'Pick whether Microsoft 365 is in scope.');
@@ -603,8 +726,56 @@
           if (net.targetRegion && REGION_RE.test(net.targetRegion)) copy.targetRegion = net.targetRegion;
           if (typeof net.targetRegionRttMs === 'number' && net.targetRegionRttMs >= 0 && net.targetRegionRttMs <= 10000) copy.targetRegionRttMs = Math.round(net.targetRegionRttMs);
           if (typeof net.jitterMs === 'number' && net.jitterMs >= 0 && net.jitterMs <= 10000) copy.jitterMs = Math.round(net.jitterMs);
-          if (net.candidateRegionsRttMs && typeof net.candidateRegionsRttMs === 'object') copy.candidateRegionsRttMs = net.candidateRegionsRttMs;
-          if (net.sentiment && typeof net.sentiment === 'object' && SAMPLE_BANDS.includes(net.sentiment.sampleBand)) copy.sentiment = net.sentiment;
+          if (net.candidateRegionsRttMs !== undefined) {
+            if (!net.candidateRegionsRttMs || typeof net.candidateRegionsRttMs !== 'object' || Array.isArray(net.candidateRegionsRttMs)) {
+              err('userNetworks', 'candidateRegionsRttMs must be a region-to-latency map.');
+              break;
+            }
+            const candMap = {};
+            let candBad = false;
+            for (const [rk, rv] of Object.entries(net.candidateRegionsRttMs)) {
+              if (!REGION_RE.test(rk) || typeof rv !== 'number' || !isFinite(rv) || rv < 0 || rv > 10000) {
+                candBad = true;
+                break;
+              }
+              candMap[rk] = Math.round(rv);
+            }
+            if (candBad) {
+              err('userNetworks', 'candidateRegionsRttMs contains an invalid region or RTT value.');
+              break;
+            }
+            if (Object.keys(candMap).length) copy.candidateRegionsRttMs = candMap;
+          }
+          if (net.sentiment !== undefined) {
+            const ns = net.sentiment;
+            if (!ns || typeof ns !== 'object' || Array.isArray(ns) || !SAMPLE_BANDS.includes(ns.sampleBand)) {
+              err('userNetworks', 'Every user network sentiment requires a valid sampleBand.');
+              break;
+            }
+            const sentCopy = { sampleBand: ns.sampleBand };
+            if (ns.ratingMedian !== undefined) {
+              if (typeof ns.ratingMedian !== 'number' || !isFinite(ns.ratingMedian) || ns.ratingMedian < 1 || ns.ratingMedian > 5) {
+                err('userNetworks', 'userNetworks sentiment ratingMedian must be between 1 and 5.');
+                break;
+              }
+              sentCopy.ratingMedian = ns.ratingMedian;
+            }
+            if (ns.lowRatingShare !== undefined) {
+              if (typeof ns.lowRatingShare !== 'number' || !isFinite(ns.lowRatingShare) || ns.lowRatingShare < 0 || ns.lowRatingShare > 1) {
+                err('userNetworks', 'userNetworks sentiment lowRatingShare must be between 0 and 1.');
+                break;
+              }
+              sentCopy.lowRatingShare = ns.lowRatingShare;
+            }
+            if (ns.symptoms !== undefined) {
+              if (!Array.isArray(ns.symptoms) || ns.symptoms.some((x) => !LINECHECK_SYMPTOMS.includes(x))) {
+                err('userNetworks', 'userNetworks sentiment symptoms must use valid avd-linecheck symptom codes.');
+                break;
+              }
+              if (ns.symptoms.length) sentCopy.symptoms = [...new Set(ns.symptoms)];
+            }
+            copy.sentiment = sentCopy;
+          }
           userNetworks.push(copy);
         }
       }
@@ -707,24 +878,88 @@
   const CHECK_RE = /^asm-[a-z0-9-]{3,60}$/;
   const UTC_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
 
-  // SHA-256 of a file's bytes (an ArrayBuffer or a string, as UTF-8), as hex. Web Crypto, in the browser and Node.
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]);
+
+  function sha256PureHex(data) {
+    const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
+    const len = bytes.length;
+    const bitLenHi = Math.floor((len * 8) / 0x100000000);
+    const bitLenLo = (len * 8) >>> 0;
+    const paddedLen = Math.ceil((len + 9) / 64) * 64;
+    const buf = new Uint8Array(paddedLen);
+    buf.set(bytes);
+    buf[len] = 0x80;
+    const view = new DataView(buf.buffer);
+    view.setUint32(paddedLen - 8, bitLenHi, false);
+    view.setUint32(paddedLen - 4, bitLenLo, false);
+
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+    const rotr = (x, s) => (x >>> s) | (x << (32 - s));
+
+    for (let off = 0; off < paddedLen; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
+  }
+
+  // SHA-256 of a file's bytes (an ArrayBuffer or a string, as UTF-8), as hex. Uses WebCrypto when available
+  // and falls back to pure-JS SHA-256 in non-secure file:// contexts.
   async function sha256Hex(data) {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (globalThis.crypto && globalThis.crypto.subtle && typeof globalThis.crypto.subtle.digest === 'function') {
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    return sha256PureHex(bytes);
   }
 
   // The parts of an avd-assessment/v1 or avd-assessment/v2 report the review needs, or why the text isn't one. C21 holds no names,
   // so the page may keep this summary.
   function parseAssessment(text) {
+    const raw = String(text || '');
+    if (utf8ByteLength(raw) > STATUS_MAX_BYTES) return { assessment: null, error: 'Assessment report exceeds the 2 MB limit.' };
     let doc;
-    try { doc = JSON.parse(String(text || '')); } catch (e) { return { assessment: null, error: 'This isn\'t JSON. Load the Assessment Report JSON (assessment.json) that -Assess wrote.' }; }
-    if (!doc || !['avd-assessment/v1', 'avd-assessment/v2'].includes(doc.schema)) return { assessment: null, error: 'This isn\'t an avd-assessment/v1 or avd-assessment/v2 report (its schema field says otherwise).' };
-    if (!ESTATE_RE.test(doc.estate || '') || !UTC_RE.test(doc.generatedUtc || '') || !Array.isArray(doc.results)) return { assessment: null, error: 'The report is missing its estate, its generatedUtc or its results.' };
+    try { doc = parseSafeJson(raw, STATUS_MAX_BYTES); } catch (e) {
+      if (e && /depth|prototype/i.test(e.message)) return { assessment: null, error: e.message };
+      return { assessment: null, error: 'This isn\'t JSON. Load the Assessment Report JSON (assessment.json) that -Assess wrote.' };
+    }
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc) || !['avd-assessment/v1', 'avd-assessment/v2'].includes(doc.schema)) return { assessment: null, error: 'This isn\'t an avd-assessment/v1 or avd-assessment/v2 report (its schema field says otherwise).' };
+    const estateVal = maskSensitiveText(String(doc.estate || ''), { preserveHashes: true });
+    const utcVal = maskSensitiveText(String(doc.generatedUtc || ''), { preserveHashes: true });
+    if (!ESTATE_RE.test(estateVal) || !UTC_RE.test(utcVal) || !Array.isArray(doc.results)) return { assessment: null, error: 'The report is missing its estate, its generatedUtc or its results.' };
     const results = [];
     for (const r of doc.results) {
-      if (!r || !CHECK_RE.test(r.check || '') || !OUTCOMES.includes(r.outcome)) return { assessment: null, error: 'A result has a check ID or an outcome this page doesn\'t know.' };
-      const row = { check: r.check, outcome: r.outcome, subjects: Array.isArray(r.subjects) ? r.subjects.length : 0, facts: Array.isArray(r.facts) ? r.facts.filter((f) => typeof f === 'string') : [] };
+      if (!r || typeof r !== 'object' || !CHECK_RE.test(r.check || '') || !OUTCOMES.includes(r.outcome)) return { assessment: null, error: 'A result has a check ID or an outcome this page doesn\'t know.' };
+      const row = { check: r.check, outcome: r.outcome, subjects: Array.isArray(r.subjects) ? r.subjects.length : 0, facts: Array.isArray(r.facts) ? r.facts.filter((f) => typeof f === 'string').map((f) => maskSensitiveText(f, { preserveHashes: true })) : [] };
       if (typeof r.plane === 'string' && PLANES.includes(r.plane)) row.plane = r.plane;
       results.push(row);
     }
@@ -733,11 +968,28 @@
       if (counts[r.outcome] !== undefined) counts[r.outcome]++;
     }
     const methodVersion = doc.method && Number.isInteger(doc.method.version) ? doc.method.version : 0;
-    const out = { estate: doc.estate, generatedUtc: doc.generatedUtc, methodVersion, results, counts };
-    if (doc.planes && typeof doc.planes === 'object') out.planes = doc.planes;
-    if (doc.designTrack && typeof doc.designTrack === 'object') out.designTrack = doc.designTrack;
-    if (Array.isArray(doc.designScopes)) out.designScopes = doc.designScopes;
-    if (Array.isArray(doc.constraintResults)) out.constraintResults = doc.constraintResults;
+    const out = { estate: estateVal, generatedUtc: utcVal, methodVersion, results, counts };
+    if (doc.planes !== undefined) {
+      if (!doc.planes || typeof doc.planes !== 'object' || Array.isArray(doc.planes)) return { assessment: null, error: 'The report planes summary is malformed.' };
+      const planesOut = {};
+      for (const [pk, pv] of Object.entries(doc.planes)) {
+        if (!PLANES.includes(pk) || !pv || typeof pv !== 'object' || Array.isArray(pv)) return { assessment: null, error: 'A control plane summary is invalid.' };
+        planesOut[pk] = pv;
+      }
+      out.planes = planesOut;
+    }
+    if (doc.designTrack !== undefined) {
+      if (!doc.designTrack || typeof doc.designTrack !== 'object' || Array.isArray(doc.designTrack)) return { assessment: null, error: 'The report designTrack summary is malformed.' };
+      out.designTrack = doc.designTrack;
+    }
+    if (doc.designScopes !== undefined) {
+      if (!Array.isArray(doc.designScopes) || doc.designScopes.some((s) => !s || typeof s !== 'object' || Array.isArray(s) || !SCOPE_ID_RE.test(String(s.scopeId || '')))) return { assessment: null, error: 'The report designScopes entries are malformed.' };
+      out.designScopes = doc.designScopes;
+    }
+    if (doc.constraintResults !== undefined) {
+      if (!Array.isArray(doc.constraintResults) || doc.constraintResults.some((c) => !c || typeof c !== 'object' || Array.isArray(c) || !SCOPE_ID_RE.test(String(c.scopeId || '')) || typeof c.ruleId !== 'string')) return { assessment: null, error: 'The report constraintResults entries are malformed.' };
+      out.constraintResults = doc.constraintResults;
+    }
     if (typeof doc.trackFingerprint === 'string' && HASH_RE.test(doc.trackFingerprint)) out.trackFingerprint = doc.trackFingerprint;
     if (typeof doc.provisional === 'boolean') out.provisional = doc.provisional;
     return { assessment: out, error: '' };
@@ -756,14 +1008,24 @@
   function startReview(assessment, prior) {
     const rank = (o) => OUTCOMES.indexOf(o);
     const earlier = {};
-    if (prior && prior.schema === 'avd-assessment-review/v1' && prior.estate === assessment.estate && Array.isArray(prior.decisions)) {
-      for (const d of prior.decisions) if (d && REASONS[d.disposition] && REASONS[d.disposition].includes(d.reason)) earlier[d.check] = d;
+    if (prior && typeof prior === 'object') {
+      assertSafeJsonStructure(prior, MAX_JSON_DEPTH);
+      const priorEstate = maskSensitiveText(String(prior.estate || ''), { preserveHashes: true });
+      if (prior.schema === 'avd-assessment-review/v1' && priorEstate === assessment.estate && Array.isArray(prior.decisions)) {
+        for (const d of prior.decisions) {
+          if (d && typeof d === 'object' && CHECK_RE.test(d.check || '') && OUTCOMES.includes(d.outcome) &&
+              typeof d.disposition === 'string' && Object.hasOwn(REASONS, d.disposition) &&
+              REASONS[d.disposition].includes(d.reason)) {
+            earlier[d.check] = d;
+          }
+        }
+      }
     }
     return assessment.results.slice().sort((a, b) => rank(a.outcome) - rank(b.outcome) || a.check.localeCompare(b.check)).map((r) => {
       const d = earlier[r.check];
       const row = { check: r.check, outcome: r.outcome, disposition: '', reason: '' };
       if (r.plane) row.plane = r.plane;
-      if (d && d.outcome === r.outcome) Object.assign(row, { disposition: d.disposition, reason: d.reason, carriedForward: true }, d.reviewBy ? { reviewBy: d.reviewBy } : {});
+      if (d && d.outcome === r.outcome) Object.assign(row, { disposition: d.disposition, reason: d.reason, carriedForward: true }, d.reviewBy && DATE_RE.test(d.reviewBy) ? { reviewBy: d.reviewBy } : {});
       return row;
     });
   }
@@ -778,7 +1040,7 @@
     const decisions = [];
     for (const r of rows || []) {
       if (!r.disposition) continue;
-      if (!REASONS[r.disposition] || !REASONS[r.disposition].includes(r.reason)) { errors.push(`${checkTitle(r.check)}: pick a reason for ${r.disposition}.`); continue; }
+      if (typeof r.disposition !== 'string' || !Object.hasOwn(REASONS, r.disposition) || !REASONS[r.disposition].includes(r.reason)) { errors.push(`${checkTitle(r.check)}: pick a reason for ${r.disposition}.`); continue; }
       const d = { check: r.check, outcome: r.outcome, disposition: r.disposition, reason: r.reason };
       if (r.reviewBy && r.disposition !== 'fix') {
         if (!DATE_RE.test(r.reviewBy)) { errors.push(`${checkTitle(r.check)}: review by must be a date.`); continue; }
@@ -915,7 +1177,7 @@
     if (plan.basis.landingZoneCommit) out.push(`Landing zone names come from avd-landing-zone at ${plan.basis.landingZoneCommit.slice(0, 7)} (bicep/main.bicep).`, '');
     if (!plan.items.length) out.push('_Nothing to change: every finding passed, or was accepted or deferred in the review._', '');
     if (plan.items.length) {
-      out.push('## Remediation architecture diagram', '', '```mermaid', 'flowchart LR', `  EST["Estate ${plan.estate} (${plan.items.length} planned)"]`);
+      out.push('## Remediation architecture diagram', '', '```mermaid', 'flowchart LR', `  EST["Estate ${mermaidEsc(plan.estate)} (${plan.items.length} planned)"]`);
       const byPlane = {};
       for (const it of plan.items) {
         const p = it.plane || 'azure';
@@ -926,10 +1188,10 @@
         const list = byPlane[p];
         if (!list || !list.length) continue;
         const pid = `PL_${p.replace(/[^a-z0-9]/gi, '_')}`;
-        out.push(`  EST --> ${pid}["${PLANE_LABELS[p] || p} (${list.length})"]`);
+        out.push(`  EST --> ${pid}["${mermaidEsc(PLANE_LABELS[p] || p)} (${list.length})"]`);
         for (const it of list) {
           const cid = `CHK_${it.order}`;
-          out.push(`  ${pid} --> ${cid}["#${it.order} ${it.check} (${it.outcome}, ${it.severity})"]`);
+          out.push(`  ${pid} --> ${cid}["#${it.order} ${mermaidEsc(it.check)} (${mermaidEsc(it.outcome)}, ${mermaidEsc(it.severity)})"]`);
         }
       }
       out.push('```', '');
@@ -1056,29 +1318,44 @@
     };
   }
 
+  function mermaidEsc(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/%%/g, ' ')
+      .replace(/[[\](){}"'`;|<>]/g, ' ')
+      .replace(/\bclick\b/gi, 'item')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function buildAsIsMermaid(assessment, answers) {
     const m = buildAsIsDiagramModel(assessment, answers);
     if (!m) return '';
+    const safeEstate = ESTATE_RE.test(m.estate || '') ? m.estate : 'est-00000000';
+    const safeRegions = (m.intakeContext.regions || []).filter((r) => REGION_RE.test(r)).map(mermaidEsc);
     const lines = [
       'flowchart LR',
-      `  subgraph INTAKE["Discovery & Context (${m.estate})"]`,
-      `    CTX_HUB["Network hub: ${m.intakeContext.existingHub}"]`,
-      `    CTX_ID["Identity lane: ${m.intakeContext.identityConstraints}"]`,
-      `    CTX_REG["Regions: ${m.intakeContext.regions.join(', ') || 'unspecified'}"]`,
+      `  subgraph INTAKE["Discovery & Context (${mermaidEsc(safeEstate)})"]`,
+      `    CTX_HUB["Network hub: ${mermaidEsc(m.intakeContext.existingHub)}"]`,
+      `    CTX_ID["Identity lane: ${mermaidEsc(m.intakeContext.identityConstraints)}"]`,
+      `    CTX_REG["Regions: ${safeRegions.join(', ') || 'unspecified'}"]`,
       '  end',
       '  subgraph PLANES["Control Planes (Assessment Outcomes)"]'
     ];
     for (const p of m.planes) {
       const pid = `CP_${p.id.replace(/[^a-z0-9]/gi, '_')}`;
       const scoreStr = p.scorePercent !== null ? ` ${p.scorePercent}%` : '';
-      lines.push(`    ${pid}["${p.label}${scoreStr}: ${p.counts.gap} gap, ${p.counts.warn} warn, ${p.counts.pass} pass"]`);
+      lines.push(`    ${pid}["${mermaidEsc(p.label)}${scoreStr}: ${p.counts.gap} gap, ${p.counts.warn} warn, ${p.counts.pass} pass"]`);
     }
     lines.push('  end');
     lines.push('  subgraph AZURE["Azure Estate Zones"]');
     for (const z of m.zones) {
       const zid = `ZN_${z.id}`;
-      const findings = z.topFindings.map((f) => `${f.check} (${f.outcome})`).join(', ') || 'all checks passing';
-      lines.push(`    ${zid}["${z.label} [${z.worst.toUpperCase()}]: ${findings}"]`);
+      const findings = z.topFindings
+        .filter((f) => CHECK_RE.test(f.check || '') && OUTCOMES.includes(f.outcome))
+        .map((f) => `${mermaidEsc(f.check)} (${mermaidEsc(f.outcome)})`)
+        .join(', ') || 'all checks passing';
+      lines.push(`    ${zid}["${mermaidEsc(z.label)} [${mermaidEsc(z.worst.toUpperCase())}]: ${findings}"]`);
     }
     lines.push('  end');
     lines.push('  CTX_ID --> CP_entra');
@@ -1161,13 +1438,22 @@
   // scripts print (subscription names, resource groups and resource names in ARM IDs, storage and key vault host
   // names). Nothing is sent: the page opens GitHub's new-issue form and the operator submits it.
   const REPORT_PATTERNS = [
+    { kind: 'secret', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
+    { kind: 'secret', re: /(?<pre>(?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)(?<value>"(?:\\.|[^"\r\n])*")/gi },
+    { kind: 'secret', re: /(?<pre>(?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)(?<value>'(?:\\.|[^'\r\n])*')/gi },
+    { kind: 'secret', re: /(?<![A-Za-z0-9_:-])(?<value>(?:[0-9a-f]{32}|[0-9a-f]{48,128}))(?![A-Za-z0-9_-])/gi },
     { kind: 'subscription', re: /(?<pre>Validating subscription: )(?<value>[^\n]+?)(?<post> \()/g },
     { kind: 'subscription', re: /(?<pre>subscription ')(?<value>[^'\n]+)(?<post>')/gi },
     { kind: 'subscription', re: /(?<pre>"subscriptionName"\s*:\s*")(?<value>[^"\n]+)(?<post>")/g },
+    { kind: 'tenant', re: /\b(?!contoso\.onmicrosoft\b)(?<value>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?<post>\.onmicrosoft\.(?:com|us))\b/gi },
+    { kind: 'domain', re: /\b(?<value>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:scloud|ic\.gov))\b/gi },
     { kind: 'group', re: /(?<pre>\/resourceGroups\/)(?<value>[^/\s'"?,;)]+)/gi },
     { kind: 'resource', re: /(?<pre>\/(?:hostpools|sessionhosts|applicationgroups|workspaces|scalingplans|virtualMachines|networkInterfaces|disks|virtualNetworks|subnets|privateEndpoints|storageAccounts|vaults|shares|galleries|images|automationAccounts)\/)(?<value>[^/\s'"?,;)]+)/gi },
     { kind: 'storage', re: /\b(?!privatelink\b)(?<value>[a-z0-9]{3,24})(?<post>\.(?:file|blob|queue|table|dfs|web)\.core\.(?:windows\.net|usgovcloudapi\.net))\b/g },
-    { kind: 'vault', re: /\b(?!privatelink\b)(?<value>[a-z0-9-]{3,24})(?<post>\.vault\.(?:azure\.net|usgovcloudapi\.net))\b/g }
+    { kind: 'vault', re: /\b(?!privatelink\b)(?<value>[a-z0-9-]{3,24})(?<post>\.vault\.(?:azure\.net|usgovcloudapi\.net))\b/g },
+    { kind: 'user', re: /(?<pre>\/Users\/)(?<value>(?!<)[A-Za-z0-9._-]+)/g },
+    { kind: 'ip', re: /\b(?<value>(?!(?:10|127|0)\.)(?!(?:172\.(?:1[6-9]|2\d|3[01]))\.)(?!192\.168\.)(?!169\.254\.)(?!100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)(?!168\.63\.129\.16\b)(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2})\b/g },
+    { kind: 'ip', re: /(?:(?<=^)|(?<=[^A-Za-z0-9:]))(?<value>(?!::1(?=$|[^A-Za-z0-9:]))(?:(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{0,4}|:(?::[0-9a-f]{1,4}){1,7})(?:\/\d{1,3})?)(?=$|[^A-Za-z0-9:])/gi }
   ];
   const REPORT_LABELS = { subscription: 'subscription name', group: 'resource group', resource: 'resource name', storage: 'storage account', vault: 'key vault' };
 
@@ -1225,17 +1511,281 @@
   const scriptsIn = (command) => engine.runin.scriptsIn(command, SCRIPTS);
   const support = (command, runIn) => engine.runin.support(command, runIn, PLATFORMS, SCRIPTS);
 
+  // ---- Portal local state export/import (avdcs-portal-state/v1, M1/H13) --------------------------------
+  const PORTAL_STEPS = ['collect', 'regions', 'network', 'hours', 'people', 'analyze', 'review', 'plan'];
+  const PORTAL_SETTINGS_KEYS = new Set(['subscriptions', 'validationSubscription', 'resourceGroup', 'planes', 'cloud']);
+  const PORTAL_STATELINE_KEYS = new Set(['stage', 'status', 'context', 'counts', 'coverage']);
+  const PORTAL_ANSWERS_KEYS = new Set([
+    'estate', 'answeredOn', 'residencyRequired', 'residencyRegions', 'preferredRegions',
+    'existingHub', 'identityConstraints', 'start', 'end', 'timeZone', 'days', 'cloud',
+    'reportedSymptoms', 'userNetworks', 'userSentiment', 'm365PlaneScope',
+    'powerPlatformPlaneScope', 'complianceProfile', 'licenseTier', 'licenseSku',
+    'infraPosture', 'thirdPartySubstitutes', 'isolationClass', 'availabilityClass', 'legacyAuthRequired'
+  ]);
+  const PORTAL_NOTES_KEYS = new Set(['residency', 'network', 'identity', 'hours', 'users', 'other']);
+  const PORTAL_REVIEW_KEYS = new Set(['assessment', 'sha256', 'rows', 'notes', 'built', 'file', 'prior', 'reviewedOn', 'reviewSha']);
+  const PORTAL_REVIEW_ROW_KEYS = new Set(['check', 'outcome', 'disposition', 'reason', 'plane', 'parentPlane', 'carriedForward', 'reviewBy']);
+  const PORTAL_ASSESSMENT_KEYS = new Set(['estate', 'generatedUtc', 'methodVersion', 'results', 'counts', 'planes', 'designTrack', 'designScopes', 'constraintResults', 'trackFingerprint', 'provisional']);
+  const PORTAL_ASSESSMENT_RES_KEYS = new Set(['check', 'outcome', 'subjects', 'facts', 'plane']);
+  const PORTAL_PLAN_KEYS = new Set(['built', 'plannedOn', 'key']);
+  const PORTAL_ROOT_KEYS = new Set(['$schema', 'schemaVersion', 'exportedUtc', 'step', 'settings', 'collect', 'facts', 'analyze', 'answers', 'notes', 'intakeBuilt', 'review', 'plan']);
+  const RAW_SECRET_KEY_RE = /^(?:raw)?paste|collectpaste|analyzepaste|secret|token|password|passwd|pwd|apikey|api_key|privatekey$/i;
+
+  function redactStr(v, redactMod, opts) {
+    const masked = maskSensitiveText(String(v === undefined || v === null ? '' : v), { preserveHashes: true });
+    if (redactMod && typeof redactMod.redact === 'function') return redactMod.redact(masked, opts || {}).text;
+    return masked;
+  }
+
+  function hasRawSecretText(text) {
+    const s = String(text || '');
+    return /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}|(?:AccountKey|SharedAccessKey)=|[?&]sig=/i.test(s);
+  }
+
+  function cleanStateLine(sl) {
+    if (!sl || typeof sl !== 'object' || Array.isArray(sl)) return null;
+    if (!STAGES.includes(sl.stage) || !STATUSES.includes(sl.status)) return null;
+    return {
+      stage: sl.stage,
+      status: sl.status,
+      context: sl.context && typeof sl.context === 'object' && !Array.isArray(sl.context) ? sl.context : {},
+      counts: sl.counts && typeof sl.counts === 'object' && !Array.isArray(sl.counts) ? sl.counts : {},
+      coverage: sl.coverage && typeof sl.coverage === 'object' && !Array.isArray(sl.coverage) ? sl.coverage : {}
+    };
+  }
+
+  function exportPortalState(rawState, opts) {
+    const s = rawState && typeof rawState === 'object' ? rawState : {};
+    const o = opts || {};
+    const redactMod = o.redact || null;
+    const redOpts = reportOptions(s.settings, o.extraTerms);
+    const step = PORTAL_STEPS.includes(s.step) ? s.step : 'collect';
+
+    const rawSet = s.settings && typeof s.settings === 'object' && !Array.isArray(s.settings) ? s.settings : {};
+    const settings = {};
+    if (typeof rawSet.subscriptions === 'string') settings.subscriptions = redactStr(rawSet.subscriptions, redactMod, redOpts);
+    if (typeof rawSet.validationSubscription === 'string') settings.validationSubscription = redactStr(rawSet.validationSubscription, redactMod, redOpts);
+    if (typeof rawSet.resourceGroup === 'string') settings.resourceGroup = redactStr(rawSet.resourceGroup, redactMod, redOpts);
+    if (Array.isArray(rawSet.planes)) settings.planes = PLANES.filter((p) => rawSet.planes.includes(p));
+    if (CLOUDS.includes(rawSet.cloud)) settings.cloud = rawSet.cloud;
+
+    const rawAns = s.answers && typeof s.answers === 'object' && !Array.isArray(s.answers) ? s.answers : {};
+    const answersOut = {};
+    for (const k of PORTAL_ANSWERS_KEYS) {
+      if (rawAns[k] === undefined) continue;
+      if (typeof rawAns[k] === 'string') answersOut[k] = redactStr(rawAns[k], redactMod, redOpts);
+      else if (typeof rawAns[k] === 'boolean' || Array.isArray(rawAns[k]) || (rawAns[k] && typeof rawAns[k] === 'object')) answersOut[k] = rawAns[k];
+    }
+
+    const rawNotes = s.notes && typeof s.notes === 'object' && !Array.isArray(s.notes) ? s.notes : {};
+    const notesOut = {};
+    for (const k of PORTAL_NOTES_KEYS) {
+      if (typeof rawNotes[k] === 'string' && rawNotes[k].length) notesOut[k] = redactStr(rawNotes[k], redactMod, redOpts);
+    }
+
+    const out = {
+      schemaVersion: 'avdcs-portal-state/v1',
+      exportedUtc: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      step,
+      settings,
+      collect: cleanStateLine(s.collect),
+      facts: cleanStateLine(s.facts),
+      analyze: cleanStateLine(s.analyze),
+      answers: answersOut,
+      notes: notesOut,
+      intakeBuilt: Boolean(s.intakeBuilt)
+    };
+
+    if (s.review && typeof s.review === 'object' && !Array.isArray(s.review)) {
+      const rr = s.review;
+      const revNotes = {};
+      if (rr.notes && typeof rr.notes === 'object' && !Array.isArray(rr.notes)) {
+        for (const [ck, nv] of Object.entries(rr.notes)) {
+          if (CHECK_RE.test(ck) && typeof nv === 'string') revNotes[ck] = redactStr(nv, redactMod, redOpts);
+        }
+      }
+      const rows = Array.isArray(rr.rows) ? rr.rows.filter((r) => r && CHECK_RE.test(r.check || '') && OUTCOMES.includes(r.outcome)).map((r) => {
+        const copy = { check: r.check, outcome: r.outcome, disposition: typeof r.disposition === 'string' ? r.disposition : '', reason: typeof r.reason === 'string' ? r.reason : '' };
+        if (PLANES.includes(r.plane)) copy.plane = r.plane;
+        if (PLANES.includes(r.parentPlane)) copy.parentPlane = r.parentPlane;
+        if (typeof r.carriedForward === 'boolean') copy.carriedForward = r.carriedForward;
+        if (typeof r.reviewBy === 'string' && DATE_RE.test(r.reviewBy)) copy.reviewBy = r.reviewBy;
+        return copy;
+      }) : [];
+      out.review = {
+        assessment: rr.assessment || null,
+        sha256: typeof rr.sha256 === 'string' && /^[0-9a-f]{64}$/.test(rr.sha256) ? rr.sha256 : '',
+        rows,
+        notes: revNotes,
+        built: Boolean(rr.built),
+        file: typeof rr.file === 'string' ? redactStr(rr.file, redactMod, redOpts) : '',
+        prior: typeof rr.prior === 'string' ? redactStr(rr.prior, redactMod, redOpts) : '',
+        reviewedOn: typeof rr.reviewedOn === 'string' ? rr.reviewedOn : '',
+        reviewSha: typeof rr.reviewSha === 'string' && /^[0-9a-f]{64}$/.test(rr.reviewSha) ? rr.reviewSha : ''
+      };
+    }
+
+    if (s.plan && typeof s.plan === 'object' && !Array.isArray(s.plan)) {
+      out.plan = {
+        built: Boolean(s.plan.built),
+        plannedOn: typeof s.plan.plannedOn === 'string' ? s.plan.plannedOn : '',
+        key: typeof s.plan.key === 'string' ? s.plan.key : ''
+      };
+    }
+
+    const serialized = JSON.stringify(out, null, 2) + '\n';
+    if (utf8ByteLength(serialized) > PORTAL_STATE_MAX_BYTES) {
+      throw new Error(`Exported portal state exceeds ${PORTAL_STATE_MAX_BYTES} bytes.`);
+    }
+    return { state: out, json: serialized };
+  }
+
+  function rejectUnknownKeys(obj, allowedSet, label) {
+    for (const k of Object.getOwnPropertyNames(obj)) {
+      if (RAW_SECRET_KEY_RE.test(k)) return `${label} cannot retain raw paste or secret field "${k}".`;
+      if (!allowedSet.has(k)) return `${label} contains unsupported property "${k}".`;
+    }
+    return '';
+  }
+
+  function checkNoRawSecretsDeep(val) {
+    const stack = [val];
+    while (stack.length) {
+      const cur = stack.pop();
+      if (typeof cur === 'string') {
+        if (hasRawSecretText(cur)) return 'Portal state contains unredacted secret or token material.';
+      } else if (Array.isArray(cur)) {
+        for (let i = 0; i < cur.length; i++) stack.push(cur[i]);
+      } else if (cur && typeof cur === 'object') {
+        for (const k of Object.getOwnPropertyNames(cur)) {
+          if (RAW_SECRET_KEY_RE.test(k)) return `Portal state cannot retain raw paste or secret field "${k}".`;
+          stack.push(cur[k]);
+        }
+      }
+    }
+    return '';
+  }
+
+  function importPortalState(input) {
+    let doc;
+    try {
+      if (typeof input === 'string') doc = parseSafeJson(input, PORTAL_STATE_MAX_BYTES);
+      else if (input instanceof Uint8Array || input instanceof ArrayBuffer) {
+        const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
+        if (bytes.byteLength > PORTAL_STATE_MAX_BYTES) return { state: null, error: `Portal state exceeds ${PORTAL_STATE_MAX_BYTES} bytes.` };
+        doc = parseSafeJson(new TextDecoder().decode(bytes), PORTAL_STATE_MAX_BYTES);
+      } else if (input && typeof input === 'object' && !Array.isArray(input)) {
+        const serialized = JSON.stringify(input);
+        if (utf8ByteLength(serialized) > PORTAL_STATE_MAX_BYTES) return { state: null, error: `Portal state exceeds ${PORTAL_STATE_MAX_BYTES} bytes.` };
+        doc = assertSafeJsonStructure(input, MAX_JSON_DEPTH);
+      } else {
+        return { state: null, error: 'Portal state must be a JSON object.' };
+      }
+    } catch (e) {
+      return { state: null, error: e && e.message ? e.message : 'Portal state JSON is invalid.' };
+    }
+
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { state: null, error: 'Portal state must be a JSON object.' };
+    if (doc.schemaVersion !== 'avdcs-portal-state/v1') return { state: null, error: 'Portal state schemaVersion must be avdcs-portal-state/v1.' };
+
+    let err = rejectUnknownKeys(doc, PORTAL_ROOT_KEYS, 'Portal state');
+    if (err) return { state: null, error: err };
+    if (!PORTAL_STEPS.includes(doc.step)) return { state: null, error: 'Portal state has an invalid step.' };
+    if (typeof doc.intakeBuilt !== 'boolean') return { state: null, error: 'Portal state intakeBuilt must be boolean.' };
+    if (!doc.settings || typeof doc.settings !== 'object' || Array.isArray(doc.settings)) return { state: null, error: 'Portal state requires a settings object.' };
+    err = rejectUnknownKeys(doc.settings, PORTAL_SETTINGS_KEYS, 'settings');
+    if (err) return { state: null, error: err };
+    if (!doc.answers || typeof doc.answers !== 'object' || Array.isArray(doc.answers)) return { state: null, error: 'Portal state requires an answers object.' };
+    err = rejectUnknownKeys(doc.answers, PORTAL_ANSWERS_KEYS, 'answers');
+    if (err) return { state: null, error: err };
+    if (!doc.notes || typeof doc.notes !== 'object' || Array.isArray(doc.notes)) return { state: null, error: 'Portal state requires a notes object.' };
+    err = rejectUnknownKeys(doc.notes, PORTAL_NOTES_KEYS, 'notes');
+    if (err) return { state: null, error: err };
+
+    for (const sk of ['collect', 'facts', 'analyze']) {
+      if (doc[sk] !== undefined && doc[sk] !== null) {
+        if (typeof doc[sk] !== 'object' || Array.isArray(doc[sk])) return { state: null, error: `${sk} must be an object or null.` };
+        err = rejectUnknownKeys(doc[sk], PORTAL_STATELINE_KEYS, sk);
+        if (err) return { state: null, error: err };
+        if (!STAGES.includes(doc[sk].stage) || !STATUSES.includes(doc[sk].status)) return { state: null, error: `${sk} has invalid stage or status.` };
+      }
+    }
+
+    if (doc.review !== undefined && doc.review !== null) {
+      if (typeof doc.review !== 'object' || Array.isArray(doc.review)) return { state: null, error: 'review must be an object or null.' };
+      err = rejectUnknownKeys(doc.review, PORTAL_REVIEW_KEYS, 'review');
+      if (err) return { state: null, error: err };
+      if (doc.review.assessment !== undefined && doc.review.assessment !== null) {
+        if (typeof doc.review.assessment !== 'object' || Array.isArray(doc.review.assessment)) return { state: null, error: 'review.assessment must be an object or null.' };
+        err = rejectUnknownKeys(doc.review.assessment, PORTAL_ASSESSMENT_KEYS, 'review.assessment');
+        if (err) return { state: null, error: err };
+        if (Array.isArray(doc.review.assessment.results)) {
+          for (const res of doc.review.assessment.results) {
+            if (!res || typeof res !== 'object' || Array.isArray(res)) return { state: null, error: 'review.assessment.results entry must be an object.' };
+            err = rejectUnknownKeys(res, PORTAL_ASSESSMENT_RES_KEYS, 'review.assessment.results[]');
+            if (err) return { state: null, error: err };
+          }
+        }
+      }
+      if (doc.review.rows !== undefined) {
+        if (!Array.isArray(doc.review.rows)) return { state: null, error: 'review.rows must be an array.' };
+        for (const row of doc.review.rows) {
+          if (!row || typeof row !== 'object' || Array.isArray(row)) return { state: null, error: 'review.rows entry must be an object.' };
+          err = rejectUnknownKeys(row, PORTAL_REVIEW_ROW_KEYS, 'review.rows[]');
+          if (err) return { state: null, error: err };
+          if (row.disposition && (!Object.hasOwn(REASONS, row.disposition) || (row.reason && !REASONS[row.disposition].includes(row.reason)))) {
+            return { state: null, error: 'review.rows contains an invalid disposition or reason.' };
+          }
+        }
+      }
+      if (doc.review.notes !== undefined) {
+        if (!doc.review.notes || typeof doc.review.notes !== 'object' || Array.isArray(doc.review.notes)) return { state: null, error: 'review.notes must be an object.' };
+        for (const nk of Object.getOwnPropertyNames(doc.review.notes)) {
+          if (!CHECK_RE.test(nk) || typeof doc.review.notes[nk] !== 'string') return { state: null, error: `review.notes has invalid check key "${nk}".` };
+        }
+      }
+    }
+
+    if (doc.plan !== undefined && doc.plan !== null) {
+      if (typeof doc.plan !== 'object' || Array.isArray(doc.plan)) return { state: null, error: 'plan must be an object or null.' };
+      err = rejectUnknownKeys(doc.plan, PORTAL_PLAN_KEYS, 'plan');
+      if (err) return { state: null, error: err };
+    }
+
+    err = checkNoRawSecretsDeep(doc);
+    if (err) return { state: null, error: err };
+
+    return {
+      state: {
+        step: doc.step,
+        settings: doc.settings,
+        collect: doc.collect || null,
+        facts: doc.facts || null,
+        analyze: doc.analyze || null,
+        answers: doc.answers,
+        notes: doc.notes,
+        intakeBuilt: doc.intakeBuilt,
+        ...(doc.review ? { review: doc.review } : {}),
+        ...(doc.plan ? { plan: doc.plan } : {})
+      },
+      error: ''
+    };
+  }
+
   return {
     STAGES, PLANES, PLANE_LABELS, PLANE_SCOPES, CLOUDS, COMPLIANCE_PROFILES, HUBS, IDENTITY, DAYS, TOPICS,
+    APPROVED_REPOS, PORTAL_STATE_MAX_BYTES, STATUS_MAX_BYTES, MAX_JSON_DEPTH,
     LINECHECK_SYMPTOMS, LINECHECK_SYMPTOM_MAP, REPORTED_SYMPTOMS, NETWORK_KINDS, SAMPLE_BANDS,
     sampleBand, parseLinecheckExport, summarizeLinecheckExports, correlateSentimentWithAssessment,
     parseStateLines, latestStates, summarizeCollect, summarizeAnalyze,
+    maskSensitiveText, parseSafeJson, assertSafeJsonStructure,
     setSource, repoWebUrl, psQuote, nameList, planeArg, collectCommand, analyzeCommand, readerCommand,
     regionList, buildIntake, intakeCommand, notesMarkdown,
-    REASONS, REASON_LABELS, sha256Hex, parseAssessment, checkTitle, startReview, buildReview, reviewCommand,
+    REASONS, REASON_LABELS, sha256PureHex, sha256Hex, parseAssessment, checkTitle, startReview, buildReview, reviewCommand,
     reviewText, titleOf, buildPlan, planMarkdown, planCommand, CODE_SHORT, skippedWhy,
     buildAsIsDiagramModel, buildAsIsMermaid, buildAsIsDrawio, buildAsIsSvg,
     reportOptions, buildReport, reportSummary,
+    exportPortalState, importPortalState,
     PLATFORMS, PLACES, validRunIn, isDefaultRunIn, scriptsIn, support, forRunIn
   };
 });

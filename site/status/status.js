@@ -1,57 +1,109 @@
 /* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. */
-(function () {
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else {
+    var api = factory();
+    if (typeof window !== 'undefined') window.AvdStatus = api;
+  }
+})(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
+
+  var STATUS_MAX_BYTES = 2097152;
+  var MAX_JSON_DEPTH = 32;
+  var PROTO_KEYS = ['__proto__', 'constructor', 'prototype'];
+  var PLANES = ['azure', 'entra', 'intune', 'm365', 'power-platform'];
+  var BUNDLE_KEYS = ['$schema', 'schema', 'schemaVersion', 'estate', 'generatedUtc', 'facts', 'assessment', 'benchmark'];
 
   var SANDBOX_C11_FIXTURE = {
     schema: 'avd-current-state-facts/v1',
     estate: 'est-7f8a9b0c',
     generatedUtc: '2026-11-09T17:30:00Z',
+    producer: { name: 'avd_current_state_facts.ps1', version: '1.2.0' },
+    sources: [{ kind: 'collector', generatedUtc: '2026-11-09T17:25:00Z', manifestSha256: '0000000000000000000000000000000000000000000000000000000000000000' }],
     subscriptions: [
       {
-        id: 'sub-01',
+        id: 'sub-0a1b2c3d',
+        collectedUtc: '2026-11-09T17:25:00Z',
+        regions: ['eastus2'],
+        counts: { hostPools: 2, sessionHosts: 3 },
         hostPools: [
           {
-            id: 'hp-sandbox-01',
+            id: 'hp-a1b2c3d4',
+            region: 'eastus2',
             type: 'Pooled',
-            loadBalancerType: 'BreadthFirst',
+            loadBalancer: 'BreadthFirst',
             maxSessionLimit: 8,
             startVmOnConnect: true,
-            activeSessions: 0,
-            sessionHosts: { total: 2, available: 2, zones: ['1', '2'], edrMissing: 0, backupProtected: 0 }
+            scalingPlan: { method: 'power-management' },
+            sessionHosts: { total: 2, status: { Available: 2 }, sessions: 0, zones: 2, edrMissing: 0, backupProtected: 0 }
           },
           {
-            id: 'hp-sandbox-02',
+            id: 'hp-b2c3d4e5',
+            region: 'eastus2',
             type: 'Personal',
-            loadBalancerType: 'Persistent',
+            loadBalancer: 'Persistent',
             maxSessionLimit: 1,
             startVmOnConnect: true,
-            activeSessions: 0,
-            sessionHosts: { total: 1, available: 1, zones: ['1'], edrMissing: 0, replicated: 1 }
+            scalingPlan: { method: 'power-management' },
+            sessionHosts: { total: 1, status: { Available: 1 }, sessions: 0, zones: 1, edrMissing: 0, replicated: 1 }
           }
-        ]
+        ],
+        virtualMachines: { total: 3 },
+        storageAccounts: [],
+        network: {},
+        keyVaults: {},
+        logAnalytics: {},
+        policy: {},
+        roleAssignments: {}
       }
     ],
-    entra: { conditionalAccessPolicies: 3, mfaEnforced: true, dynamicGroups: 2 },
-    intune: { enrolledHosts: 3, compliantHosts: 3, settingsCatalogPolicies: 5 },
-    m365: { fslogixShares: 1, privateEndpoints: 1, teamsMediaOptimized: true },
-    powerPlatform: { environments: 1, flows: 2, orphanedFlows: 0 }
+    entra: {
+      userGroupsAssigned: 2,
+      dynamicHostGroups: 2,
+      caPoliciesTargetingAvd: { avd: 3 },
+      caAvdRequiresMfa: 'enforced',
+      caAvdRequiresCompliantDevice: 'enforced',
+      caAvdSignInFrequencyConfigured: true,
+      caAvdBreakGlassExcluded: true
+    },
+    intune: {
+      noPolicyMeansNoncompliant: true,
+      mdmAutoEnrollmentScope: 'all',
+      multiSessionCatalogProfiles: 5,
+      fslogixProfileConfigured: true,
+      rdpShortpathConfigured: true
+    },
+    m365: {
+      oneDriveSilentConfigEnabled: true,
+      oneDriveKfmState: 'enforced',
+      m365AppsSharedComputerActivation: true,
+      teamsMediaOptimizationState: 'enabled'
+    },
+    powerPlatform: {
+      dedicatedEnvironments: 1,
+      dlpPoliciesCoveringAvdEnv: 2,
+      dlpDefaultGroupClassification: 'Blocked',
+      avdDay2SolutionsDeployed: 1
+    },
+    validations: [],
+    redactedValues: 0
   };
 
   var SANDBOX_C21_FIXTURE = {
-    schema: 'avd-assessment/v1',
+    schema: 'avd-assessment/v2',
     estate: 'est-7f8a9b0c',
     generatedUtc: '2026-11-09T17:30:05Z',
     method: { version: 8, commit: 'cbbeca7f1040862582d91e96b51003ecbc5cab25', factRegister: 8 },
     results: [
-      { check: 'asm-personal-start-vm-on-connect', outcome: 'pass', facts: ['c11.hostPool.type', 'c11.hostPool.startVmOnConnect'] },
-      { check: 'asm-profile-storage-private-endpoint', outcome: 'pass', facts: ['c11.storage.privateEndpoint'] },
-      { check: 'asm-hosts-no-public-rdp', outcome: 'pass', facts: ['c11.network.hostPublicRdp'] },
-      { check: 'asm-hosts-edr-present', outcome: 'pass', facts: ['c11.hostPool.sessionHosts.edrMissing'] },
-      { check: 'asm-hosts-zone-spread', outcome: 'warn', facts: ['c11.hostPool.sessionHosts.zones'] },
-      { check: 'asm-entra-ca-mfa', outcome: 'pass', facts: ['c11.entra.conditionalAccess'] },
-      { check: 'asm-intune-compliance', outcome: 'pass', facts: ['c11.intune.deviceCompliance'] },
-      { check: 'asm-m365-fslogix-zrs', outcome: 'warn', facts: ['c11.m365.fslogixStorageSku'] },
-      { check: 'asm-power-platform-dlp', outcome: 'pass', facts: ['c11.powerPlatform.dlpPolicies'] }
+      { check: 'asm-personal-start-vm-on-connect', plane: 'azure', outcome: 'pass', facts: ['c11.hostPool.type', 'c11.hostPool.startVmOnConnect'] },
+      { check: 'asm-profile-storage-private-endpoint', plane: 'azure', outcome: 'pass', facts: ['c11.storage.privateEndpoint'] },
+      { check: 'asm-hosts-no-public-rdp', plane: 'azure', outcome: 'pass', facts: ['c11.network.hostPublicRdp'] },
+      { check: 'asm-hosts-edr-present', plane: 'intune', outcome: 'pass', facts: ['c11.hostPool.sessionHosts.edrMissing'] },
+      { check: 'asm-hosts-zone-spread', plane: 'azure', outcome: 'warn', facts: ['c11.hostPool.sessionHosts.zones'] },
+      { check: 'asm-entra-ca-mfa', plane: 'entra', outcome: 'pass', facts: ['c11.entra.conditionalAccess'] },
+      { check: 'asm-intune-compliance', plane: 'intune', outcome: 'pass', facts: ['c11.intune.deviceCompliance'] },
+      { check: 'asm-m365-fslogix-zrs', plane: 'm365', outcome: 'warn', facts: ['c11.m365.fslogixStorageSku'] },
+      { check: 'asm-power-platform-dlp', plane: 'power-platform', outcome: 'pass', facts: ['c11.powerPlatform.dlpPolicies'] }
     ],
     pillars: [
       { pillar: 'reliability', checks: 4, assessed: 4, score: 0.86, coverage: 1 },
@@ -73,7 +125,7 @@
         { label: 'Overall Posture', badge: 'PASS', badgeClass: 'pass', val: '89%', sub: '38 pass / 3 warn / 0 fail' },
         { label: 'Session Hosts', badge: 'READY', badgeClass: 'pass', val: '24 / 24', sub: '3 pools (168 active sessions)' },
         { label: 'Config Drift', badge: 'CLEAN', badgeClass: 'pass', val: '0 drifted', sub: 'Matches pinned Bicep & Graph' },
-        { label: 'Meter Audit', badge: 'GUARDED', badgeClass: 'pass', val: '$0 unapproved', sub: 'Scaling plans active on all pools' }
+        { label: 'Meter Audit', badge: 'SCALED', badgeClass: 'pass', val: '24 / 24', sub: 'Scaling plans active on all pools' }
       ],
       planes: [
         { name: 'Azure Infrastructure', repo: 'avd-azure', status: 'PASS', badgeClass: 'pass', score: '94%', rows: [['Host pools', '3 pools'], ['Zone redundancy', 'Zones 1, 2, 3'], ['Private Link', 'Enabled (storage + kv)']] },
@@ -192,6 +244,41 @@
     }
   };
 
+  function utf8ByteLength(text) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(String(text)).length;
+    return unescape(encodeURIComponent(String(text))).length;
+  }
+
+  function assertSafeJsonStructure(value, maxDepth) {
+    var limit = typeof maxDepth === 'number' && maxDepth > 0 ? maxDepth : MAX_JSON_DEPTH;
+    var stack = [{ node: value, depth: 0 }];
+    while (stack.length) {
+      var cur = stack.pop();
+      var node = cur.node;
+      if (node === null || typeof node !== 'object') continue;
+      if (cur.depth > limit) throw new Error('JSON nesting depth exceeds ' + limit + '.');
+      if (Array.isArray(node)) {
+        for (var i = 0; i < node.length; i += 1) stack.push({ node: node[i], depth: cur.depth + 1 });
+        continue;
+      }
+      var keys = Object.getOwnPropertyNames(node);
+      for (var j = 0; j < keys.length; j += 1) {
+        var k = keys[j];
+        if (PROTO_KEYS.indexOf(k) >= 0) throw new Error('Forbidden prototype key "' + k + '" in JSON.');
+        stack.push({ node: node[k], depth: cur.depth + 1 });
+      }
+    }
+    return value;
+  }
+
+  function parseSafeJson(text, maxBytes) {
+    var raw = String(text === undefined || text === null ? '' : text);
+    var limit = typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : STATUS_MAX_BYTES;
+    if (utf8ByteLength(raw) > limit) throw new Error('JSON file exceeds the 2 MB limit.');
+    var parsed = JSON.parse(raw);
+    return assertSafeJsonStructure(parsed, MAX_JSON_DEPTH);
+  }
+
   function widthBucket(pctNum) {
     var buckets = [100, 96, 92, 88, 86, 84, 82, 78, 74, 70, 64, 58, 48];
     for (var i = 0; i < buckets.length; i += 1) {
@@ -200,9 +287,27 @@
     return 'w-48';
   }
 
+  function numOrNull(v) {
+    return typeof v === 'number' && isFinite(v) ? v : null;
+  }
+
+  function countMapSum(map) {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return null;
+    var sum = 0;
+    var keys = Object.keys(map);
+    for (var i = 0; i < keys.length; i += 1) {
+      var val = map[keys[i]];
+      if (typeof val === 'number' && isFinite(val)) sum += val;
+    }
+    return sum;
+  }
+
   function classifyPlaneFromCheck(checkItem) {
-    var facts = Array.isArray(checkItem.facts) ? checkItem.facts.join(' ') : '';
-    var id = String(checkItem.check || checkItem.id || '').toLowerCase();
+    if (checkItem && typeof checkItem.plane === 'string' && PLANES.indexOf(checkItem.plane) >= 0) {
+      return checkItem.plane;
+    }
+    var facts = Array.isArray(checkItem && checkItem.facts) ? checkItem.facts.join(' ') : '';
+    var id = String((checkItem && (checkItem.check || checkItem.id)) || '').toLowerCase();
     if (facts.indexOf('c11.entra.') >= 0 || id.indexOf('entra') >= 0 || id.indexOf('-ca-') >= 0) return 'entra';
     if (facts.indexOf('c11.intune.') >= 0 || id.indexOf('intune') >= 0 || id.indexOf('edr') >= 0) return 'intune';
     if (facts.indexOf('c11.m365.') >= 0 || facts.indexOf('c11.storage.') >= 0 || id.indexOf('profile') >= 0 || id.indexOf('fslogix') >= 0) return 'm365';
@@ -210,67 +315,138 @@
     return 'azure';
   }
 
-  function buildDashboardFromContracts(c11, c21, c25, label) {
-    var data = JSON.parse(JSON.stringify(PRESETS.healthy));
-    var estateId = (c11 && c11.estate) || (c21 && c21.estate) || 'est-custom';
-    var ts = (c21 && c21.generatedUtc) || (c11 && c11.generatedUtc) || 'local browser';
-    var methodVer = (c21 && c21.method && c21.method.version) ? ('v' + c21.method.version) : 'v8';
+  function deriveMeterAudit(c11, pools, availHosts, totalHosts, activeSessions) {
+    if (!c11) {
+      return { label: 'Meter Audit', badge: 'NOT LOADED', badgeClass: 'neutral', val: 'Not loaded', sub: 'Load C11 facts JSON' };
+    }
+    if (!pools.length) {
+      return { label: 'Meter Audit', badge: 'UNKNOWN', badgeClass: 'neutral', val: 'Not assessed', sub: 'No host pools in C11 snapshot' };
+    }
+    var hasScalingField = false;
+    var unscaledCount = 0;
+    var scaledCount = 0;
+    for (var i = 0; i < pools.length; i += 1) {
+      var sp = pools[i] && pools[i].scalingPlan;
+      if (sp && typeof sp.method === 'string') {
+        hasScalingField = true;
+        if (sp.method === 'none') unscaledCount += 1;
+        else if (sp.method === 'power-management' || sp.method === 'dynamic') scaledCount += 1;
+      }
+    }
+    if (!hasScalingField) {
+      return { label: 'Meter Audit', badge: 'UNKNOWN', badgeClass: 'neutral', val: 'Not assessed', sub: 'C11 scalingPlan field not present' };
+    }
+    if (unscaledCount > 0) {
+      return {
+        label: 'Meter Audit',
+        badge: availHosts > 0 && activeSessions === 0 ? 'IDLE CHECK' : 'UNSCALED',
+        badgeClass: 'warn',
+        val: availHosts + ' / ' + totalHosts + ' running',
+        sub: unscaledCount + ' pool(s) with scalingPlan none'
+      };
+    }
+    if (availHosts > 0 && activeSessions === 0) {
+      return {
+        label: 'Meter Audit',
+        badge: 'IDLE CHECK',
+        badgeClass: 'warn',
+        val: availHosts + ' / ' + totalHosts + ' running',
+        sub: '0 active sessions; ' + scaledCount + ' pool(s) scaled'
+      };
+    }
+    return {
+      label: 'Meter Audit',
+      badge: 'SCALED',
+      badgeClass: 'pass',
+      val: availHosts + ' / ' + totalHosts + ' hosts',
+      sub: 'Scaling plans verified on ' + scaledCount + ' pool(s)'
+    };
+  }
 
-    data.env = 'estate: ' + estateId + (label ? ' (' + label + ')' : '');
-    data.collected = 'collected: ' + ts;
-    data.method = 'method: ' + methodVer + ' (C11+C21)';
+  function buildDashboardFromContracts(c11, c21, c25, label) {
+    var hasC11 = Boolean(c11 && typeof c11 === 'object');
+    var hasC21 = Boolean(c21 && typeof c21 === 'object');
+    var hasC25 = Boolean(c25 && typeof c25 === 'object');
+
+    var estateId = (hasC11 && c11.estate) || (hasC21 && c21.estate) || 'Not loaded';
+    var ts = (hasC21 && c21.generatedUtc) || (hasC11 && c11.generatedUtc) || 'Not loaded';
+    var methodVer = (hasC21 && c21.method && c21.method.version !== undefined) ? ('v' + c21.method.version) : 'Not loaded';
+    var loadedTags = [];
+    if (hasC11) loadedTags.push('C11');
+    if (hasC21) loadedTags.push('C21');
+    if (hasC25) loadedTags.push('C25');
+
+    var envText = 'estate: ' + estateId + (label ? ' (' + label + ')' : '');
+    var collectedText = 'collected: ' + ts;
+    var methodText = loadedTags.length ? ('method: ' + methodVer + ' (' + loadedTags.join('+') + ')') : 'method: Not loaded';
 
     var pools = [];
-    if (c11 && Array.isArray(c11.subscriptions)) {
+    if (hasC11 && Array.isArray(c11.subscriptions)) {
       c11.subscriptions.forEach(function (sub) {
-        (sub.hostPools || []).forEach(function (hp) {
-          pools.push(hp);
-        });
+        (sub.hostPools || []).forEach(function (hp) { pools.push(hp); });
       });
-    } else if (c11 && Array.isArray(c11.hostPools)) {
+    } else if (hasC11 && Array.isArray(c11.hostPools)) {
       pools = c11.hostPools;
     }
 
     var totalHosts = 0;
     var availHosts = 0;
     var activeSessions = 0;
-    if (pools.length > 0) {
-      data.pools = pools.map(function (hp, idx) {
+    var poolRows = [];
+    if (!hasC11) {
+      poolRows = [{ id: '-', type: 'Not loaded', hosts: 'Not loaded', sessions: 'Not loaded', posture: 'Load C11 facts JSON' }];
+    } else if (pools.length === 0) {
+      poolRows = [{ id: 'None', type: '0 host pools', hosts: '0 / 0 available', sessions: '0 active', posture: 'No host pools in C11' }];
+    } else {
+      poolRows = pools.map(function (hp, idx) {
         var sh = hp.sessionHosts || {};
-        var shStatus = sh.byStatus || sh.status || {};
-        var t = Number(sh.total || 0);
-        var a = Number(sh.available !== undefined ? sh.available : (shStatus.Available || 0));
-        var s = Number(hp.activeSessions !== undefined ? hp.activeSessions : (sh.sessions || 0));
+        var shStatus = sh.status || sh.byStatus || {};
+        var t = numOrNull(sh.total);
+        if (t === null) t = 0;
+        var a = numOrNull(shStatus.Available);
+        if (a === null) a = numOrNull(sh.available);
+        if (a === null) a = 0;
+        var s = numOrNull(sh.sessions);
+        if (s === null) s = numOrNull(hp.activeSessions);
+        if (s === null) s = 0;
         totalHosts += t;
         availHosts += a;
         activeSessions += s;
-        var zones = Array.isArray(sh.zones) && sh.zones.length ? ('Zones ' + sh.zones.join(',')) : (Number(sh.zones || 0) > 0 ? (sh.zones + ' zone(s)') : 'Single/unpinned zone');
-        var edr = Number(sh.edrMissing || 0) === 0 ? 'EDR active' : (sh.edrMissing + ' missing EDR');
-        var lb = String(hp.loadBalancerType || hp.loadBalancer || 'BreadthFirst');
+        var zonesText = 'Unknown zones';
+        if (typeof sh.zones === 'number' && isFinite(sh.zones)) {
+          zonesText = sh.zones === 1 ? '1 zone' : (sh.zones + ' zones');
+        } else if (Array.isArray(sh.zones) && sh.zones.length) {
+          zonesText = 'Zones ' + sh.zones.join(',');
+        }
+        var edrVal = numOrNull(sh.edrMissing);
+        var edrText = edrVal === null ? 'EDR unknown' : (edrVal === 0 ? 'EDR active' : (edrVal + ' missing EDR'));
+        var lb = String(hp.loadBalancer || hp.loadBalancerType || 'Unknown');
         return {
           id: String(hp.id || ('pool-0' + (idx + 1))),
           type: String(hp.type || 'Pooled') + ' / ' + lb,
           hosts: a + ' / ' + t + ' available',
           sessions: String(s) + ' active',
-          posture: zones + ', ' + edr
+          posture: zonesText + ', ' + edrText
         };
       });
     }
 
-    var results = (c21 && Array.isArray(c21.results)) ? c21.results : [];
+    var results = (hasC21 && Array.isArray(c21.results)) ? c21.results : [];
     var passCount = 0;
     var warnCount = 0;
     var gapCount = 0;
+    var unknownCount = 0;
+    var naCount = 0;
     var planeBuckets = {
-      azure: { pass: 0, warn: 0, gap: 0 },
-      entra: { pass: 0, warn: 0, gap: 0 },
-      intune: { pass: 0, warn: 0, gap: 0 },
-      m365: { pass: 0, warn: 0, gap: 0 },
-      'power-platform': { pass: 0, warn: 0, gap: 0 }
+      azure: { pass: 0, warn: 0, gap: 0, unknown: 0, notApplicable: 0 },
+      entra: { pass: 0, warn: 0, gap: 0, unknown: 0, notApplicable: 0 },
+      intune: { pass: 0, warn: 0, gap: 0, unknown: 0, notApplicable: 0 },
+      m365: { pass: 0, warn: 0, gap: 0, unknown: 0, notApplicable: 0 },
+      'power-platform': { pass: 0, warn: 0, gap: 0, unknown: 0, notApplicable: 0 }
     };
 
     results.forEach(function (r) {
-      var o = String(r.outcome || 'unknown').toLowerCase();
+      var o = String((r && r.outcome) || 'unknown').toLowerCase();
       var pk = classifyPlaneFromCheck(r);
       if (o === 'pass') {
         passCount += 1;
@@ -281,98 +457,232 @@
       } else if (o === 'gap' || o === 'fail') {
         gapCount += 1;
         planeBuckets[pk].gap += 1;
+      } else if (o === 'not-applicable') {
+        naCount += 1;
+        planeBuckets[pk].notApplicable += 1;
+      } else {
+        unknownCount += 1;
+        planeBuckets[pk].unknown += 1;
       }
     });
 
     var totalAssessed = passCount + warnCount + gapCount;
-    var overallPct = totalAssessed > 0 ? Math.round((passCount / totalAssessed) * 100) : 89;
-    var overallStatus = gapCount > 0 ? 'FAIL' : (warnCount > 0 ? 'WARN' : 'PASS');
-    var overallBadge = gapCount > 0 ? 'fail' : (warnCount > 0 ? 'warn' : 'pass');
+    var overallVal = !hasC21 ? 'Not loaded' : (totalAssessed > 0 ? (Math.round((passCount / totalAssessed) * 100) + '%') : 'N/A');
+    var overallStatus = !hasC21 ? 'NOT LOADED' : (totalAssessed === 0 ? 'N/A' : (gapCount > 0 ? 'FAIL' : (warnCount > 0 ? 'WARN' : 'PASS')));
+    var overallBadge = !hasC21 ? 'neutral' : (totalAssessed === 0 ? 'neutral' : (gapCount > 0 ? 'fail' : (warnCount > 0 ? 'warn' : 'pass')));
 
-    data.kpis = [
-      { label: 'Overall Posture', badge: overallStatus, badgeClass: overallBadge, val: overallPct + '%', sub: passCount + ' pass / ' + warnCount + ' warn / ' + gapCount + ' gap' },
-      { label: 'Session Hosts', badge: availHosts === totalHosts ? 'READY' : 'DEGRADED', badgeClass: availHosts === totalHosts ? 'pass' : 'warn', val: availHosts + ' / ' + totalHosts, sub: pools.length + ' pool(s) (' + activeSessions + ' active sessions)' },
-      { label: 'Config Drift', badge: gapCount === 0 ? 'CLEAN' : 'DRIFT', badgeClass: gapCount === 0 ? 'pass' : 'warn', val: gapCount + ' gaps', sub: 'Evaluated against avd-assess ' + methodVer },
-      { label: 'Meter Audit', badge: activeSessions === 0 && availHosts > 0 ? 'IDLE CHECK' : 'GUARDED', badgeClass: activeSessions === 0 && availHosts > 0 ? 'warn' : 'pass', val: availHosts + ' running', sub: activeSessions === 0 && availHosts > 0 ? '0 sessions on running sandbox hosts' : 'Scaling plans active' }
+    var hostsKpi = !hasC11
+      ? { label: 'Session Hosts', badge: 'NOT LOADED', badgeClass: 'neutral', val: 'Not loaded', sub: 'Load C11 facts JSON' }
+      : {
+          label: 'Session Hosts',
+          badge: totalHosts === 0 ? 'EMPTY' : (availHosts === totalHosts ? 'READY' : 'DEGRADED'),
+          badgeClass: totalHosts === 0 ? 'neutral' : (availHosts === totalHosts ? 'pass' : 'warn'),
+          val: availHosts + ' / ' + totalHosts,
+          sub: pools.length + ' pool(s) (' + activeSessions + ' active sessions)'
+        };
+
+    var driftKpi = !hasC21
+      ? { label: 'Config Drift', badge: 'NOT LOADED', badgeClass: 'neutral', val: 'Not loaded', sub: 'Load C21 assessment JSON' }
+      : {
+          label: 'Config Drift',
+          badge: gapCount === 0 ? 'CLEAN' : 'DRIFT',
+          badgeClass: gapCount === 0 ? 'pass' : 'warn',
+          val: gapCount + ' gaps',
+          sub: 'Evaluated against avd-assess ' + methodVer + (naCount ? (' (' + naCount + ' N/A)') : '')
+        };
+
+    var meterKpi = deriveMeterAudit(hasC11 ? c11 : null, pools, availHosts, totalHosts, activeSessions);
+
+    var kpis = [
+      {
+        label: 'Overall Posture',
+        badge: overallStatus,
+        badgeClass: overallBadge,
+        val: overallVal,
+        sub: hasC21 ? (passCount + ' pass / ' + warnCount + ' warn / ' + gapCount + ' gap' + (unknownCount ? (' / ' + unknownCount + ' unknown') : '')) : 'Load C21 assessment JSON'
+      },
+      hostsKpi,
+      driftKpi,
+      meterKpi
     ];
+
+    var startVmStr = 'Not assessed';
+    if (hasC11 && pools.length > 0) {
+      var svmSet = pools.filter(function (hp) { return typeof hp.startVmOnConnect === 'boolean'; });
+      if (svmSet.length) {
+        var svmOn = svmSet.filter(function (hp) { return hp.startVmOnConnect === true; }).length;
+        startVmStr = svmOn + ' / ' + pools.length + ' enabled';
+      }
+    }
+    var entraCaCount = hasC11 && c11.entra ? countMapSum(c11.entra.caPoliciesTargetingAvd) : null;
+    var entraMfa = hasC11 && c11.entra && c11.entra.caAvdRequiresMfa ? String(c11.entra.caAvdRequiresMfa) : (hasC11 ? 'Not assessed' : 'Not loaded');
+    var entraDyn = hasC11 && c11.entra && numOrNull(c11.entra.dynamicHostGroups) !== null ? String(c11.entra.dynamicHostGroups) : (hasC11 ? 'Not assessed' : 'Not loaded');
+
+    var intuneProf = hasC11 && c11.intune && numOrNull(c11.intune.multiSessionCatalogProfiles) !== null ? String(c11.intune.multiSessionCatalogProfiles) : (hasC11 ? 'Not assessed' : 'Not loaded');
+    var intuneEnroll = hasC11 && c11.intune && c11.intune.mdmAutoEnrollmentScope ? String(c11.intune.mdmAutoEnrollmentScope) : (hasC11 ? 'Not assessed' : 'Not loaded');
+    var intuneFilters = hasC11 && c11.intune && numOrNull(c11.intune.assignmentFiltersCount) !== null ? String(c11.intune.assignmentFiltersCount) : (hasC11 ? 'Not assessed' : 'Not loaded');
+
+    var m365Kfm = hasC11 && c11.m365 && c11.m365.oneDriveKfmState ? String(c11.m365.oneDriveKfmState) : (hasC11 ? 'Not assessed' : 'Not loaded');
+    var m365Sca = hasC11 && c11.m365 && typeof c11.m365.m365AppsSharedComputerActivation === 'boolean' ? (c11.m365.m365AppsSharedComputerActivation ? 'Enabled' : 'Disabled') : (hasC11 ? 'Not assessed' : 'Not loaded');
+    var m365Teams = hasC11 && c11.m365 && c11.m365.teamsMediaOptimizationState ? String(c11.m365.teamsMediaOptimizationState) : (hasC11 ? 'Not assessed' : 'Not loaded');
+
+    var ppEnvs = hasC11 && c11.powerPlatform && numOrNull(c11.powerPlatform.dedicatedEnvironments) !== null ? String(c11.powerPlatform.dedicatedEnvironments) : (hasC11 ? 'Not assessed' : 'Not loaded');
+    var ppDlp = hasC11 && c11.powerPlatform && numOrNull(c11.powerPlatform.dlpPoliciesCoveringAvdEnv) !== null ? String(c11.powerPlatform.dlpPoliciesCoveringAvdEnv) : (hasC11 ? 'Not assessed' : 'Not loaded');
+    var ppSol = hasC11 && c11.powerPlatform && numOrNull(c11.powerPlatform.avdDay2SolutionsDeployed) !== null ? String(c11.powerPlatform.avdDay2SolutionsDeployed) : (hasC11 ? 'Not assessed' : 'Not loaded');
 
     var planeMeta = [
-      { key: 'azure', name: 'Azure Infrastructure', repo: 'avd-azure', rows: [['Host pools', pools.length + ' pool(s)'], ['Available hosts', availHosts + ' / ' + totalHosts], ['Start VM on connect', 'Enabled']] },
-      { key: 'entra', name: 'Entra ID & Access', repo: 'avd-entra', rows: [['CA policies', String((c11 && c11.entra && c11.entra.conditionalAccessPolicies) || 3)], ['MFA enforced', 'Yes'], ['Dynamic groups', String((c11 && c11.entra && c11.entra.dynamicGroups) || 2)]] },
-      { key: 'intune', name: 'Intune & Cloud PC', repo: 'avd-intune', rows: [['Compliant hosts', String((c11 && c11.intune && c11.intune.compliantHosts) || availHosts) + ' / ' + totalHosts], ['Settings Catalog', String((c11 && c11.intune && c11.intune.settingsCatalogPolicies) || 5) + ' policies'], ['EDR sensor', 'Active']] },
-      { key: 'm365', name: 'M365 & FSLogix', repo: 'avd-m365', rows: [['FSLogix shares', String((c11 && c11.m365 && c11.m365.fslogixShares) || 1)], ['Private Endpoints', String((c11 && c11.m365 && c11.m365.privateEndpoints) || 1)], ['Teams SlimCore', 'Optimized']] },
-      { key: 'power-platform', name: 'Power Platform', repo: 'avd-power-platform', rows: [['Environments', String((c11 && c11.powerPlatform && c11.powerPlatform.environments) || 1)], ['Day-2 flows', String((c11 && c11.powerPlatform && c11.powerPlatform.flows) || 2)], ['Orphaned flows', String((c11 && c11.powerPlatform && c11.powerPlatform.orphanedFlows) || 0)]] }
+      { key: 'azure', name: 'Azure Infrastructure', repo: 'avd-azure', rows: hasC11 ? [['Host pools', pools.length + ' pool(s)'], ['Available hosts', availHosts + ' / ' + totalHosts], ['Start VM on connect', startVmStr]] : [['Host pools', 'Not loaded'], ['Available hosts', 'Not loaded'], ['Start VM on connect', 'Not loaded']] },
+      { key: 'entra', name: 'Entra ID & Access', repo: 'avd-entra', rows: [['CA AVD policies', entraCaCount !== null ? String(entraCaCount) : (hasC11 ? 'Not assessed' : 'Not loaded')], ['MFA enforced', entraMfa], ['Dynamic host groups', entraDyn]] },
+      { key: 'intune', name: 'Intune & Cloud PC', repo: 'avd-intune', rows: [['Catalog profiles', intuneProf], ['MDM auto-enroll', intuneEnroll], ['Assignment filters', intuneFilters]] },
+      { key: 'm365', name: 'M365 & FSLogix', repo: 'avd-m365', rows: [['OneDrive KFM', m365Kfm], ['Shared comp. act.', m365Sca], ['Teams optimization', m365Teams]] },
+      { key: 'power-platform', name: 'Power Platform', repo: 'avd-power-platform', rows: [['Dedicated envs', ppEnvs], ['DLP policies', ppDlp], ['Day-2 solutions', ppSol]] }
     ];
 
-    data.planes = planeMeta.map(function (pm) {
+    var c21Planes = (hasC21 && c21.planes && typeof c21.planes === 'object' && !Array.isArray(c21.planes)) ? c21.planes : null;
+    var planesOut = planeMeta.map(function (pm) {
+      if (!hasC21) {
+        return { name: pm.name, repo: pm.repo, status: 'NOT LOADED', badgeClass: 'neutral', score: 'Not loaded', rows: pm.rows };
+      }
+      var ps = c21Planes && c21Planes[pm.key] ? c21Planes[pm.key] : null;
       var b = planeBuckets[pm.key];
-      var tot = b.pass + b.warn + b.gap;
-      var pct = tot > 0 ? Math.round(((b.pass + 0.5 * b.warn) / tot) * 100) : 90;
-      var st = b.gap > 0 ? 'FAIL' : (b.warn > 0 ? 'WARN' : 'PASS');
-      var bc = b.gap > 0 ? 'fail' : (b.warn > 0 ? 'warn' : 'pass');
+      var passN = ps && numOrNull(ps.pass) !== null ? ps.pass : b.pass;
+      var warnN = ps && numOrNull(ps.warn) !== null ? ps.warn : b.warn;
+      var gapN = ps && numOrNull(ps.gap) !== null ? ps.gap : b.gap;
+      var tot = passN + warnN + gapN;
+      var scoreText = 'N/A';
+      if (ps) {
+        scoreText = ps.score !== null && ps.score !== undefined ? (Math.round(Number(ps.score) * 100) + '%') : 'N/A';
+      } else if (tot > 0) {
+        scoreText = Math.round(((passN + 0.5 * warnN) / tot) * 100) + '%';
+      }
+      var st = gapN > 0 ? 'FAIL' : (warnN > 0 ? 'WARN' : (tot > 0 ? 'PASS' : 'N/A'));
+      var bc = gapN > 0 ? 'fail' : (warnN > 0 ? 'warn' : (tot > 0 ? 'pass' : 'neutral'));
       return {
         name: pm.name,
         repo: pm.repo,
         status: st,
         badgeClass: bc,
-        score: pct + '%',
+        score: scoreText,
         rows: pm.rows
       };
     });
 
-    if (c21 && Array.isArray(c21.pillars) && c21.pillars.length > 0) {
-      var pillarLabels = {
-        reliability: 'Reliability',
-        security: 'Security',
-        cost: 'Cost Optimization',
-        operations: 'Operational Excellence',
-        performance: 'Performance Efficiency'
-      };
-      data.pillars = c21.pillars.map(function (pil) {
-        var sc = pil.score !== null && pil.score !== undefined ? Math.round(Number(pil.score) * 100) : 85;
+    var pillarLabels = {
+      reliability: 'Reliability',
+      security: 'Security',
+      cost: 'Cost Optimization',
+      operations: 'Operational Excellence',
+      performance: 'Performance Efficiency'
+    };
+    var pillarsOut = [];
+    var pillarSummary = 'Not loaded';
+    if (hasC21 && Array.isArray(c21.pillars) && c21.pillars.length > 0) {
+      pillarsOut = c21.pillars.map(function (pil) {
+        var hasScore = pil.score !== null && pil.score !== undefined && isFinite(Number(pil.score));
+        var sc = hasScore ? Math.round(Number(pil.score) * 100) : null;
         return {
           name: pillarLabels[pil.pillar] || String(pil.pillar),
-          pct: sc + '%',
-          widthClass: widthBucket(sc),
-          tone: sc >= 80 ? 'good' : (sc >= 65 ? 'caution' : 'bad')
+          pct: hasScore ? (sc + '%') : 'N/A',
+          widthClass: hasScore ? widthBucket(sc) : 'w-0',
+          tone: !hasScore ? 'neutral' : (sc >= 80 ? 'good' : (sc >= 65 ? 'caution' : 'bad'))
         };
       });
-      data.pillarSummary = 'Overall: ' + overallPct + '% ' + overallStatus;
+      pillarSummary = 'Overall: ' + overallVal + ' ' + overallStatus;
+    } else if (hasC21) {
+      pillarSummary = 'Overall: ' + overallVal + ' ' + overallStatus;
+    } else {
+      pillarsOut = [{ name: 'Well-Architected Pillars', pct: 'Not loaded', widthClass: 'w-0', tone: 'neutral' }];
     }
 
-    if (results.length > 0) {
-      var nonPass = results.filter(function (r) { return r.outcome !== 'pass'; });
-      var listToRender = nonPass.length > 0 ? nonPass : results.slice(0, 4);
-      data.findings = listToRender.slice(0, 6).map(function (r) {
-        var out = String(r.outcome || 'info').toUpperCase();
-        var bc = (out === 'GAP' || out === 'FAIL') ? 'fail' : (out === 'WARN' ? 'warn' : 'pass');
-        var plane = classifyPlaneFromCheck(r);
-        return {
-          sev: out,
-          badgeClass: bc,
-          check: 'avd-' + plane + ' / ' + String(r.check || 'check'),
-          text: 'Facts evaluated: ' + ((r.facts || []).join(', ') || 'method check')
-        };
-      });
+    var findingsOut = [];
+    if (!hasC21) {
+      findingsOut = [{ sev: 'NOT LOADED', badgeClass: 'neutral', check: 'C21 assessment', text: 'Load C21 assessment JSON to view evaluated findings.' }];
+    } else {
+      var nonPass = results.filter(function (r) { return r && r.outcome !== 'pass' && r.outcome !== 'not-applicable'; });
+      var listToRender = nonPass.length > 0 ? nonPass : results.filter(function (r) { return r && r.outcome !== 'not-applicable'; }).slice(0, 4);
+      if (listToRender.length === 0) {
+        findingsOut = [{ sev: 'N/A', badgeClass: 'neutral', check: 'C21 assessment', text: 'No applicable checks evaluated.' }];
+      } else {
+        findingsOut = listToRender.slice(0, 6).map(function (r) {
+          var out = String(r.outcome || 'unknown').toUpperCase();
+          var bc = (out === 'GAP' || out === 'FAIL') ? 'fail' : (out === 'WARN' ? 'warn' : (out === 'PASS' ? 'pass' : 'neutral'));
+          var plane = classifyPlaneFromCheck(r);
+          return {
+            sev: out,
+            badgeClass: bc,
+            check: 'avd-' + plane + ' / ' + String(r.check || 'check'),
+            text: 'Facts evaluated: ' + ((Array.isArray(r.facts) && r.facts.length) ? r.facts.join(', ') : 'method check')
+          };
+        });
+      }
     }
 
-    if (c25 && Array.isArray(c25.metrics)) {
-      data.bench = c25.metrics.map(function (m) {
-        return {
-          metric: String(m.name || m.metric || 'Metric'),
-          p50: String(m.p50 || '-'),
-          p90: String(m.p90 || '-'),
-          p95: String(m.p95 || '-'),
-          status: String(m.status || 'PASS'),
-          badgeClass: String(m.status || 'PASS') === 'PASS' ? 'pass' : 'warn'
-        };
-      });
+    var benchSku = 'Not loaded';
+    var benchOut = [{ metric: 'Benchmark evidence (C25)', p50: '-', p90: '-', p95: '-', status: 'Not loaded', badgeClass: 'neutral' }];
+    if (hasC25) {
+      var envObj = c25.environment && typeof c25.environment === 'object' ? c25.environment : null;
+      benchSku = envObj && envObj.vmSku ? (String(envObj.vmSku) + (envObj.sampleSessionsBand ? (' / ' + envObj.sampleSessionsBand + ' samples') : '')) : 'C25 benchmark';
+      var gate = c25.verdict && c25.verdict.experienceGate ? String(c25.verdict.experienceGate).toUpperCase() : 'PASS';
+      var gateClass = gate === 'PASS' ? 'pass' : (gate === 'FAIL' ? 'fail' : (gate === 'WARN' ? 'warn' : 'neutral'));
+      if (Array.isArray(c25.metrics)) {
+        benchOut = c25.metrics.map(function (m) {
+          var st = String(m.status || gate);
+          var bc = st === 'PASS' ? 'pass' : (st === 'FAIL' ? 'fail' : 'warn');
+          return {
+            metric: String(m.name || m.metric || 'Metric'),
+            p50: String(m.p50 !== undefined ? m.p50 : '-'),
+            p90: String(m.p90 !== undefined ? m.p90 : '-'),
+            p95: String(m.p95 !== undefined ? m.p95 : '-'),
+            status: st,
+            badgeClass: bc
+          };
+        });
+      } else if (c25.metrics && typeof c25.metrics === 'object') {
+        benchOut = [];
+        Object.keys(c25.metrics).forEach(function (mk) {
+          var mv = c25.metrics[mk];
+          if (mv && typeof mv === 'object' && !Array.isArray(mv)) {
+            benchOut.push({
+              metric: mk,
+              p50: mv.p50 !== undefined ? String(mv.p50) : '-',
+              p90: mv.p90 !== undefined ? String(mv.p90) : '-',
+              p95: mv.p95 !== undefined ? String(mv.p95) : '-',
+              status: gate,
+              badgeClass: gateClass
+            });
+          } else {
+            benchOut.push({
+              metric: mk,
+              p50: String(mv),
+              p90: '-',
+              p95: '-',
+              status: gate,
+              badgeClass: gateClass
+            });
+          }
+        });
+        if (!benchOut.length) {
+          benchOut = [{ metric: 'No distributions', p50: '-', p90: '-', p95: '-', status: gate, badgeClass: gateClass }];
+        }
+      }
     }
 
-    return data;
+    return {
+      env: envText,
+      collected: collectedText,
+      method: methodText,
+      pillarSummary: pillarSummary,
+      benchSku: benchSku,
+      kpis: kpis,
+      planes: planesOut,
+      pillars: pillarsOut,
+      bench: benchOut,
+      pools: poolRows,
+      findings: findingsOut
+    };
   }
 
-  PRESETS.sandbox = buildDashboardFromContracts(SANDBOX_C11_FIXTURE, SANDBOX_C21_FIXTURE, null, 'avd-sandbox');
+  PRESETS.sandbox = buildDashboardFromContracts(SANDBOX_C11_FIXTURE, SANDBOX_C21_FIXTURE, null, 'lab');
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -483,119 +793,195 @@
 
   var loadedContracts = { c11: null, c21: null, c25: null };
 
-  function ingestJsonObject(json, fileName) {
-    var schema = String(json.schema || json.schemaVersion || json.profile || '');
-    if (schema.indexOf('facts') >= 0 || Array.isArray(json.subscriptions) || Array.isArray(json.hostPools)) {
-      loadedContracts.c11 = json;
-    } else if (schema.indexOf('assessment') >= 0 || Array.isArray(json.results) || Array.isArray(json.pillars)) {
-      loadedContracts.c21 = json;
-    } else if (schema.indexOf('benchmark') >= 0 || Array.isArray(json.metrics)) {
-      loadedContracts.c25 = json;
-    } else if (schema === 'avd-status-bundle/v1' || json.facts || json.assessment) {
-      if (json.facts) loadedContracts.c11 = json.facts;
-      if (json.assessment) loadedContracts.c21 = json.assessment;
-    } else {
-      loadedContracts.c11 = json;
-    }
-    var built = buildDashboardFromContracts(
-      loadedContracts.c11 || SANDBOX_C11_FIXTURE,
-      loadedContracts.c21 || SANDBOX_C21_FIXTURE,
-      loadedContracts.c25,
-      fileName
-    );
-    renderPreset(built);
-  }
-
-  document.querySelectorAll('input[name="preset"]').forEach(function (radio) {
-    radio.addEventListener('change', function (e) {
-      var key = e.target.value;
-      if (PRESETS[key]) renderPreset(PRESETS[key]);
-    });
-  });
-
-  function setActiveView(v) {
-    document.getElementById('tab-estate').classList.toggle('hidden', v !== 'estate');
-    document.getElementById('tab-buddy').classList.toggle('hidden', v !== 'buddy');
-    document.getElementById('tab-automation').classList.toggle('hidden', v !== 'automation');
-    document.querySelectorAll('.wz-list button.step').forEach(function (btn) {
-      if (btn.getAttribute('data-view') === v) {
-        btn.setAttribute('aria-current', 'step');
-      } else {
-        btn.removeAttribute('aria-current');
+  function validateStatusBundle(bundle) {
+    var keys = Object.getOwnPropertyNames(bundle);
+    for (var i = 0; i < keys.length; i += 1) {
+      if (BUNDLE_KEYS.indexOf(keys[i]) < 0) {
+        throw new Error('Status bundle contains unsupported property "' + keys[i] + '".');
       }
-    });
-    document.querySelectorAll('.wz-progress button.seg').forEach(function (seg) {
-      var active = seg.getAttribute('data-view') === v;
-      seg.classList.toggle('current', active);
-      var phase = seg.closest('.phase');
-      if (phase) phase.classList.toggle('now', active);
-    });
+    }
+    if (bundle.facts !== undefined && bundle.facts !== null) {
+      if (typeof bundle.facts !== 'object' || Array.isArray(bundle.facts) || bundle.facts.schema !== 'avd-current-state-facts/v1') {
+        throw new Error('Status bundle facts must match avd-current-state-facts/v1.');
+      }
+    }
+    if (bundle.assessment !== undefined && bundle.assessment !== null) {
+      if (typeof bundle.assessment !== 'object' || Array.isArray(bundle.assessment) || (bundle.assessment.schema !== 'avd-assessment/v1' && bundle.assessment.schema !== 'avd-assessment/v2')) {
+        throw new Error('Status bundle assessment must match avd-assessment/v1 or v2.');
+      }
+    }
+    if (bundle.benchmark !== undefined && bundle.benchmark !== null) {
+      if (typeof bundle.benchmark !== 'object' || Array.isArray(bundle.benchmark) || bundle.benchmark.schema !== 'avd-benchmark-result/v2') {
+        throw new Error('Status bundle benchmark must match avd-benchmark-result/v2.');
+      }
+    }
   }
 
-  document.querySelectorAll('.wz-list button.step, .wz-progress button.seg').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var v = btn.getAttribute('data-view');
-      if (v) setActiveView(v);
-    });
-  });
+  function classifyAndAssignContract(json, targetState) {
+    if (!json || typeof json !== 'object' || Array.isArray(json)) {
+      throw new Error('Uploaded status JSON must be an object.');
+    }
+    assertSafeJsonStructure(json, MAX_JSON_DEPTH);
+    var schema = String(json.schema || json.schemaVersion || '');
+    if (schema === 'avd-current-state-facts/v1') {
+      targetState.c11 = json;
+      return;
+    }
+    if (schema === 'avd-assessment/v1' || schema === 'avd-assessment/v2') {
+      targetState.c21 = json;
+      return;
+    }
+    if (schema === 'avd-benchmark-result/v2') {
+      targetState.c25 = json;
+      return;
+    }
+    if (schema === 'avd-status-bundle/v1') {
+      validateStatusBundle(json);
+      targetState.c11 = json.facts || null;
+      targetState.c21 = json.assessment || null;
+      targetState.c25 = json.benchmark || null;
+      return;
+    }
+    throw new Error('Unsupported schema "' + (schema || '(missing)') + '". Expected C11, C21, C25, or avd-status-bundle/v1.');
+  }
 
-  var copyAutoBtn = document.getElementById('copy-automation-btn');
-  if (copyAutoBtn) {
-    copyAutoBtn.addEventListener('click', function () {
-      var cmd = document.getElementById('automation-cmd');
-      if (!cmd || !navigator.clipboard) return;
-      navigator.clipboard.writeText(cmd.textContent || '').then(function () {
+  function ingestJsonObject(json, fileName, store) {
+    var stateRef = store || loadedContracts;
+    classifyAndAssignContract(json, stateRef);
+    return buildDashboardFromContracts(stateRef.c11, stateRef.c21, stateRef.c25, fileName);
+  }
+
+  function ingestJsonText(text, fileName, store) {
+    var parsed = parseSafeJson(text, STATUS_MAX_BYTES);
+    return ingestJsonObject(parsed, fileName, store);
+  }
+
+  function selectElementText(node) {
+    if (!node || typeof document === 'undefined' || typeof window === 'undefined') return;
+    var range = document.createRange();
+    range.selectNodeContents(node);
+    var sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  }
+
+  function initDom() {
+    document.querySelectorAll('input[name="preset"]').forEach(function (radio) {
+      radio.addEventListener('change', function (e) {
+        var key = e.target.value;
+        if (PRESETS[key]) renderPreset(PRESETS[key]);
+      });
+    });
+
+    function setActiveView(v) {
+      document.getElementById('tab-estate').classList.toggle('hidden', v !== 'estate');
+      document.getElementById('tab-buddy').classList.toggle('hidden', v !== 'buddy');
+      document.getElementById('tab-automation').classList.toggle('hidden', v !== 'automation');
+      document.querySelectorAll('.wz-list button.step').forEach(function (btn) {
+        if (btn.getAttribute('data-view') === v) btn.setAttribute('aria-current', 'step');
+        else btn.removeAttribute('aria-current');
+      });
+      document.querySelectorAll('.wz-progress button.seg').forEach(function (seg) {
+        var active = seg.getAttribute('data-view') === v;
+        seg.classList.toggle('current', active);
+        var phase = seg.closest('.phase');
+        if (phase) phase.classList.toggle('now', active);
+      });
+    }
+
+    document.querySelectorAll('.wz-list button.step, .wz-progress button.seg').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var v = btn.getAttribute('data-view');
+        if (v) setActiveView(v);
+      });
+    });
+
+    var copyAutoBtn = document.getElementById('copy-automation-btn');
+    if (copyAutoBtn) {
+      copyAutoBtn.addEventListener('click', function () {
+        var cmd = document.getElementById('automation-cmd');
+        if (!cmd) return;
         var orig = copyAutoBtn.textContent;
-        copyAutoBtn.textContent = 'Copied';
-        setTimeout(function () { copyAutoBtn.textContent = orig; }, 1500);
-      });
-    });
-  }
-
-  document.querySelectorAll('input[name="buddy-ver"]').forEach(function (radio) {
-    radio.addEventListener('change', function (e) {
-      var isV2 = e.target.value === 'v2';
-      document.getElementById('buddy-phase-d').classList.toggle('hidden', !isV2);
-      var badge = document.getElementById('buddy-mode-badge');
-      badge.textContent = isV2 ? 'Phase D (Post-v1)' : 'v1 (Phases A-B)';
-    });
-  });
-
-  var testBtn = document.getElementById('load-sandbox-bundle-btn');
-  if (testBtn) {
-    testBtn.addEventListener('click', function () {
-      loadedContracts.c11 = SANDBOX_C11_FIXTURE;
-      loadedContracts.c21 = SANDBOX_C21_FIXTURE;
-      var built = buildDashboardFromContracts(SANDBOX_C11_FIXTURE, SANDBOX_C21_FIXTURE, null, 'sandbox C11+C21');
-      renderPreset(built);
-      var sbRadio = document.querySelector('input[name="preset"][value="sandbox"]');
-      if (sbRadio) sbRadio.checked = true;
-      document.getElementById('drop-status').textContent = 'Parsed live C11 (avd-current-state-facts/v1) + C21 (avd-assessment/v1) bundle in browser memory.';
-    });
-  }
-
-  var fileInput = document.getElementById('json-file');
-  if (fileInput) {
-    fileInput.addEventListener('change', function (e) {
-      var files = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
-      if (!files.length) return;
-      var names = [];
-      files.forEach(function (f) {
-        var reader = new FileReader();
-        reader.onload = function () {
-          try {
-            var parsed = JSON.parse(String(reader.result || '{}'));
-            names.push(f.name);
-            ingestJsonObject(parsed, names.join(' + '));
-            document.getElementById('drop-status').textContent = 'Loaded ' + names.join(' + ') + ' in browser memory.';
-          } catch (err) {
-            document.getElementById('drop-status').textContent = 'Could not parse ' + f.name + ': ' + err.message;
-          }
+        var done = function () {
+          copyAutoBtn.textContent = 'Copied';
+          setTimeout(function () { copyAutoBtn.textContent = orig; }, 1500);
         };
-        reader.readAsText(f);
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(cmd.textContent || '').then(done, function () { selectElementText(cmd); });
+        } else {
+          selectElementText(cmd);
+        }
+      });
+    }
+
+    document.querySelectorAll('input[name="buddy-ver"]').forEach(function (radio) {
+      radio.addEventListener('change', function (e) {
+        var isV2 = e.target.value === 'v2';
+        document.getElementById('buddy-phase-d').classList.toggle('hidden', !isV2);
+        var badge = document.getElementById('buddy-mode-badge');
+        badge.textContent = isV2 ? 'Phase D (Post-v1)' : 'v1 (Phases A-B)';
       });
     });
+
+    var testBtn = document.getElementById('load-sandbox-bundle-btn');
+    if (testBtn) {
+      testBtn.addEventListener('click', function () {
+        loadedContracts.c11 = SANDBOX_C11_FIXTURE;
+        loadedContracts.c21 = SANDBOX_C21_FIXTURE;
+        loadedContracts.c25 = null;
+        var built = buildDashboardFromContracts(SANDBOX_C11_FIXTURE, SANDBOX_C21_FIXTURE, null, 'lab C11+C21');
+        renderPreset(built);
+        var sbRadio = document.querySelector('input[name="preset"][value="sandbox"]');
+        if (sbRadio) sbRadio.checked = true;
+        document.getElementById('drop-status').textContent = 'Parsed live C11 (avd-current-state-facts/v1) + C21 (avd-assessment/v2) bundle in browser memory.';
+      });
+    }
+
+    var fileInput = document.getElementById('json-file');
+    if (fileInput) {
+      fileInput.addEventListener('change', function (e) {
+        var files = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
+        if (!files.length) return;
+        loadedContracts = { c11: null, c21: null, c25: null };
+        var names = [];
+        files.forEach(function (f) {
+          if (f.size > STATUS_MAX_BYTES) {
+            document.getElementById('drop-status').textContent = 'Rejected ' + f.name + ': exceeds 2 MB limit.';
+            return;
+          }
+          var reader = new FileReader();
+          reader.onload = function () {
+            try {
+              var built = ingestJsonText(String(reader.result || ''), names.concat([f.name]).join(' + '), loadedContracts);
+              names.push(f.name);
+              renderPreset(built);
+              document.getElementById('drop-status').textContent = 'Loaded ' + names.join(' + ') + ' in browser memory.';
+            } catch (err) {
+              document.getElementById('drop-status').textContent = 'Could not parse ' + f.name + ': ' + err.message;
+            }
+          };
+          reader.readAsText(f);
+        });
+      });
+    }
+
+    renderPreset(PRESETS.healthy);
   }
 
-  renderPreset(PRESETS.healthy);
-})();
+  if (typeof document !== 'undefined') initDom();
+
+  return {
+    STATUS_MAX_BYTES: STATUS_MAX_BYTES,
+    MAX_JSON_DEPTH: MAX_JSON_DEPTH,
+    SANDBOX_C11_FIXTURE: SANDBOX_C11_FIXTURE,
+    SANDBOX_C21_FIXTURE: SANDBOX_C21_FIXTURE,
+    PRESETS: PRESETS,
+    parseSafeJson: parseSafeJson,
+    assertSafeJsonStructure: assertSafeJsonStructure,
+    buildDashboardFromContracts: buildDashboardFromContracts,
+    ingestJsonObject: ingestJsonObject,
+    ingestJsonText: ingestJsonText
+  };
+});
