@@ -1,0 +1,59 @@
+# avd-current-state: Read-only AVD discovery, validation, and facts
+
+> Read-only PowerShell collector, preflight/post-deployment validator, redacted `C11` facts generator, `C21` assessment evaluator, drift checker, and static assessment portal for Azure Virtual Desktop.
+
+Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop. Personal community research project, provided "as is" under the MIT License without warranty of any kind, not for production use, and not affiliated with, endorsed by, or supported by the author's employer or Microsoft. Scripts perform read-only ARM/Resource Graph discovery and offline analysis; output is not a production-readiness certification, compliance attestation, or security audit.
+
+## Entry points
+
+- [README](README.md): Overview, read-only design, prerequisites, Cloud Shell usage, and troubleshooting
+- [Unified front door](avd_current_state.ps1): Zero-network discovery and `-Routine` dispatcher across collector, validator, facts, assess, and local modes
+- [Current state collector](avd_current_state_collector.ps1): Inventories AVD host pools, workspaces, session hosts, and supporting Azure infrastructure
+- [Deployment validator](avd_deployment_validator.ps1): Runs preflight and post-deployment readiness checks across Azure Commercial and US Government
+- [Facts snapshot generator](avd_current_state_facts.ps1): Builds redacted `C11` snapshots with keyed HMAC-SHA256 pseudonyms and optional `-Assess` `C21` evaluation
+- [Drift checker](avd_current_state_drift.ps1): Compares live estate state against declared landing-zone deployments or approved baselines
+- [Optional reader setup](avd_ops_reader.ps1): Configures federated OIDC read-only `avd-ops-reader` identity with zero secrets
+- [Portal publisher](avd_portal_publish.ps1): Optional Static Web Apps or Storage static-site publisher for the assessment portal
+- [Assessment comparator](Compare-AvdAssessment.ps1): Compares `C21` assessment reports across runs
+- [Benchmark evidence exporter](Export-AvdBenchmarkEvidence.ps1): Exports redacted Tier 2 observational evidence (`C25`)
+- [Insights usage exporter](Export-AvdInsightsUsage.ps1): Exports AVD Insights / Log Analytics measured-usage facts
+- [Security posture exporter](Export-AvdSecurityPosture.ps1): Exports read-only security posture signals
+
+## Specifications
+
+- [Local collector spec](docs/local-collector-spec.md): Optional on-host/on-device read-only collector design
+- [Checks spec](docs/checks-spec.md): Shared preflight and postflight check framework across `avd-current-state` and `avd-assess`
+- [Drift spec](docs/drift-spec.md): Report-first drift and conformance architecture with digest-approved suppression rules
+- [Assessment portal spec](docs/assessment-portal-spec.md): 5-stage static browser portal (`Collect -> Discover -> Analyze -> Review -> Plan`)
+- [Reader identity guide](docs/reader-identity.md): Unattended read-only federated credential design and red-team notes
+- [Rebuild fidelity spec](docs/rebuild-fidelity-spec.md): Resource Graph and REST scope for full estate rebuild mapping
+- [Companion discovery](docs/companion-discovery.md): Optional operator-run companion references outside Azure `Reader` scope
+- [Threat model](docs/threat-model.md): Assets, trust boundaries, and mitigations
+
+## Contracts and pinned standards
+
+- [Contract pins](contracts/PINS.json): Pinned `avd-assess` release and manifest SHA-256 verification metadata
+- [Assess method pins](assess/PINS.json): Pinned `method.json` and `index.json` bundle metadata
+- [C11 facts schema](contracts/current-state-facts.schema.json): Redacted `avd-current-state-facts/v1` schema
+- [C15 fact register](contracts/fact-register.json): Fact IDs and design-decision coverage mapping
+- [C19 intake schema v1](contracts/intake.schema.json): Discovery interview schema (`avd-intake/v1`)
+- [C19 intake schema v2](contracts/intake-v2.schema.json): Deterministic interrogation intake schema (`avd-intake/v2`)
+- [Interrogation bundle schema v2](contracts/interrogation-bundle-v2.schema.json): Interrogation bundle contract (`v2`)
+- [Interrogation pack](contracts/interrogation-pack.json): Deterministic interrogation question and constraint pack
+- [C21 assessment schema](contracts/assessment.schema.json): Assessment report schema (`avd-assessment/v1`)
+- [C20 method schema](contracts/assess-method.schema.json): Assessment method schema
+- [C24 remediation plan schema](contracts/remediation-plan.schema.json): Ordered remediation plan schema
+- [Security posture schema](contracts/security-posture.schema.json): Security posture evidence schema
+- [Cloud environments](contracts/cloud-environments.json): Commercial and sovereign cloud environment map
+- [Check catalog](checks/catalog.json): Machine-readable preflight and post-deployment check catalog
+
+## Portals and sample reports
+
+- [Assessment portal](site/portal/index.html): 5-stage client-side assessment portal (`avd-ops.app/assess/`)
+- [Interrogation portal](site/interrogate/index.html): Deterministic `T6` interrogation UI
+- [Status portal](site/status/index.html): Static estate status dashboard (`avd-ops.app/status/`)
+- [Sample summary report](examples/sample-summary.html): Synthetic offline collector HTML report preview
+- [Sample status report](examples/sample-status-report.html): Synthetic offline redacted `-StatusReport` preview
+- [Changelog](CHANGELOG.md): Release history and merged change log
+- [Security](SECURITY.md): Security policy and vulnerability reporting
+- [License](LICENSE): MIT License
