@@ -2,7 +2,7 @@
    interrogation-pack-pin.mjs: build-pinned external SHA-256 digest for the vendored avd-assess
    interrogation-pack.json snapshot (avd-ops ADR 0062). Verified via WebCrypto before JSON.parse(). */
 
-export const PACK_ASSESS_COMMIT = 'f8bb90a7852847f1366da1997096773056efa541';
+export const PACK_ASSESS_COMMIT = '6dfdd6e1961bdd484f3fb4a279f1581468ff5150';
 export const PACK_SHA256 = '1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f';
 export const PACK_BYTES = 34288;
 export const PACK_URL = './interrogation-pack.json';

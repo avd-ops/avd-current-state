@@ -5878,6 +5878,9 @@
           "c11.policy.assignments",
           "c11.policy.doNotEnforce"
         ],
+        "intake": [
+          "proposed:intake.platformGovernance"
+        ],
         "checks": [
           "asm-policy-guardrails-assigned",
           "asm-policy-enforced"
@@ -5899,7 +5902,8 @@
       "landingZone": [
         "enablePolicyGuardrails",
         "deploySubscriptionSettings"
-      ]
+      ],
+      "note": "intake.platformGovernance (optional on avd-intake/v2) records whether policy guardrails, activity log export, and budgets are platform-managed ALZ or AVD-self-contained."
     },
     {
       "id": "governance.locations",
@@ -5972,7 +5976,18 @@
       "decides": "The tags every AVD resource carries and the naming convention, and whether policy keeps them.",
       "home": {
         "decision": "proposed:governance.tags",
-        "facts": []
+        "facts": [
+          "c11.governance.requiredTagKeysChecked",
+          "c11.governance.resourcesMissingRequiredTags",
+          "c11.governance.resourcesTotalForTagging",
+          "c11.governance.tagCompliancePercent"
+        ],
+        "intake": [
+          "proposed:intake.resourceGroupStrategy"
+        ],
+        "checks": [
+          "asm-required-tags-present"
+        ]
       },
       "baseline": {
         "standing": "guidance",
@@ -5989,7 +6004,7 @@
       "landingZone": [
         "tags"
       ],
-      "note": "Cost allocation by tag is the finops pillar's cost.budget row."
+      "note": "Local-only C37 (avd-caf-binding/v1) defines org/stamp naming, requiredTagKeys, standardTags, customTags, and resourceGroups.strategy (aligned with intake.resourceGroupStrategy). Post-deploy check asm-required-tags-present verifies direct resource tags case-insensitively and exports presence-only counts without tag keys or values. Cost allocation by tag is the finops pillar's cost.budget row."
     },
     {
       "id": "governance.audit-logging",

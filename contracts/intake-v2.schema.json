@@ -417,6 +417,37 @@
         }
       }
     },
+    "platformGovernance": {
+      "description": "Fact intake.platformGovernance (optional). Upstream ALZ vs AVD-self-contained governance boundary.",
+      "enum": ["platform-managed-alz", "avd-self-contained", "undecided"]
+    },
+    "resourceGroupStrategy": {
+      "description": "Fact intake.resourceGroupStrategy (optional). Intended resource group topology.",
+      "enum": ["layered", "consolidated", "existing-precreated", "undecided"]
+    },
+    "complianceFrameworks": {
+      "description": "Fact intake.complianceFrameworks (optional). In-scope frameworks; 'none' stands alone.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": ["cis", "iso-27001", "nist-800-53", "nist-800-171", "pci-dss", "hipaa", "soc2", "fedramp", "other", "none"]
+      },
+      "anyOf": [
+        { "maxItems": 1 },
+        { "items": { "not": { "const": "none" } } }
+      ]
+    },
+    "auditRetentionDays": {
+      "description": "Fact intake.auditRetentionDays (optional). Required audit log retention in days (0..4383; 12-year LA max).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4383
+    },
+    "changeControl": {
+      "description": "Fact intake.changeControl (optional). How infrastructure and policy changes are applied.",
+      "enum": ["pipeline-only", "ticketed", "ad-hoc", "unknown"]
+    },
     "interrogation": {
       "$ref": "#/$defs/interrogationMeta"
     },

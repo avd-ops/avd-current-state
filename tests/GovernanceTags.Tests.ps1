@@ -9,9 +9,9 @@ BeforeAll {
     Import-Module (Join-Path $script:root 'lib/AvdGovernanceTags.psm1') -Force
     Import-Module (Join-Path $script:root 'lib/AvdAssess.psm1') -Force
 
-    $script:m5aSchema = 'C:\antigravity\avd-assess-c11-gov\contracts\schemas\current-state-facts.schema.json'
-    $script:m5aMethod = 'C:\antigravity\avd-assess-c11-gov\method.json'
-    $script:m5aRegister = 'C:\antigravity\avd-assess-c11-gov\contracts\fact-register.json'
+    $script:govSchema = Join-Path $script:root 'contracts/current-state-facts.schema.json'
+    $script:govMethodPath = Join-Path $script:root 'assess/method.json'
+    $script:govRegisterPath = Join-Path $script:root 'contracts/fact-register.json'
 
     $script:tenantId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
     $script:subId = '11111111-2222-4333-8444-555555555555'
@@ -280,10 +280,8 @@ Describe 'avd_current_state_facts.ps1 -CafBindingPath presence-only governance f
         $dAll.governance.resourcesMissingRequiredTags | Should -Be 0
         $dAll.governance.tagCompliancePercent | Should -Be 100
 
-        if (Test-Path -LiteralPath $script:m5aSchema -PathType Leaf) {
-            $errs = $null
-            Test-Json -Json $mixText -SchemaFile $script:m5aSchema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
-        }
+        $errs = $null
+        Test-Json -Json $mixText -SchemaFile $script:govSchema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
     }
 
     It 'never leaks raw tag keys, tag values, or C37 file paths into C11, C21, status reports, or logs' {
@@ -324,24 +322,10 @@ Describe 'avd_current_state_facts.ps1 -CafBindingPath presence-only governance f
 
 Describe 'AvdAssess.psm1 asm-required-tags-present evaluation' {
     BeforeAll {
-        if (Test-Path -LiteralPath $script:m5aMethod -PathType Leaf) {
-            $script:govMethod = Get-Content -LiteralPath $script:m5aMethod -Raw | ConvertFrom-Json
-            $script:govRegister = Get-Content -LiteralPath $script:m5aRegister -Raw | ConvertFrom-Json
-            $script:govCheck = @($script:govMethod.checks | Where-Object { $_.id -eq 'asm-required-tags-present' })[0]
-        } else {
-            $script:govMethod = $null
-            $script:govRegister = (@{
-                version = 1
-                facts   = @(@{ id = 'c11.governance.resourcesMissingRequiredTags'; path = '/governance/resourcesMissingRequiredTags'; contract = 'C11'; status = 'built' })
-            } | ConvertTo-Json -Depth 6 | ConvertFrom-Json)
-            $script:govCheck = (@{
-                id     = 'asm-required-tags-present'
-                plane  = 'azure'
-                pillar = 'operations'
-                facts  = @('c11.governance.resourcesMissingRequiredTags')
-                rule   = @{ each = '/governance'; expect = @{ resourcesMissingRequiredTags = @{ eq = 0 } }; onFail = 'gap' }
-            } | ConvertTo-Json -Depth 6 | ConvertFrom-Json)
-        }
+        $script:govMethod = Get-Content -LiteralPath $script:govMethodPath -Raw | ConvertFrom-Json
+        $script:govRegister = Get-Content -LiteralPath $script:govRegisterPath -Raw | ConvertFrom-Json
+        $script:govCheck = @($script:govMethod.checks | Where-Object { $_.id -eq 'asm-required-tags-present' })[0]
+        $script:govCheck | Should -Not -BeNullOrEmpty
     }
 
     It 'scores pass when resourcesMissingRequiredTags == 0, gap when > 0, and unknown when governance is omitted' {
@@ -371,11 +355,7 @@ Describe 'AvdAssess.psm1 asm-required-tags-present evaluation' {
         $resGap.subjects[0].id | Should -Be 'est-0a1b2c3d'
     }
 
-    It 'integrates with full Get-AvdAssessment against M5a method and register when present' {
-        if ($null -eq $script:govMethod) {
-            Set-ItResult -Skipped -Because 'M5a worktree method.json is not present on disk.'
-            return
-        }
+    It 'integrates with full Get-AvdAssessment against pinned method and register' {
         $snap = @{
             schema = 'avd-current-state-facts/v1'; estate = 'est-0a1b2c3d'; generatedUtc = '2026-10-15T09:00:00Z'
             subscriptions = @(@{ id = 'sub-1a2b3c4d'; regions = @('eastus2'); hostPools = @(); storageAccounts = @() })

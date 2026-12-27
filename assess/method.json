@@ -1,6 +1,6 @@
 {
   "schema": "avd-assess-method/v1",
-  "version": 11,
+  "version": 12,
   "factRegister": 1,
   "landingZoneCommit": "ae6e80b574cccde570d0053d4c62b519d31052a8",
   "collection": [
@@ -4231,6 +4231,35 @@
         "kind": "manual",
         "plane": "azure",
         "code": "outside-landing-zone"
+      }
+    },
+    {
+      "id": "asm-required-tags-present",
+      "plane": "azure",
+      "title": "Collected AVD resources carry all required direct CAF tags from local C37 bindings",
+      "pillar": "operations",
+      "severity": "low",
+      "claims": [
+        "ref:avd-tagging#tags-only-direct",
+        "ref:review-checklists-avd#E01.07"
+      ],
+      "facts": [
+        "c11.governance.resourcesMissingRequiredTags"
+      ],
+      "rule": {
+        "each": "/governance",
+        "expect": {
+          "resourcesMissingRequiredTags": {
+            "eq": 0
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "process"
       }
     }
   ],
