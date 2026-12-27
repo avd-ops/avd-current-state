@@ -521,6 +521,17 @@
         "connectedMachineAgentConnected": { "$ref": "#/$defs/count" }
       }
     },
+    "governance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Presence-only CAF required-tag compliance counts from local-only C37 bindings (ADR 0067); never contains raw tag keys or values.",
+      "properties": {
+        "requiredTagKeysChecked": { "$ref": "#/$defs/count", "description": "Count of distinct required tag keys checked from local-only C37 bindings" },
+        "resourcesMissingRequiredTags": { "$ref": "#/$defs/count", "description": "Count of collected AVD resources missing at least one required direct tag" },
+        "resourcesTotalForTagging": { "$ref": "#/$defs/count", "description": "Total collected AVD resources evaluated for direct required tags" },
+        "tagCompliancePercent": { "type": "number", "minimum": 0, "maximum": 100, "description": "Percentage of evaluated resources carrying all required direct tags (100.0 when resourcesTotalForTagging is 0)" }
+      }
+    },
     "validations": {
       "type": "array",
       "items": {

@@ -4018,6 +4018,50 @@
       "privacy": "public",
       "status": "specified",
       "evidences": []
+    },
+    {
+      "id": "c11.governance.requiredTagKeysChecked",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/governance/requiredTagKeysChecked",
+      "grain": "estate",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.governance.resourcesMissingRequiredTags",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/governance/resourcesMissingRequiredTags",
+      "grain": "estate",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.governance.resourcesTotalForTagging",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/governance/resourcesTotalForTagging",
+      "grain": "estate",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.governance.tagCompliancePercent",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/governance/tagCompliancePercent",
+      "grain": "estate",
+      "unit": "percent",
+      "privacy": "measure",
+      "status": "built",
+      "evidences": []
     }
   ]
 }

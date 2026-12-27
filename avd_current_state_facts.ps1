@@ -76,6 +76,13 @@
     Fails open across absent, stale, corrupt, incompatible-v2, timed-out, and degraded states.
     Canonical C11 and C21 outputs never depend on this parameter.
 
+.PARAMETER CafBindingPath
+    Optional paths to 1 or 2 local C37 CAF binding files (avd-caf-binding/v1, org and/or stamp).
+    When supplied, validates the local bindings offline, evaluates direct resource tags across
+    collected AVD resources (never inherited resource-group tags), and emits presence-only counts
+    under governance (never raw tag keys, tag values, or file paths). When omitted, governance is
+    omitted from the snapshot.
+
 .EXAMPLE
     .\avd_current_state_facts.ps1 -PackagePath .\avd-current-state-20261015T091500, .\avd-validation-20261016T100000.zip -KeyPath ..\avd-brain\.brain\facts.key -NewKey
 
@@ -95,7 +102,8 @@ param(
     [string]$IntakePath,
     [switch]$StatusReport,
     [string[]]$EmergencyAccessIds = @(),
-    [string]$EstateIndexRoot
+    [string]$EstateIndexRoot,
+    [string[]]$CafBindingPath = @()
 )
 
 Set-StrictMode -Version Latest
@@ -2772,6 +2780,13 @@ try {
         }
         $assessInput = Read-AssessInput -IntakeFile $intakeFile
     }
+    $cafReqTags = $null
+    if (@($CafBindingPath).Count -gt 0) {
+        $govMod = Join-Path $PSScriptRoot 'lib/AvdGovernanceTags.psm1'
+        if (-not (Test-Path -LiteralPath $govMod)) { throw 'Missing lib/AvdGovernanceTags.psm1 beside avd_current_state_facts.ps1.' }
+        Import-Module $govMod -Force
+        $cafReqTags = Get-AvdCafBindingRequiredTag -Path $CafBindingPath
+    }
     if (-not (Test-Path -LiteralPath $KeyPath)) {
         if (-not $NewKey) { throw "Key file not found: $KeyPath. Pass -NewKey to create one for a new estate." }
         $bytes = New-Object byte[] 32
@@ -2832,6 +2847,8 @@ try {
     $subDirs = @{}
     $targetsBySub = @{}
     $groupRoleAssignments = 0
+    $govTotalResources = 0
+    $govMissingResources = 0
     $azureLocalTotals = @{
         present                        = $false
         clusters                       = 0
@@ -2848,6 +2865,11 @@ try {
         if (-not (Test-Path -LiteralPath $folder)) { Write-FactsLog "A subscription folder is missing from $($p.Name); skipped." -Level WARN; continue }
         $subDirs[$id] = $folder
         $facts = Get-SubscriptionFact -Directory $folder -SubscriptionId $id -CollectedUtc $p.GeneratedUtc -ManagedDevices $managedDevices -AzureLocalAccumulator $azureLocalTotals
+        if ($null -ne $cafReqTags) {
+            $subTagCounts = Get-AvdSubscriptionDirectTagCount -SubscriptionDirectory $folder -RequiredTagKeys $cafReqTags.requiredTagKeys
+            $govTotalResources += [int]$subTagCounts.total
+            $govMissingResources += [int]$subTagCounts.missing
+        }
         foreach ($ra in @(Read-Dataset -Directory $folder -Name 'role-assignments')) {
             if ("$(Get-Prop $ra 'RoleDefinitionName' '')" -eq 'Desktop Virtualization User' -and "$(Get-Prop $ra 'ObjectType' '')" -eq 'Group') { $groupRoleAssignments++ }
         }
@@ -2948,6 +2970,9 @@ try {
             vmInstances                    = [int]$azureLocalTotals.vmInstances
             connectedMachineAgentConnected = [int]$azureLocalTotals.connectedMachineAgentConnected
         }
+    }
+    if ($null -ne $cafReqTags) {
+        $snapshot.governance = Get-AvdGovernanceTagSummary -RequiredTagKeyCount $cafReqTags.requiredTagKeys.Count -TotalResources $govTotalResources -MissingResources $govMissingResources
     }
     $snapshot.validations = $validations
     $collectorDirForEdges = if ($null -ne $latestCollectorPkg) { $latestCollectorPkg.Directory } else { '' }

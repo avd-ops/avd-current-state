@@ -9,8 +9,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   return {
-    "method": 11,
-    "assessCommit": "f8bb90a7852847f1366da1997096773056efa541",
+    "method": 12,
+    "assessCommit": "6dfdd6e1961bdd484f3fb4a279f1581468ff5150",
     "landingZoneCommit": "ae6e80b574cccde570d0053d4c62b519d31052a8",
     "checks": {
       "asm-personal-start-vm-on-connect": {
@@ -1147,6 +1147,21 @@
           "kind": "manual",
           "plane": "azure",
           "code": "outside-landing-zone"
+        }
+      },
+      "asm-required-tags-present": {
+        "title": "Collected AVD resources carry all required direct CAF tags from local C37 bindings",
+        "plane": "azure",
+        "pillar": "operations",
+        "severity": "low",
+        "claims": [
+          "ref:avd-tagging#tags-only-direct",
+          "ref:review-checklists-avd#E01.07"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "process"
         }
       }
     }

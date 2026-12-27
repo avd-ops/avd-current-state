@@ -1666,8 +1666,8 @@
       "id": "avd-data-locations",
       "title": "Data locations for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/data-locations",
-      "pin": "Learn git_commit_id 059ef3f3c544b25f530b091dd108dc08414b3369, updated_at 2026-11-17",
-      "read": "2026-12-22",
+      "pin": "Learn git_commit_id 303ca71ed97ac6384f915faee8011e024d595289, updated_at 2026-12-23",
+      "read": "2026-12-26",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -6844,6 +6844,50 @@
       ]
     },
     {
+      "id": "go-euc",
+      "title": "GO-EUC Community Research Platform and Benchmark Ecosystem (go-euc.com)",
+      "url": "https://www.go-euc.com/",
+      "pin": "https://web.archive.org/web/20261126092127/https://www.go-euc.com/",
+      "archive": "https://web.archive.org/web/20261126092127/https://www.go-euc.com/",
+      "read": "2026-12-26",
+      "license": "CC BY-SA 4.0 (site/database); CC0-1.0 (lab-solution, lab-deployment); Unlicensed (go-euc-appliance, go-euc-lab); link-only",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "ux-measurement",
+        "capacity"
+      ],
+      "notes": "Link-only peer reference pinned via an immutable Wayback snapshot of go-euc.com and immutable 40-char GitHub commit SHAs verified 2026-12-26. Zero copied CC BY-SA 4.0 prose or tables, zero unlicensed code, and zero closed binaries (Decisions 0021 and 0036).",
+      "claims": [
+        {
+          "id": "site-and-database-cc-by-sa",
+          "says": "go-euc.com publishes community EUC research articles and a Benchmark Database under CC BY-SA 4.0 (ShareAlike); link and cite facts only, with zero copied or adapted prose, tables, or datasets in MIT repositories (Decision 0036).",
+          "kind": "guidance"
+        },
+        {
+          "id": "appliance-and-lab-unlicensed",
+          "says": "https://github.com/GO-EUC/go-euc-appliance/tree/658addc886b6b43959a11841906f02bb0c1ff889 and https://github.com/GO-EUC/go-euc-lab/tree/031a9af2ce8623ed36a616eaa0326fa7d607b243 ship no LICENSE file (All Rights Reserved; go-euc-lab README footer cites CC BY-SA 4.0); reference-only with zero copied code.",
+          "kind": "guidance"
+        },
+        {
+          "id": "lab-scaffolds-cc0",
+          "says": "https://github.com/GO-EUC/lab-solution/tree/e4b60f7fdce0aa4853a4069dd91fd69bfe81f54b and https://github.com/GO-EUC/lab-deployment/tree/309dde251e93b7a46142c12a11800c842220aa29 carry CC0-1.0 public-domain licenses as thin multi-cloud Terraform lab scaffolds; cited link-only without adopting bare-VM multi-cloud provisioning.",
+          "kind": "guidance"
+        },
+        {
+          "id": "benchmarkle-unavailable-404",
+          "says": "https://github.com/GO-EUC/benchmarkle returned HTTP 404 on 2026-12-26 with unverified redistribution rights; excluded without assuming whether the repository is private, renamed, or deleted.",
+          "kind": "guidance"
+        },
+        {
+          "id": "obux-closed-binary-exclusion",
+          "says": "https://github.com/OBUX-IT/obux-benchmark/tree/8aad6a7dd324da1a6f38639ce9b3edacc3c9e4b9 is an MIT wrapper referencing closed commercial LoadGen.Cloud.Client binaries; excluded from MIT release bundles alongside closed EUC Score binaries (Decisions 0021 and 0036).",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "graph-device-management-settings",
       "title": "deviceManagementSettings resource type (Microsoft Graph)",
       "url": "https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementsettings",
@@ -11874,6 +11918,19 @@
         "https://github.com/avd-ops/avd-current-state/blob/cb53adb1b64dc242dac55c63a1d96f83bb107903/docs/reader-identity.md"
       ],
       "date": "2026-11-09"
+    },
+    {
+      "id": "azure-files-provisioned-v2-smb-tier-cliff",
+      "claim": "ref:azure-files-vdi#users-per-share",
+      "verdict": "extends",
+      "evidenceKind": "measured",
+      "replication": "single",
+      "observed": "Pilot N=1/tier on Standard_D2as_v6 (100 GiB Provisioned v2 SMB 3.1.1, VNet service endpoint, n=6): at QD=1 4 KiB random, reads are RTT-bound across StandardV2_LRS HDD (563.1 IOPS, 1.777 ms p50 / 2.565 ms p95) and PremiumV2_LRS SSD (538.75 IOPS, 1.859 ms p50 / 2.021 ms p95), whereas HDD writes incur commit overhead (321.75 vs 445.55 IOPS, -28%; 3.108 vs 2.244 ms p50, +38.5%; 5.031 vs 3.240 ms p95, +55.3%). Multi-stream StandardV2_LRS ramp (1020 IOPS / 62 MiB/s cap) hits a saturation cliff: QD=1 411.5 R / 307.3 W (2.43 / 3.26 ms) -> QD=16 986.7 R / 685.1 W (16.22 / 23.35 ms, 6.7x-7.2x) -> QD=32 1143.9 R / 805.9 W (27.98 / 39.71 ms, 11.5x-12.2x).",
+      "evidence": [
+        "https://github.com/avd-ops/avd-assess/blob/c0592cc26a9dbdc6975d55fe9953330b4c30da74/evidence/bm-20261226-storage-fslogix-io-d2asv6-v2smb.json",
+        "https://github.com/avd-ops/avd-assess/blob/c0592cc26a9dbdc6975d55fe9953330b4c30da74/evidence/bm-20261226-storage-fslogix-io-d2asv6-stdv2smb.json"
+      ],
+      "date": "2026-12-26"
     },
     {
       "id": "budget-alert-needs-a-lock",
