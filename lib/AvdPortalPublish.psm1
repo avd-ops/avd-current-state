@@ -149,17 +149,28 @@ function Get-AvdcsPortalConfigScript {
 function Get-AvdcsStaticWebAppConfig {
     <#
     .SYNOPSIS
-        staticwebapp.config.json for a published copy: the response headers GitHub Pages can't set, and with
-        -RequireSignIn every route locked to the invited 'operator' role. The Free plan's built-in sign-in lets
-        any Microsoft account in, so 'authenticated' alone is never used, and GitHub sign-in is turned off.
+        staticwebapp.config.json for a published copy: the response headers GitHub Pages can't set, mandatory
+        /.auth/me 403 deny rules, and with -RequireSignIn every route locked to the invited 'operator' role.
     .DESCRIPTION
-        The page makes no request (connect-src 'none') and loads no inline script; its one style block needs
-        style-src 'unsafe-inline'.
+        Matches the byte-identical DEPLOY_CSP across Zone A hosts (connect-src 'none', style-src 'self',
+        img-src 'self', form-action 'none', object-src 'none').
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([switch] $RequireSignIn)
-    $csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    $csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    $routes = @(
+        [ordered]@{ route = '/.auth/me'; statusCode = 403 },
+        [ordered]@{ route = '/.auth/me/*'; statusCode = 403 }
+    )
+    if ($RequireSignIn) {
+        $routes += @(
+            [ordered]@{ route = '/.auth/login/github'; statusCode = 404 },
+            [ordered]@{ route = '/.auth/*'; allowedRoles = @('anonymous') },
+            [ordered]@{ route = '/denied.html'; allowedRoles = @('anonymous') },
+            [ordered]@{ route = '/*'; allowedRoles = @('operator') }
+        )
+    }
     $config = [ordered]@{
         globalHeaders = [ordered]@{
             'Content-Security-Policy' = $csp
@@ -167,20 +178,38 @@ function Get-AvdcsStaticWebAppConfig {
             'X-Content-Type-Options'  = 'nosniff'
             'Referrer-Policy'         = 'no-referrer'
         }
+        routes        = $routes
     }
     if ($RequireSignIn) {
-        $config.routes = @(
-            [ordered]@{ route = '/.auth/login/github'; statusCode = 404 },
-            [ordered]@{ route = '/.auth/*'; allowedRoles = @('anonymous') },
-            [ordered]@{ route = '/denied.html'; allowedRoles = @('anonymous') },
-            [ordered]@{ route = '/*'; allowedRoles = @('operator') }
-        )
         $config.responseOverrides = [ordered]@{
             '401' = [ordered]@{ redirect = '/.auth/login/aad'; statusCode = 302 }
             '403' = [ordered]@{ rewrite = '/denied.html'; statusCode = 403 }
         }
     }
     $config | ConvertTo-Json -Depth 6
+}
+
+function Get-AvdcsPortalHtmlWithConfigSri {
+    <#
+    .SYNOPSIS
+        Pure helper: computes SHA-384 integrity for portal-config.js bytes and returns updated portal/index.html text.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Html,
+        [Parameter(Mandatory)][byte[]] $ConfigBytes
+    )
+    $sha = [System.Security.Cryptography.SHA384]::Create()
+    try { $sri = 'sha384-' + [Convert]::ToBase64String($sha.ComputeHash($ConfigBytes)) }
+    finally { $sha.Dispose() }
+    $updated = [regex]::Replace($Html, '(<script\b[^>]*\bsrc="portal-config\.js"[^>]*?\bintegrity=")sha384-[A-Za-z0-9+/=]+(")', "`${1}$sri`$2")
+    if ($updated -eq $Html -and $Html -notmatch '\bsrc="portal-config\.js"[^>]*\bintegrity="sha384-') {
+        $updated = [regex]::Replace($Html, '(<script\b[^>]*\bsrc="portal-config\.js")([^>]*>)', "`$1 integrity=`"$sri`" crossorigin=`"anonymous`"`$2")
+    }
+    [pscustomobject]@{
+        Integrity = $sri
+        Html      = ($updated -replace "`r`n", "`n")
+    }
 }
 
 function Get-AvdcsPortalContentType {

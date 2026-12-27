@@ -70,23 +70,40 @@ Describe 'Get-AvdcsPortalConfigScript' {
 }
 
 Describe 'Get-AvdcsStaticWebAppConfig' {
-    It 'sends headers that match a page with no requests and no inline script' {
+    It 'sends exact DEPLOY_CSP and mandatory /.auth/me 403 deny rules before /.auth/* and /*' {
         $c = Get-AvdcsStaticWebAppConfig | ConvertFrom-Json
         $csp = $c.globalHeaders.'Content-Security-Policy'
-        $csp | Should -Match "script-src 'self';"
-        $csp | Should -Match "connect-src 'none'"
-        $csp | Should -Match "frame-ancestors 'none'"
-        $c.PSObject.Properties['routes'] | Should -BeNullOrEmpty
+        $csp | Should -Be "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
+        @($c.routes).Count | Should -BeGreaterOrEqual 2
+        $c.routes[0].route | Should -Be '/.auth/me'
+        $c.routes[0].statusCode | Should -Be 403
+        ($c.routes[0].statusCode -is [int] -or $c.routes[0].statusCode -is [long]) | Should -BeTrue
+        $c.routes[1].route | Should -Be '/.auth/me/*'
+        $c.routes[1].statusCode | Should -Be 403
+        ($c.routes[1].statusCode -is [int] -or $c.routes[1].statusCode -is [long]) | Should -BeTrue
     }
-    It 'locks every route to the invited operator role with -RequireSignIn, never to any signed-in account' {
+    It 'locks every route to the invited operator role with -RequireSignIn, keeping /.auth/me 403 first' {
         $c = Get-AvdcsStaticWebAppConfig -RequireSignIn | ConvertFrom-Json
+        $routes = @($c.routes)
+        $meIdx = [array]::IndexOf(($routes | ForEach-Object { $_.route }), '/.auth/me')
+        $meWildIdx = [array]::IndexOf(($routes | ForEach-Object { $_.route }), '/.auth/me/*')
+        $authWildIdx = [array]::IndexOf(($routes | ForEach-Object { $_.route }), '/.auth/*')
+        $catchAllIdx = [array]::IndexOf(($routes | ForEach-Object { $_.route }), '/*')
+        $meIdx | Should -BeGreaterOrEqual 0
+        $meWildIdx | Should -BeGreaterOrEqual 0
+        $meIdx | Should -BeLessThan $authWildIdx
+        $meWildIdx | Should -BeLessThan $authWildIdx
+        $authWildIdx | Should -BeLessThan $catchAllIdx
+        $routes[$meIdx].statusCode | Should -Be 403
+        $routes[$meWildIdx].statusCode | Should -Be 403
         ($c.routes | Where-Object route -EQ '/*').allowedRoles | Should -Be @('operator')
         ($c.routes | Where-Object route -EQ '/.auth/login/github').statusCode | Should -Be 404
         $c.routes.allowedRoles | Should -Not -Contain 'authenticated'
     }
-    It 'matches the page: no inline script, no inline event handler' {
+    It 'matches the page: no inline script, no inline style block, no inline event handler' {
         $html = Get-Content -Raw (Join-Path $script:root 'site/portal/index.html')
         $html | Should -Not -Match '<script>(?!</script>)|<script(?![^>]*\bsrc=)[^>]*>'
+        $html | Should -Not -Match '<style\b'
         $html | Should -Not -Match '\son[a-z]+="'
     }
 }
@@ -139,7 +156,7 @@ Describe 'avd_portal_publish.ps1 against a fake subscription' {
                 # npx: a function, which PowerShell finds before any npx on PATH. It records its arguments and
                 # whether it saw the deployment token, and fails on request. -NoNpx hides every npx.
                 $npx = if ($NoNpx) { "`$env:PATH = ''" } else {
-                    "function global:npx { `$d = `$args[3]; Set-Content -Path `$env:FAKEPUBLISH_NPX -Value ((`$args -join ' ') + ' token=' + [bool]`$env:SWA_CLI_DEPLOYMENT_TOKEN + ' files=' + (Get-ChildItem -Recurse -File `$d | ForEach-Object { [IO.Path]::GetRelativePath(`$d, `$_.FullName).Replace('\','/') } | Sort-Object) -join ','); if ($NpxExit -lt 0) { throw 'npx stopped' }; `$global:LASTEXITCODE = $NpxExit; 'swa: done' }"
+                    "function global:npx { `$d = `$args[3]; `$html = Get-Content -Raw (Join-Path `$d 'portal/index.html'); `$cfgBytes = [IO.File]::ReadAllBytes((Join-Path `$d 'portal/portal-config.js')); `$sha = [Security.Cryptography.SHA384]::Create(); try { `$sri = 'sha384-' + [Convert]::ToBase64String(`$sha.ComputeHash(`$cfgBytes)) } finally { `$sha.Dispose() }; `$sriMatch = (`$html -match ([regex]::Escape(`$sri))); Set-Content -Path `$env:FAKEPUBLISH_NPX -Value ((`$args -join ' ') + ' token=' + [bool]`$env:SWA_CLI_DEPLOYMENT_TOKEN + ' sriMatch=' + `$sriMatch + ' files=' + (Get-ChildItem -Recurse -File `$d | ForEach-Object { [IO.Path]::GetRelativePath(`$d, `$_.FullName).Replace('\','/') } | Sort-Object) -join ','); if ($NpxExit -lt 0) { throw 'npx stopped' }; `$global:LASTEXITCODE = $NpxExit; 'swa: done' }"
                 }
                 # git: a function too, so the ref check needs no network. FAKEPUBLISH_REF=missing: the repo lacks the ref.
                 $git = "function global:git { `$global:LASTEXITCODE = if (`$env:FAKEPUBLISH_REF -eq 'missing') { 2 } else { 0 }; if (`$args -contains 'ls-remote' -and -not `$global:LASTEXITCODE) { 'abc' } }"
@@ -166,6 +183,7 @@ Describe 'avd_portal_publish.ps1 against a fake subscription' {
         $npx = Get-Content -Raw $script:npxLog
         $npx | Should -Match '^--yes @azure/static-web-apps-cli@2\.1\.0 deploy '
         $npx | Should -Match 'token=True'
+        $npx | Should -Match 'sriMatch=True'
         $npx | Should -Match 'files=.*\bportal/index\.html\b'
         $npx | Should -Match '\bassets/engine/redact\.js\b'
         $npx | Should -Match '\bportal/portal-config\.js\b'
@@ -284,5 +302,22 @@ Describe 'avd_portal_publish.ps1 against a fake subscription' {
         $again = Invoke-Publish '-Remove'
         $again.Code | Should -Be 0
         $again.Text | Should -Match 'is not there'
+    }
+
+    It 'sanitizes portal-config.js and recomputes matching SRI in -OutZip offline packaging' {
+        $zipPath = Join-Path $TestDrive 'portal-sanitized.zip'
+        $r = Invoke-Publish "-OutZip '$zipPath'"
+        $r.Code | Should -Be 0 -Because $r.Text
+        Test-Path $zipPath | Should -BeTrue
+        $unzip = Join-Path $TestDrive 'unzipped'
+        Expand-Archive -Path $zipPath -DestinationPath $unzip -Force
+        $cfgText = Get-Content -Raw (Join-Path $unzip 'portal/portal-config.js')
+        $cfgText | Should -Match 'window\.AVDCS_PORTAL_CONFIG = \{\};'
+        $cfgText | Should -Not -Match 'contoso'
+        $html = Get-Content -Raw (Join-Path $unzip 'portal/index.html')
+        $sha = [Security.Cryptography.SHA384]::Create()
+        try { $expectedSri = 'sha384-' + [Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $unzip 'portal/portal-config.js')))) }
+        finally { $sha.Dispose() }
+        $html | Should -Match ([regex]::Escape($expectedSri))
     }
 }

@@ -6,78 +6,15 @@
 <title>AVD Estate Status Dashboard &mdash; avd-ops</title>
 <meta name="description" content="Five-plane Azure Virtual Desktop estate status dashboard over C11 facts, C21 assessment bundles, and C25 synthetic benchmarks, plus the avd-buddy PWA status preview.">
 <link rel="icon" href="../assets/brand/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="../assets/avd-ops.css">
-<link rel="stylesheet" href="../assets/avd-ops-portal.css">
-<link rel="stylesheet" href="../assets/avd-ops-shell.css">
-<script src="../assets/theme.js"></script>
-<style>
-  .shell main{padding-block:0}
-  .portal header.bar .iconbtn,.portal header.bar .iconbtn:hover:not(:disabled){padding:0;background:transparent;color:var(--shell-fg);border-color:var(--shell-line)}
-  .portal header.bar .iconbtn:hover:not(:disabled){background:var(--shell-hover)}
-  .wz-main{min-width:0}
-  .portal button.wz-tool,.portal button.wz-tool:hover:not(:disabled),.portal a.wz-tool,.portal a.wz-tool:hover{border:0;background:none;color:var(--muted)}
-  .portal button.wz-tool:hover:not(:disabled),.portal button.wz-tool[aria-expanded="true"],.portal a.wz-tool:hover{background:var(--sunken);color:var(--fg)}
-  html{scroll-padding-top:calc(var(--bar) + env(safe-area-inset-top,0px) + 16px);scroll-padding-bottom:40px}
-  .toolbar{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;justify-content:space-between;margin:0 0 var(--space-4)}
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(12.5rem,1fr));gap:var(--space-3);margin-bottom:var(--space-5)}
-  .kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:var(--space-4);box-shadow:var(--shadow)}
-  .kpi-head{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);margin-bottom:var(--space-2)}
-  .kpi-label{font:600 .78rem var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
-  .kpi-val{font:700 1.65rem/1.1 var(--display);margin-bottom:var(--space-1)}
-  .kpi-sub{font-size:.82rem;color:var(--muted)}
-  .planes{display:grid;grid-template-columns:repeat(auto-fit,minmax(12.5rem,1fr));gap:var(--space-3);margin-bottom:var(--space-5)}
-  .plane{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:var(--space-4);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:var(--space-2)}
-  .plane-top{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-2)}
-  .plane-title{font:700 1rem var(--display);margin:0}
-  .plane-repo{font:500 .75rem var(--mono);color:var(--muted)}
-  .plane-score{font:700 1.55rem/1.1 var(--display)}
-  .plane-rows{border-top:1px solid var(--line);padding-top:var(--space-2);display:flex;flex-direction:column;gap:var(--space-1);font-size:.82rem}
-  .plane-row{display:flex;justify-content:space-between;gap:var(--space-2)}
-  .plane-row span:first-child{color:var(--muted)}
-  .plane-row strong{font-family:var(--mono)}
-  .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(20rem,1fr));gap:var(--space-4);margin-bottom:var(--space-5)}
-  .sec-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:var(--space-2) var(--space-3);margin:0 0 var(--space-3)}
-  .sec-head h3{margin:0;font-size:1.1rem}
-  .sec-head span{font:500 .8rem var(--mono);color:var(--muted)}
-  .badge{display:inline-block;font:600 .75rem/1.6 var(--mono);letter-spacing:.04em;border-radius:var(--pill);padding:1px 9px;white-space:nowrap}
-  .badge.pass{color:var(--good);background:var(--good-soft)}
-  .badge.warn{color:var(--caution);background:var(--caution-soft)}
-  .badge.fail{color:var(--bad);background:var(--bad-soft)}
-  .badge.neutral{color:var(--muted);background:var(--sunken);border:1px solid var(--line)}
-  .pillar-list{display:flex;flex-direction:column;gap:var(--space-3)}
-  .pillar-top{display:flex;justify-content:space-between;font-size:.86rem;margin-bottom:var(--space-1)}
-  .pillar-top strong{font-family:var(--display)}
-  .pillar-top span{font-family:var(--mono);color:var(--muted)}
-  .meter-bar{height:8px;border-radius:var(--pill);background:var(--sunken);border:1px solid var(--line);overflow:hidden}
-  .meter-fill{height:100%;border-radius:var(--pill);background:var(--accent)}
-  .meter-fill.good{background:var(--good)}
-  .meter-fill.caution{background:var(--caution)}
-  .meter-fill.bad{background:var(--bad)}
-  .w-100{width:100%}.w-96{width:96%}.w-92{width:92%}.w-88{width:88%}.w-86{width:86%}.w-84{width:84%}.w-82{width:82%}.w-78{width:78%}.w-74{width:74%}.w-70{width:70%}.w-64{width:64%}.w-58{width:58%}.w-48{width:48%}
-  .drop-panel{margin-bottom:var(--space-5)}
-  .drop-row{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center}
-  .drop-row .filedrop{flex:1 1 18rem;padding:var(--space-4)}
-  .buddy-grid{display:grid;grid-template-columns:minmax(18rem,24rem) 1fr;gap:var(--space-5);align-items:start}
-  @media (max-width:56rem){.buddy-grid{grid-template-columns:1fr}}
-  .buddy-grid .segmented{margin-bottom:var(--space-4)}
-  .phone{background:var(--shell);color:var(--shell-fg);border:2px solid var(--shell-line);border-radius:var(--radius-lg);padding:var(--space-4);box-shadow:var(--shadow-2)}
-  .phone-bar{display:flex;justify-content:space-between;align-items:center;padding-bottom:var(--space-3);border-bottom:1px solid var(--shell-line);margin-bottom:var(--space-3)}
-  .phone-bar strong{font:700 1rem var(--display)}
-  .phone-card{background:var(--shell-hover);border:1px solid var(--shell-line);border-radius:var(--radius-sm);padding:var(--space-3);margin-bottom:var(--space-3)}
-  .phone-card h3{font:600 .78rem var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--shell-muted);margin:0 0 var(--space-2)}
-  .phone-row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);padding:var(--space-1) 0;font-size:.84rem}
-  .phone-nav{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-2);padding-top:var(--space-2);border-top:1px solid var(--shell-line);text-align:center;font:600 .78rem var(--mono)}
-  .phone-tab{padding:var(--space-2);border-radius:var(--radius-sm);color:var(--shell-muted)}
-  .phone-tab.active{background:var(--accent-soft);color:var(--accent)}
-  .after{max-width:var(--page);margin:0 auto;padding-top:24px;padding-left:max(var(--gutter),env(safe-area-inset-left,0px));padding-right:max(var(--gutter),env(safe-area-inset-right,0px))}
-  .credit{margin:0;padding:0 0 calc(24px + env(safe-area-inset-bottom,0px));font:600 .8rem var(--mono);letter-spacing:.04em;color:var(--fg)}
-  .credit a{color:inherit}
-  .portal footer.disclaimer{padding-bottom:10px}
-</style>
+<link rel="stylesheet" href="../assets/avd-ops.css" integrity="sha384-+UAdvbRtvst91Drml0O5DZw9T+/Qo6U/iZlrZKG0qUucYcdwhPDB0cyR/EwF/WAK" crossorigin="anonymous">
+<link rel="stylesheet" href="../assets/avd-ops-portal.css" integrity="sha384-g1YppSrdNzVSceJUwRMhW4oZB85hzNV/vYhXptwkedIsF+tYbTUJbuLnUYYmQ/NU" crossorigin="anonymous">
+<link rel="stylesheet" href="../assets/avd-ops-shell.css" integrity="sha384-Jhqk+2MNcvN1FkOCjmYnBw3AYYkAOc6mbwrzifnsEz8l3VW+NILdw4Dyalc11o/4" crossorigin="anonymous">
+<link rel="stylesheet" href="status.css" integrity="sha384-EKcBlGtSYgmxHhiEKFVdiFFTbb0GfbMJeS1ZNNiYu5uWt97NCEvvrNHBEaeX9pC6" crossorigin="anonymous">
+<script src="../assets/portal-theme.js" integrity="sha384-kA2WTq7T80rdjdz/Zo90YEc7hK7zFP11biU5dtGWaVHoTtFvh6p9YFO0mVB/xWRd" crossorigin="anonymous"></script>
 </head>
 <body class="portal shell">
 <header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
-<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="https://avd-ops.app/deploy/">Deploy</a><a href="https://avd-ops.app/assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="./" aria-current="page">Status</a></nav>
+<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="https://avd-ops.app/workbench/">Workbench</a><a href="https://avd-ops.app/deploy/">Deploy</a><a href="https://avd-ops.app/assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="./" aria-current="page">Status</a></nav>
 <details class="notice" id="disclaimer"><summary><strong class="long">Personal project. Not for production. No warranty.</strong><strong class="short">Not for production</strong></summary>
 <div class="full"><ul><li><strong>Personal project, not for production.</strong> Provided as is, without warranty of any kind (<a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>).</li>
 <li>Not affiliated with, endorsed by or supported by the author's employer, and not an official Microsoft product.</li>
@@ -130,7 +67,7 @@
         </div>
         <div class="segmented" role="radiogroup" aria-label="Sample estate preset" id="preset-group">
           <label><input type="radio" name="preset" value="healthy" checked><span>Healthy Prod</span></label>
-          <label><input type="radio" name="preset" value="sandbox"><span>avd-sandbox<span class="dev-id"> (C11+C21)</span></span></label>
+          <label><input type="radio" name="preset" value="sandbox"><span>Lab bundle<span class="dev-id"> (C11+C21)</span></span></label>
           <label><input type="radio" name="preset" value="drift"><span>Config Drift</span></label>
           <label><input type="radio" name="preset" value="meter"><span>Meter Alert</span></label>
         </div>
@@ -141,7 +78,7 @@
           <label class="filedrop" for="json-file">
             <input type="file" id="json-file" accept=".json,application/json" multiple>
             <span class="what">Drop redacted Estate Facts, Assessment Report, or Benchmark Evidence<span class="dev-id"> (C11 + C21 + C25)</span> JSON files</span>
-            <span class="hint" id="drop-status">Select one or more JSON files from your avd-sandbox run, or click "Test Estate Bundle" to run the parser on a live bundle.</span>
+            <span class="hint" id="drop-status">Select one or more JSON files from your lab run, or click "Test Estate Bundle" to run the parser on a live bundle.</span>
           </label>
           <button type="button" id="load-sandbox-bundle-btn">Test Estate Bundle<span class="dev-id"> (C11+C21)</span></button>
         </div>
@@ -252,7 +189,7 @@
             <h3>avd-buddy Installable Web App Status Roadmap</h3>
             <span>avd-swarm docs/buddy-app.md</span>
           </div>
-          <p>Toggle between the <strong>v1 Status screen (Phases A&ndash;B)</strong> and the <strong>Post-v1 Phase D Five-Plane Estate Status</strong> extension in <code>avd-ops/avd-swarm</code> (<a href="https://avd-ops.app/assistant/">avd-ops.app/assistant/</a>).</p>
+          <p>Toggle between the <strong>v1 Status screen (Phases A&ndash;B)</strong> and the <strong>Post-v1 Phase D Five-Plane Estate Status</strong> extension in <code>avd-ops/avd-swarm</code> (<a href="https://avd-ops.app/workbench/">avd-ops.app/workbench/</a>).</p>
           <div class="segmented" role="radiogroup" aria-label="Buddy version toggle">
             <label><input type="radio" name="buddy-ver" value="v1" checked><span>v1 Status (Kill Switch + Token Cap + Runbooks)</span></label>
             <label><input type="radio" name="buddy-ver" value="v2"><span>Post-v1 / Phase D (+5-Plane Estate Status<span class="dev-id"> C11/C21</span>)</span></label>
@@ -276,16 +213,16 @@
     </section>
 
     <section class="wz-stage hidden" id="tab-automation" aria-labelledby="automation-title">
-      <h2 id="automation-title">Sandbox &amp; companion repo</h2>
+      <h2 id="automation-title">Lab &amp; companion repo</h2>
       <p class="purpose">Generate a live status snapshot in Cloud Shell or wire up the daily workflow in your private companion repository.</p>
 
       <div class="grid-2">
         <div class="card">
           <div class="sec-head">
-            <h3>Generate Status Snapshot in Cloud Shell (avd-sandbox)</h3>
+            <h3>Generate Status Snapshot in Cloud Shell (Lab)</h3>
             <span>avd-current-state PR #71</span>
           </div>
-          <p>Run this standalone block in Azure Cloud Shell (PowerShell) against your <code>avd-sandbox</code> subscription ($0 spend, read-only). Download the emitted <code>avd-current-state-facts-*.json</code> and <code>avd-assessment-*.json</code> files and drop them onto Estate status:</p>
+          <p>Run this standalone block in Azure Cloud Shell (PowerShell) against your <code>&lt;lab-subscription&gt;</code> subscription ($0 spend, read-only). Download the emitted <code>avd-current-state-facts-*.json</code> and <code>avd-assessment-*.json</code> files and drop them onto Estate status:</p>
           <div class="term">
             <div class="term-head">
               <span class="term-label">Collect and build status snapshot</span>
@@ -319,6 +256,6 @@ $pkg = Get-ChildItem (Join-Path $out "pkg") -Directory | Sort-Object LastWriteTi
   </footer>
   <p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p>
 </div>
-<script src="status.js"></script>
+<script defer src="status.js" integrity="sha384-MXwDwpok0pP3vCm7k69EBoLJsVgOrY1qMBW1sx7RtfOdJiFqMUY0Q0VgGXwfzvQA" crossorigin="anonymous"></script>
 </body>
 </html>

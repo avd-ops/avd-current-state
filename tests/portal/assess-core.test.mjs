@@ -4,6 +4,7 @@
 // Run: node --test "tests/portal/*.test.mjs"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -327,32 +328,40 @@ test('a typographic single quote is doubled too: PowerShell ends a string at it'
 const engineBlocks = createRequire(import.meta.url)('../../site/assets/engine/blocks.js');
 const redact = createRequire(import.meta.url)('../../site/assets/engine/redact.js');
 
-test('a published copy pins its repo and ref; a refused value keeps the default', () => {
+test('a published copy pins its repo and commit SHA; non-allowlisted repos or mutable refs keep the default', () => {
   try {
     assert.deepEqual(core.setSource({}, engineBlocks), { repoUrl: '', ref: '', ignored: [] });
     const plain = core.collectCommand({});
     assert.match(plain, /git -C \$repo pull --ff-only --quiet } else { git clone --quiet https:\/\/github\.com\/avd-ops\/avd-current-state\.git \$repo }/);
     assert.equal(core.repoWebUrl(), 'https://github.com/avd-ops/avd-current-state');
 
-    assert.deepEqual(core.setSource({ repoUrl: 'https://github.com/contoso/avd-current-state/', ref: 'v1.2.0' }, engineBlocks), { repoUrl: 'https://github.com/contoso/avd-current-state', ref: 'v1.2.0', ignored: [] });
+    const pinSha = '0123456789abcdef0123456789abcdef01234567';
+    assert.deepEqual(core.setSource({ repoUrl: 'https://github.com/avd-ops/avd-current-state/', ref: pinSha }, engineBlocks), { repoUrl: 'https://github.com/avd-ops/avd-current-state', ref: pinSha, ignored: [] });
     const pinned = core.collectCommand({}).split('\n');
     assert.equal(pinned[0], "$repo = Join-Path $HOME 'avd-current-state-pinned'", 'its own clone: the default one keeps following main');
-    assert.equal(pinned[1], "if (Test-Path (Join-Path $repo '.git')) { git -C $repo remote set-url origin 'https://github.com/contoso/avd-current-state'; git -C $repo fetch --quiet --tags origin } else { git clone --quiet 'https://github.com/contoso/avd-current-state' $repo }");
-    assert.equal(pinned[2], "git -C $repo checkout --quiet --detach 'v1.2.0'; if ($LASTEXITCODE) { throw 'This copy of the portal runs v1.2.0 from https://github.com/contoso/avd-current-state, and the clone could not check it out.' }");
+    assert.equal(pinned[1], "if (Test-Path (Join-Path $repo '.git')) { git -C $repo remote set-url origin 'https://github.com/avd-ops/avd-current-state'; git -C $repo fetch --quiet --tags origin } else { git clone --quiet 'https://github.com/avd-ops/avd-current-state' $repo }");
+    assert.equal(pinned[2], `git -C $repo checkout --quiet --detach '${pinSha}'; if ($LASTEXITCODE) { throw 'This copy of the portal runs ${pinSha} from https://github.com/avd-ops/avd-current-state, and the clone could not check it out.' }`);
     assert.equal(pinned[3], 'Set-Location $repo');
-    assert.equal(core.repoWebUrl(), 'https://github.com/contoso/avd-current-state');
+    assert.equal(core.repoWebUrl(), 'https://github.com/avd-ops/avd-current-state');
 
-    assert.deepEqual(core.setSource({ repoUrl: 'https://github.com/contoso/x.git' }, engineBlocks).ignored, []);
-    assert.match(core.collectCommand({}), /remote set-url origin 'https:\/\/github\.com\/contoso\/x\.git'; git -C \$repo pull --ff-only --quiet/, 'no ref: follow the default branch');
-    assert.equal(core.repoWebUrl(), 'https://github.com/contoso/x');
+    assert.deepEqual(core.setSource({ repoUrl: 'https://github.com/avd-ops/avd-current-state.git' }, engineBlocks).ignored, []);
+    assert.match(core.collectCommand({}), /remote set-url origin 'https:\/\/github\.com\/avd-ops\/avd-current-state\.git'; git -C \$repo pull --ff-only --quiet/, 'no ref: follow the default branch');
+    assert.equal(core.repoWebUrl(), 'https://github.com/avd-ops/avd-current-state');
 
-    for (const bad of [{ repoUrl: 'https://evil.example/a/b' }, { repoUrl: "https://github.com/a/b'; rm -rf ~" }, { repoUrl: 'https://github.com/a/../b' }]) {
+    for (const bad of [
+      { repoUrl: 'https://evil.example/a/b' },
+      { repoUrl: 'https://github.com/contoso/avd-current-state' },
+      { repoUrl: "https://github.com/a/b'; rm -rf ~" },
+      { repoUrl: 'https://github.com/a/../b' }
+    ]) {
       assert.deepEqual(core.setSource(bad, engineBlocks).ignored, ['repoUrl'], JSON.stringify(bad));
       assert.equal(core.collectCommand({}), plain);
     }
-    assert.deepEqual(core.setSource({ repoUrl: 'https://github.com/a/b', ref: "main'; x" }, engineBlocks).ignored, ['ref']);
-    assert.deepEqual(core.setSource({ ref: 'v1' }, engineBlocks).ignored, ['ref'], 'a ref needs its repo');
-    assert.deepEqual(core.setSource({ repoUrl: 'https://github.com/a/b' }, null).ignored, ['repoUrl'], 'no checker, no value');
+    for (const badRef of ['v1.2.0', 'main', '0123456', '0123456789ABCDEF0123456789ABCDEF01234567', "main'; x"]) {
+      assert.deepEqual(core.setSource({ repoUrl: 'https://github.com/avd-ops/avd-current-state', ref: badRef }, engineBlocks).ignored, ['ref'], badRef);
+    }
+    assert.deepEqual(core.setSource({ ref: pinSha }, engineBlocks).ignored, ['ref'], 'a ref needs its repo');
+    assert.deepEqual(core.setSource({ repoUrl: 'https://github.com/avd-ops/avd-current-state' }, null).ignored, ['repoUrl'], 'no checker, no value');
   } finally { core.setSource({}, engineBlocks); }
 });
 
@@ -641,4 +650,140 @@ test('supports ADR 0061 C19 intent/waivers and passes through C21 scoped fields'
   assert.equal(parsed.assessment.provisional, true);
   assert.deepEqual(parsed.assessment.designScopes, v2.designScopes);
   assert.deepEqual(parsed.assessment.constraintResults, v2.constraintResults);
+});
+
+test('H14: pure-JS SHA-256 fallback matches 4 NIST/WebCrypto vectors when crypto.subtle is absent', async () => {
+  const vectors = [
+    ['empty string', ''],
+    ['single-block ASCII', 'abc'],
+    ['56-byte NIST boundary', 'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'],
+    ['multi-byte UTF-8', 'AVD \u2014 caf\u00e9 \ud83d\ude00']
+  ];
+  for (const [label, input] of vectors) {
+    const expected = createHash('sha256').update(input, 'utf8').digest('hex');
+    assert.equal(core.sha256PureHex(input), expected, `${label} (direct pure)`);
+    assert.equal(await core.sha256Hex(input), expected, `${label} (WebCrypto)`);
+  }
+  const origCrypto = globalThis.crypto;
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+  try {
+    for (const [label, input] of vectors) {
+      const expected = createHash('sha256').update(input, 'utf8').digest('hex');
+      assert.equal(await core.sha256Hex(input), expected, `${label} (fallback when crypto absent)`);
+    }
+  } finally {
+    Object.defineProperty(globalThis, 'crypto', { value: origCrypto, configurable: true });
+  }
+});
+
+test('H4: masking pre-pass and REPORT_PATTERNS redact secrets, PEMs, quoted passwords, GUIDs, multi-label tenants, sovereign domains, IPs, and preserve neutral markers', () => {
+  const sample = [
+    'password = "my secret with spaces!"',
+    '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQE\n-----END PRIVATE KEY-----',
+    'tenant sub.fabrikam.onmicrosoft.com and gov.fabrikam.onmicrosoft.us',
+    'macOS /Users/jdoe/work and enclave host.scloud and portal.ic.gov',
+    'public IPv4 203.0.113.5/24 and IPv6 2001:db8:85a3::8a2e:370:7334',
+    'hex key 0123456789abcdef0123456789abcdef',
+    'Bearer abcdefghijklmnopqrstuvwxyz123456',
+    'keep contoso.com and 10.x and <tenant-id> intact'
+  ].join('\n');
+  const masked = core.maskSensitiveText(sample, { privateNames: ['FabrikamCorp'] });
+  for (const leak of ['my secret with spaces!', 'MIIEvQIBADANBgkqhkiG9w0BAQE', 'sub.fabrikam', 'gov.fabrikam', 'jdoe', 'host.scloud', 'portal.ic.gov', '203.0.113.5', '2001:db8:85a3::8a2e:370:7334', '0123456789abcdef0123456789abcdef', 'abcdefghijklmnopqrstuvwxyz123456']) {
+    assert.ok(!masked.includes(leak), `maskSensitiveText leaked ${leak}`);
+  }
+  assert.match(masked, /contoso\.com/);
+  assert.match(masked, /10\.x/);
+  assert.match(masked, /<tenant-id>/);
+
+  const rep = core.buildReport({ stage: 'Analyze', output: sample, settings: {} }, redact);
+  for (const leak of ['my secret with spaces!', 'MIIEvQIBADANBgkqhkiG9w0BAQE', 'sub.fabrikam', 'gov.fabrikam', 'jdoe', 'host.scloud', 'portal.ic.gov', '203.0.113.5', '2001:db8:85a3::8a2e:370:7334', '0123456789abcdef0123456789abcdef', 'abcdefghijklmnopqrstuvwxyz123456']) {
+    assert.ok(!rep.body.includes(leak), `buildReport leaked ${leak}`);
+  }
+});
+
+test('M4: validation guards on buildIntake, parseAssessment, startReview, and Mermaid escaping', () => {
+  const badNet = core.buildIntake({
+    ...answers,
+    userNetworks: [{
+      kind: 'office',
+      allowsClientEndpoints: 'yes',
+      outboundUdpAllowed: 'yes',
+      proxyInPath: 'no',
+      candidateRegionsRttMs: { 'BAD REGION!': 99999 }
+    }]
+  });
+  assert.equal(badNet.intake, null);
+  assert.ok(badNet.errors.some((e) => e.field === 'userNetworks'));
+
+  const badSent = core.buildIntake({
+    ...answers,
+    userNetworks: [{
+      kind: 'office',
+      allowsClientEndpoints: 'yes',
+      outboundUdpAllowed: 'yes',
+      proxyInPath: 'no',
+      sentiment: { sampleBand: '1-2', ratingMedian: 99 }
+    }]
+  });
+  assert.equal(badSent.intake, null);
+
+  assert.match(core.parseAssessment('{"schema":"avd-assessment/v2","estate":"est-0a1b2c3d","generatedUtc":"2026-10-20T10:00:00Z","results":[],"planes":[]}').error, /planes/);
+  assert.match(core.parseAssessment('{"__proto__":{"polluted":true},"schema":"avd-assessment/v1"}').error, /prototype/i);
+
+  const { assessment } = core.parseAssessment(read('tests/portal/fixtures/assessment.json'));
+  const rows = core.startReview(assessment, {
+    schema: 'avd-assessment-review/v1',
+    estate: 'est-0a1b2c3d',
+    decisions: [{ check: 'asm-personal-start-vm-on-connect', outcome: 'warn', disposition: 'constructor', reason: 'toString' }]
+  });
+  assert.equal(rows[0].disposition, '', 'Object.prototype keys must not match REASONS');
+
+  const hostileMmd = core.buildAsIsMermaid(assessment, {
+    existingHub: 'azure-hub',
+    identityConstraints: 'entra-only',
+    preferredRegions: 'eastus2, bad]%%click'
+  });
+  assert.doesNotMatch(hostileMmd, /%%|\bclick\b|bad\]/);
+  assert.match(hostileMmd, /Regions: eastus2/);
+});
+
+test('M1/H13: avdcs-portal-state/v1 schema, valid fixture, re-redaction on export, and negative rejections', () => {
+  const schema = JSON.parse(read('site/portal/portal-state.schema.json'));
+  assert.equal(schema.$schema, 'https://json-schema.org/draft/2020-12/schema');
+  assert.equal(schema.additionalProperties, false);
+  assert.equal(schema.properties.schemaVersion.const, 'avdcs-portal-state/v1');
+
+  const validRaw = read('tests/portal/fixtures/portal-state-valid.json');
+  const ok = core.importPortalState(validRaw);
+  assert.equal(ok.error, '', ok.error);
+  assert.equal(ok.state.step, 'review');
+
+  const exported = core.exportPortalState({
+    ...ok.state,
+    settings: { ...ok.state.settings, subscriptions: 'FabrikamProd' },
+    notes: { other: 'Bearer mysecretbearertoken12345678' },
+    rawPaste: 'should never be exported'
+  }, { redact });
+  assert.equal(exported.state.rawPaste, undefined);
+  assert.doesNotMatch(exported.json, /mysecretbearertoken12345678/);
+  assert.doesNotMatch(exported.json, /FabrikamProd/);
+
+  assert.match(core.importPortalState(read('tests/portal/fixtures/portal-state-invalid-unknown-key.json')).error, /unsupported property/i);
+  assert.match(core.importPortalState(read('tests/portal/fixtures/portal-state-invalid-raw-paste.json')).error, /unredacted secret/i);
+
+  const over512 = JSON.stringify({
+    schemaVersion: 'avdcs-portal-state/v1',
+    step: 'collect',
+    settings: {},
+    answers: {},
+    notes: { other: 'a'.repeat(530000) },
+    intakeBuilt: false
+  });
+  assert.match(core.importPortalState(over512).error, /524288 bytes/);
+
+  let deep = 'leaf';
+  for (let i = 0; i < 36; i++) deep = { nested: deep };
+  assert.match(core.importPortalState(JSON.stringify({ schemaVersion: 'avdcs-portal-state/v1', step: 'collect', settings: {}, answers: { userSentiment: deep }, notes: {}, intakeBuilt: false })).error, /depth/i);
+
+  assert.match(core.importPortalState('{"schemaVersion":"avdcs-portal-state/v1","step":"collect","settings":{},"answers":{},"notes":{},"intakeBuilt":false,"__proto__":{"a":1}}').error, /prototype/i);
 });

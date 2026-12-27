@@ -73,6 +73,9 @@ param(
     # A subscription name or ID. Empty: the current one.
     [string] $Subscription,
 
+    # Optional path to write a sanitized offline/self-host zip (portal-config.js reset to safe defaults + matching SRI).
+    [string] $OutZip,
+
     [switch] $Remove
 )
 
@@ -164,6 +167,30 @@ function Test-RemoteRef {
     $ok = $LASTEXITCODE -eq 0 -and $found.Count -gt 0
     $global:LASTEXITCODE = 0
     $ok
+}
+
+# ---------------------------------------------------------------------
+# Offline -OutZip packaging when invoked without -Location / -Remove
+# ---------------------------------------------------------------------
+if ($OutZip -and -not $Location -and -not $Remove) {
+    $zipStage = Join-Path ([IO.Path]::GetTempPath()) "avdcs-zip-$([guid]::NewGuid().ToString('n').Substring(0, 8))"
+    try {
+        New-Item -ItemType Directory -Path $zipStage | Out-Null
+        foreach ($d in 'portal', 'assets') { Copy-Item -Recurse -Path (Join-Path $PSScriptRoot "site/$d") -Destination (Join-Path $zipStage $d) }
+        Copy-Item -Path (Join-Path $PSScriptRoot 'site/portal/portal-config.js') -Destination (Join-Path $zipStage 'portal/portal-config.js') -Force
+        $htmlPath = Join-Path $zipStage 'portal/index.html'
+        $cfgBytes = [System.IO.File]::ReadAllBytes((Join-Path $zipStage 'portal/portal-config.js'))
+        $sriRes = Get-AvdcsPortalHtmlWithConfigSri -Html ([System.IO.File]::ReadAllText($htmlPath)) -ConfigBytes $cfgBytes
+        [System.IO.File]::WriteAllText($htmlPath, $sriRes.Html, [System.Text.UTF8Encoding]::new($false))
+        $zipParent = Split-Path -Parent $OutZip
+        if ($zipParent -and -not (Test-Path -LiteralPath $zipParent)) { New-Item -ItemType Directory -Path $zipParent -Force | Out-Null }
+        Compress-Archive -Path (Join-Path $zipStage '*') -DestinationPath $OutZip -Force
+        Write-Step Pass 'Sanitized zip' $OutZip
+    }
+    finally {
+        Remove-Item -Recurse -Force -Path $zipStage -ErrorAction SilentlyContinue
+    }
+    exit 0
 }
 
 $ctx = Get-AzContext
@@ -314,7 +341,12 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) "avdcs-portal-$([guid]::NewGuid().
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     foreach ($d in 'portal', 'assets') { Copy-Item -Recurse -Path (Join-Path $PSScriptRoot "site/$d") -Destination (Join-Path $stage $d) }
-    Set-Content -Path (Join-Path $stage 'portal/portal-config.js') -Value (Get-AvdcsPortalConfigScript -RepoUrl $RepoUrl -Ref $Ref -PortalUrl "$($portalRoot)portal/" -Hosting $Hosting) -NoNewline
+    $portalCfgText = (Get-AvdcsPortalConfigScript -RepoUrl $RepoUrl -Ref $Ref -PortalUrl "$($portalRoot)portal/" -Hosting $Hosting) -replace "`r`n", "`n"
+    $portalCfgPath = Join-Path $stage 'portal/portal-config.js'
+    [System.IO.File]::WriteAllText($portalCfgPath, $portalCfgText, [System.Text.UTF8Encoding]::new($false))
+    $portalHtmlPath = Join-Path $stage 'portal/index.html'
+    $sriRes = Get-AvdcsPortalHtmlWithConfigSri -Html ([System.IO.File]::ReadAllText($portalHtmlPath)) -ConfigBytes ([System.IO.File]::ReadAllBytes($portalCfgPath))
+    [System.IO.File]::WriteAllText($portalHtmlPath, $sriRes.Html, [System.Text.UTF8Encoding]::new($false))
     # The site root opens the portal.
     Set-Content -Path (Join-Path $stage 'index.html') -Value '<!doctype html><meta charset="utf-8"><title>AVD assessment portal</title><meta http-equiv="refresh" content="0; url=/portal/"><p><a href="/portal/">AVD assessment portal</a></p>'
     if ($Hosting -eq 'StaticWebApp') {
@@ -395,6 +427,18 @@ try {
         $stale = @(Get-AzStorageBlob -Context $sctx -Container '$web' -ErrorAction SilentlyContinue | Where-Object { $_ -and $keep -notcontains $_.Name })
         foreach ($b in $stale) { Remove-AzStorageBlob -Context $sctx -Container '$web' -Blob $b.Name -Force }
         Write-Step Pass 'Upload ($web)' "$uploaded files$(if ($stale.Count) { ", $($stale.Count) old ones removed" })."
+    }
+
+    if ($OutZip) {
+        $portalCfgPath = Join-Path $stage 'portal/portal-config.js'
+        $portalHtmlPath = Join-Path $stage 'portal/index.html'
+        Copy-Item -Path (Join-Path $PSScriptRoot 'site/portal/portal-config.js') -Destination $portalCfgPath -Force
+        $sriRes = Get-AvdcsPortalHtmlWithConfigSri -Html ([System.IO.File]::ReadAllText($portalHtmlPath)) -ConfigBytes ([System.IO.File]::ReadAllBytes($portalCfgPath))
+        [System.IO.File]::WriteAllText($portalHtmlPath, $sriRes.Html, [System.Text.UTF8Encoding]::new($false))
+        $zipParent = Split-Path -Parent $OutZip
+        if ($zipParent -and -not (Test-Path -LiteralPath $zipParent)) { New-Item -ItemType Directory -Path $zipParent -Force | Out-Null }
+        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $OutZip -Force
+        Write-Step Pass 'Sanitized zip' $OutZip
     }
 }
 finally {
