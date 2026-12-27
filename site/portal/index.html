@@ -94,7 +94,7 @@
     <div class="slot">
       <div class="stop" id="collect-run">
         <p class="runline">For <strong class="runin-where">Cloud Shell, PowerShell</strong><button type="button" class="linkbtn" data-runin-change>Change</button></p>
-        <div class="term"><div class="term-head"><span class="term-label">Collect and pseudonymize</span><button type="button" data-copy="collect-cmd">Copy</button></div><pre id="collect-cmd"></pre></div>
+        <div class="term"><div class="term-head"><span class="term-label">Collect and pseudonymize</span><button type="button" data-copy="collect-cmd">Copy</button></div><pre id="collect-cmd" tabindex="0"></pre></div>
       </div>
       <div class="stop" id="collect-paste-stop">
         <label class="field"><span>Paste everything from the command to the last line</span><textarea class="paste" id="collect-paste" spellcheck="false" autocomplete="off"></textarea></label>
@@ -107,7 +107,7 @@
     </details>
     <details class="more" id="reader-run"><summary>Running it on a schedule? Check the optional reader</summary>
       <p>An optional read-only identity lets GitHub Actions in your private repo run the collector with nobody signed in. Set it up from the <a href="https://github.com/avd-ops/avd-current-state/blob/main/docs/reader-identity.md">reader guide</a>; this check only reads.</p>
-      <div class="term"><div class="term-head"><span class="term-label">Check the reader</span><button type="button" data-copy="reader-cmd">Copy</button></div><pre id="reader-cmd"></pre></div>
+      <div class="term"><div class="term-head"><span class="term-label">Check the reader</span><button type="button" data-copy="reader-cmd">Copy</button></div><pre id="reader-cmd" tabindex="0"></pre></div>
     </details>
   </section>
 
@@ -169,7 +169,7 @@
     <div id="intake-errors" aria-live="polite"></div>
     <div id="intake-out" class="hidden gap">
       <p class="runline">For <strong class="runin-where">Cloud Shell, PowerShell</strong><button type="button" class="linkbtn" data-runin-change>Change</button></p>
-      <div class="term"><div class="term-head"><span class="term-label">Write intake.json</span><button type="button" data-copy="intake-cmd">Copy</button></div><pre id="intake-cmd"></pre></div>
+      <div class="term"><div class="term-head"><span class="term-label">Write intake.json</span><button type="button" data-copy="intake-cmd">Copy</button></div><pre id="intake-cmd" tabindex="0"></pre></div>
       <div class="actions"><a class="btnlink secondary" id="intake-download" href="#" download="intake.json">Download intake.json</a><span class="quiet">It holds no names, so this block is safe to paste.</span></div>
     </div>
     <details class="more"><summary>About the notes and intake.json</summary>
@@ -183,7 +183,7 @@
     <div class="slot">
       <div class="stop" id="analyze-run">
         <p class="runline">For <strong class="runin-where">Cloud Shell, PowerShell</strong><button type="button" class="linkbtn" data-runin-change>Change</button></p>
-        <div class="term"><div class="term-head"><span class="term-label">Validate</span><button type="button" data-copy="analyze-cmd">Copy</button></div><pre id="analyze-cmd"></pre></div>
+        <div class="term"><div class="term-head"><span class="term-label">Validate</span><button type="button" data-copy="analyze-cmd">Copy</button></div><pre id="analyze-cmd" tabindex="0"></pre></div>
       </div>
       <div class="stop" id="analyze-paste-stop">
         <label class="field"><span>Paste everything from the command to the last line</span><textarea class="paste" id="analyze-paste" spellcheck="false" autocomplete="off"></textarea></label>
@@ -221,7 +221,7 @@
         <label class="switch"><input type="checkbox" id="hide-pass" checked><span><strong>Hide passing checks</strong></span></label>
         <label class="field"><span>Reviewed on</span><input type="text" id="reviewedOn" autocomplete="off" placeholder="2026-10-21"></label>
       </div>
-      <div class="table-wrap findings-wrap">
+      <div class="table-wrap findings-wrap" tabindex="0" role="region" aria-label="Findings, worst first">
         <table class="findings">
           <caption>Findings, worst first</caption>
           <thead><tr><th scope="col">Check</th><th scope="col">Outcome</th><th scope="col">Decision</th><th scope="col">Reason</th><th scope="col">Review by</th><th scope="col">Private note</th></tr></thead>
@@ -232,7 +232,7 @@
       <div id="review-errors" aria-live="polite"></div>
       <div id="review-out" class="hidden gap">
         <p class="runline">For <strong class="runin-where">Cloud Shell, PowerShell</strong><button type="button" class="linkbtn" data-runin-change>Change</button></p>
-        <div class="term"><div class="term-head"><span class="term-label">Write review.json</span><button type="button" data-copy="review-cmd">Copy</button></div><pre id="review-cmd"></pre></div>
+        <div class="term"><div class="term-head"><span class="term-label">Write review.json</span><button type="button" data-copy="review-cmd">Copy</button></div><pre id="review-cmd" tabindex="0"></pre></div>
         <div class="actions"><a class="btnlink secondary" id="review-download" href="#" download="review.json">Download review.json</a><span class="quiet">It holds no names, so this block is safe to paste.</span></div>
       </div>
     </div>
@@ -251,7 +251,7 @@
       <div class="row">
         <label class="field"><span>Planned on</span><input type="text" id="plannedOn" autocomplete="off" placeholder="2026-10-22"></label>
       </div>
-      <div class="table-wrap findings-wrap">
+      <div class="table-wrap findings-wrap" tabindex="0" role="region" aria-label="The plan, in priority order">
         <table class="findings">
           <caption>The plan, in priority order: gap, warn, unknown; then severity</caption>
           <thead><tr><th scope="col">Order</th><th scope="col">Plane</th><th scope="col">Check</th><th scope="col">Outcome</th><th scope="col">Change</th><th scope="col">Why</th></tr></thead>
@@ -263,7 +263,7 @@
       <div id="plan-errors" aria-live="polite"></div>
       <div id="plan-out" class="hidden gap">
         <p class="runline">For <strong class="runin-where">Cloud Shell, PowerShell</strong><button type="button" class="linkbtn" data-runin-change>Change</button></p>
-        <div class="term"><div class="term-head"><span class="term-label">Write plan.json</span><button type="button" data-copy="plan-cmd">Copy</button></div><pre id="plan-cmd"></pre></div>
+        <div class="term"><div class="term-head"><span class="term-label">Write plan.json</span><button type="button" data-copy="plan-cmd">Copy</button></div><pre id="plan-cmd" tabindex="0"></pre></div>
         <div class="actions"><a class="btnlink secondary" id="plan-download" href="#" download="plan.json">Download plan.json</a><a class="btnlink secondary" id="plan-md-download" href="#" download="plan.md">Download plan.md</a><span class="quiet">They hold no names, so this block is safe to paste.</span></div>
       </div>
     </div>
@@ -291,7 +291,7 @@
 <script defer src="../assets/engine/statelines.js" integrity="sha384-5OQaE1B222ua+weo3+8GFvzIzaVLhB5xrxEJqtD6Goqcst3ow8jyGuBPNHGPb41p" crossorigin="anonymous"></script>
 <script defer src="../assets/engine/redact.js" integrity="sha384-7RWiABseNT6O9+UCqZGSoJqrbDIfcfbqJsfK/FshbzQfH5XTIE0oY2rz3MSY41CH" crossorigin="anonymous"></script>
 <script defer src="assess-catalog.js" integrity="sha384-4zC6/dkTSXb7vndg7hCtdQabV7+sQk0t5LOxdrkpT5kXC58d6GI/pYVR86WH9heI" crossorigin="anonymous"></script>
-<script defer src="assess-core.js" integrity="sha384-1+ykg5BAThmbb2tH+RiwuglBRj+R/P03e5eE4ElI7qegm+uWKJ0UEYziIzfAOHez" crossorigin="anonymous"></script>
+<script defer src="assess-core.js" integrity="sha384-O7JrhjSiNbM1Z6n8+TiX7jrbABPQrFkT0xYEddXN5hYuRODMbwLgvMfYlpJbXzGY" crossorigin="anonymous"></script>
 <script defer src="portal.js" integrity="sha384-iAnoqVuvs4MVpYm+CDPhTPTgSK9tZ26zvASkwGcwtdNRjkF02nwJNubOQ/sn5gEh" crossorigin="anonymous"></script>
 </body>
 </html>

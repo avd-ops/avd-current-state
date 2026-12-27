@@ -108,8 +108,8 @@
     if (!out) return '';
     out = out
       .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '<private-key>')
-      .replace(/((?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)"(?:\\.|[^"\r\n])*"/gi, '$1"<secret>"')
-      .replace(/((?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)'(?:\\.|[^'\r\n])*'/gi, "$1'<secret>'")
+      .replace(/((?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)"[^"\\\r\n]*(?:\\.[^"\\\r\n]*)*"/gi, '$1"<secret>"')
+      .replace(/((?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)'[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*'/gi, "$1'<secret>'")
       .replace(/((?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)(?!<)[^\s"',;]+/gi, '$1<secret>')
       .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, '<token>')
       .replace(/\b(Bearer\s+)(?!<)[A-Za-z0-9._~+/=-]{16,}/gi, '$1<token>')
@@ -1439,8 +1439,8 @@
   // names). Nothing is sent: the page opens GitHub's new-issue form and the operator submits it.
   const REPORT_PATTERNS = [
     { kind: 'secret', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
-    { kind: 'secret', re: /(?<pre>(?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)(?<value>"(?:\\.|[^"\r\n])*")/gi },
-    { kind: 'secret', re: /(?<pre>(?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)(?<value>'(?:\\.|[^'\r\n])*')/gi },
+    { kind: 'secret', re: /(?<pre>(?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)(?<value>"[^"\\\r\n]*(?:\\.[^"\\\r\n]*)*")/gi },
+    { kind: 'secret', re: /(?<pre>(?:password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey)["']?\s*[=:]\s*)(?<value>'[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*')/gi },
     { kind: 'secret', re: /(?<![A-Za-z0-9_:-])(?<value>(?:[0-9a-f]{32}|[0-9a-f]{48,128}))(?![A-Za-z0-9_-])/gi },
     { kind: 'subscription', re: /(?<pre>Validating subscription: )(?<value>[^\n]+?)(?<post> \()/g },
     { kind: 'subscription', re: /(?<pre>subscription ')(?<value>[^'\n]+)(?<post>')/gi },
