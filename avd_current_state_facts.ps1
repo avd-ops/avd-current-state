@@ -1085,6 +1085,10 @@ function Get-SubscriptionFact {
                 }).Count
         }
         $entry.vmSizes = Get-CountMap @($vms | ForEach-Object { Get-Prop $_ 'VMSize' }) '^Standard_[A-Za-z0-9_]{1,40}$'
+        $knownVmSkus = @($entry.vmSizes.Keys | Where-Object { $_ -ne 'unknown' })
+        if ($vms.Count -gt 0 -and $knownVmSkus.Count -gt 0) {
+            $entry.sessionHosts.vmSkuMixed = [bool]($knownVmSkus.Count -gt 1)
+        }
         if ($vms.Count -gt 0) {
             $gpuHosts = 0; $gpuComputeSkus = 0; $gpuRetiredSkus = 0; $gpuDriverMissing = 0; $gpuMaxSessionOver25 = 0
             $hasExtData = ($extRows.Count -gt 0 -or $ds['vm-extensions'].Count -gt 0)
@@ -1764,8 +1768,10 @@ function Get-EntraFact {
     $kerberosReady = @($sps | Where-Object { Test-KerberosStoragePrincipalReady -ServicePrincipal $_ -OAuth2Grants $oauth2Grants -Applications $applications -RequireCloudGroupSidTag $RequireCloudGroupSidTag }).Count
     $eligibleSeats = 0
     $win365Seats = 0
+    $skuCounts = @{}
     foreach ($sku in $skus) {
-        $enabled = [int](Get-PathValue $sku 'prepaidUnits.enabled' 0)
+        $rawEnabled = Get-PathValue $sku 'prepaidUnits.enabled' 0
+        $enabled = if ("$rawEnabled" -match '^-?\d+$') { [int]$rawEnabled } else { 0 }
         $consumed = [int](Get-Prop $sku 'consumedUnits' 0)
         $part = "$(Get-Prop $sku 'skuPartNumber' '')"
         if ($enabled -gt $consumed) {
@@ -1775,8 +1781,20 @@ function Get-EntraFact {
                 $eligibleSeats += ($enabled - $consumed)
             }
         }
+        if ($enabled -ge 0) {
+            $safePart = Get-PublicValue -Value $part -Pattern '^[A-Za-z0-9][A-Za-z0-9 ._/+()-]{0,63}$'
+            if ($skuCounts.ContainsKey($safePart)) {
+                $skuCounts[$safePart] += $enabled
+            } else {
+                $skuCounts[$safePart] = $enabled
+            }
+        }
     }
-    return [ordered]@{
+    $skuMap = [ordered]@{}
+    foreach ($k in ($skuCounts.Keys | Sort-Object)) {
+        $skuMap[$k] = [int]$skuCounts[$k]
+    }
+    $result = [ordered]@{
         userGroupsAssigned             = [int]$GroupRoleAssignments
         dynamicHostGroups              = [int]$dynamicGroups
         caPoliciesTargetingAvd         = $caStates
@@ -1788,6 +1806,10 @@ function Get-EntraFact {
         skuAvdEligibleAvailable        = [int]$eligibleSeats
         skuWin365Available             = [int]$win365Seats
     }
+    if ($skus.Count -gt 0 -and $skuMap.Count -gt 0) {
+        $result.subscribedSkus = $skuMap
+    }
+    return $result
 }
 
 function Get-IntuneFact {
@@ -2025,6 +2047,588 @@ function Get-ValidationFact {
     return $facts
 }
 
+function Get-IsolationEdge {
+    # Derives deduplicated, canonically sorted cross-scope resource sharing edges (ADR 0061)
+    # using only sub-* and hp-* pseudonyms. Never emits GUIDs, names, or paths.
+    param(
+        [hashtable]$SubscriptionDirs = @{},
+        [string]$CollectorPackageDir = ''
+    )
+
+    $edgeSet = @{}
+    $edgeList = New-Object System.Collections.Generic.List[object]
+
+    $getSubGuid = {
+        param([string]$ArmId)
+        if ([string]::IsNullOrWhiteSpace($ArmId)) { return '' }
+        if ($ArmId -match '(?i)/subscriptions/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})') {
+            return $Matches[1].ToLowerInvariant()
+        }
+        return ''
+    }
+
+    $addEdge = {
+        param([string]$ScopeA, [string]$ScopeB, [string]$Surface)
+        if ([string]::IsNullOrWhiteSpace($ScopeA) -or [string]::IsNullOrWhiteSpace($ScopeB) -or [string]::IsNullOrWhiteSpace($Surface)) { return }
+        if ($ScopeA -cnotmatch '^(sub|hp)-[0-9a-f]{8}$') { return }
+        if ($ScopeB -cnotmatch '^(sub|hp)-[0-9a-f]{8}$') { return }
+        if ($ScopeA -ceq $ScopeB) { return }
+        $left = $ScopeA
+        $right = $ScopeB
+        if ([string]::CompareOrdinal($left, $right) -gt 0) {
+            $left = $ScopeB
+            $right = $ScopeA
+        }
+        $key = "$left|$right|$Surface"
+        if (-not $edgeSet.ContainsKey($key)) {
+            $edgeSet[$key] = $true
+            $edgeList.Add([ordered]@{
+                    scopeId           = $left
+                    sharedWithScopeId = $right
+                    surface           = $Surface
+                })
+        }
+    }
+
+    $addPairwiseEdges = {
+        param([string[]]$ScopeIds, [string]$Surface)
+        $unique = @($ScopeIds | Where-Object { $_ } | Sort-Object -Unique)
+        for ($i = 0; $i -lt $unique.Count; $i++) {
+            for ($j = $i + 1; $j -lt $unique.Count; $j++) {
+                & $addEdge $unique[$i] $unique[$j] $Surface
+            }
+        }
+    }
+
+    $hpArmToInfo = @{}
+    $vmToHp = @{}
+    $storageIdsByName = @{}
+    $storageSubById = @{}
+    $dcrWorkspaces = @{}
+    $hpsByVnetKey = @{}
+
+    # Pass 1: index host pools, session host VMs, storage accounts, DCRs, and VM->VNet links across all collected subscriptions.
+    foreach ($subGuidRaw in ($SubscriptionDirs.Keys | Sort-Object)) {
+        $subGuid = "$subGuidRaw".Trim().ToLowerInvariant()
+        if (-not $subGuid) { continue }
+        $subPseudo = Get-Pseudonym 'sub' $subGuid
+        $subDir = $SubscriptionDirs[$subGuidRaw]
+        $rebuildDir = Join-Path $subDir 'rebuild'
+
+        $hpByNameInSub = @{}
+        $hpsInSub = New-Object System.Collections.Generic.List[string]
+        $hpRows = @(Read-Dataset -Directory $subDir -Name 'avd-host-pools')
+        if ($hpRows.Count -eq 0) {
+            foreach ($rbHp in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.desktopvirtualization-hostpools.json'))) {
+                $hpRows += [pscustomobject]@{
+                    Name = Get-Prop $rbHp 'name'
+                    Id   = Get-Prop $rbHp 'id'
+                }
+            }
+        }
+        foreach ($hp in $hpRows) {
+            $hpArmId = "$(Get-Prop $hp 'Id' '')".Trim()
+            if (-not $hpArmId) { continue }
+            $hpPseudo = Get-Pseudonym 'hp' $hpArmId
+            $hpArmLower = $hpArmId.ToLowerInvariant()
+            $hpNameLower = "$(Get-Prop $hp 'Name' '')".Trim().ToLowerInvariant()
+            $info = [pscustomobject]@{
+                HpPseudo  = $hpPseudo
+                HpArmId   = $hpArmLower
+                SubGuid   = $subGuid
+                SubPseudo = $subPseudo
+            }
+            $hpArmToInfo[$hpArmLower] = $info
+            if ($hpNameLower) { $hpByNameInSub[$hpNameLower] = $info }
+            [void]$hpsInSub.Add($hpPseudo)
+        }
+        if ($hpsInSub.Count -gt 1) {
+            & $addPairwiseEdges @($hpsInSub.ToArray()) 'subscription'
+        }
+
+        foreach ($sh in @(Read-Dataset -Directory $subDir -Name 'avd-session-hosts')) {
+            $poolLower = "$(Get-Prop $sh 'HostPool' '')".Trim().ToLowerInvariant()
+            $vmArmLower = "$(Get-Prop $sh 'ResourceId' '')".Trim().ToLowerInvariant()
+            if ($vmArmLower -and $hpByNameInSub.ContainsKey($poolLower)) {
+                $vmToHp[$vmArmLower] = $hpByNameInSub[$poolLower]
+            }
+        }
+        foreach ($rbSh in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.desktopvirtualization-hostpools-sessionhosts.json'))) {
+            $rbShId = "$(Get-Prop $rbSh 'id' '')".ToLowerInvariant()
+            $vmArmLower = "$(Get-PathValue $rbSh 'properties.resourceId' '')".Trim().ToLowerInvariant()
+            if ($vmArmLower -and -not $vmToHp.ContainsKey($vmArmLower) -and $rbShId -match '^(.+?)/sessionhosts/') {
+                $hpKey = $Matches[1]
+                if ($hpArmToInfo.ContainsKey($hpKey)) {
+                    $vmToHp[$vmArmLower] = $hpArmToInfo[$hpKey]
+                }
+            }
+        }
+
+        foreach ($st in @(Read-Dataset -Directory $subDir -Name 'storage-accounts')) {
+            $stId = "$(Get-Prop $st 'Id' '')".Trim().ToLowerInvariant()
+            $stName = "$(Get-Prop $st 'StorageAccountName' '')".Trim().ToLowerInvariant()
+            if ($stId) {
+                $stSub = & $getSubGuid $stId
+                if (-not $stSub) { $stSub = $subGuid }
+                $storageSubById[$stId] = $stSub
+                if ($stName) {
+                    if (-not $storageIdsByName.ContainsKey($stName)) {
+                        $storageIdsByName[$stName] = New-Object System.Collections.Generic.List[string]
+                    }
+                    if (-not $storageIdsByName[$stName].Contains($stId)) {
+                        [void]$storageIdsByName[$stName].Add($stId)
+                    }
+                }
+            }
+        }
+
+        foreach ($dcr in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.insights-datacollectionrules.json'))) {
+            Add-KnownName (Get-Prop $dcr 'name')
+            Add-KnownName (Get-Prop $dcr 'id')
+            $dcrId = "$(Get-Prop $dcr 'id' '')".Trim().ToLowerInvariant()
+            if (-not $dcrId) { continue }
+            $wsList = New-Object System.Collections.Generic.List[string]
+            foreach ($laDest in @(Get-PathValue $dcr 'properties.destinations.logAnalytics' @())) {
+                $wsId = "$(Get-Prop $laDest 'workspaceResourceId' '')".Trim()
+                if ($wsId) {
+                    Add-KnownName $wsId
+                    $wsLower = $wsId.ToLowerInvariant()
+                    if (-not $wsList.Contains($wsLower)) { [void]$wsList.Add($wsLower) }
+                }
+            }
+            if ($wsList.Count -gt 0) { $dcrWorkspaces[$dcrId] = @($wsList.ToArray()) }
+        }
+
+        # Map NICs -> VNet keys for PE-to-HostPool correlation
+        $nicIdToVmId = @{}
+        foreach ($rbVm in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.compute-virtualmachines.json'))) {
+            $vmIdLower = "$(Get-Prop $rbVm 'id' '')".Trim().ToLowerInvariant()
+            if (-not $vmIdLower) { continue }
+            foreach ($nicRef in @(Get-PathValue $rbVm 'properties.networkProfile.networkInterfaces' @())) {
+                $nicId = "$(Get-Prop $nicRef 'id' '')".Trim().ToLowerInvariant()
+                if ($nicId) { $nicIdToVmId[$nicId] = $vmIdLower }
+            }
+        }
+        foreach ($nic in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.network-networkinterfaces.json'))) {
+            Add-KnownName (Get-Prop $nic 'name')
+            Add-KnownName (Get-Prop $nic 'id')
+            $nicId = "$(Get-Prop $nic 'id' '')".Trim().ToLowerInvariant()
+            $vmIdLower = "$(Get-PathValue $nic 'properties.virtualMachine.id' '')".Trim().ToLowerInvariant()
+            if (-not $vmIdLower -and $nicId -and $nicIdToVmId.ContainsKey($nicId)) {
+                $vmIdLower = $nicIdToVmId[$nicId]
+            }
+            if (-not $vmIdLower -or -not $vmToHp.ContainsKey($vmIdLower)) { continue }
+            $hpInfo = $vmToHp[$vmIdLower]
+            foreach ($ipCfg in @(Get-PathValue $nic 'properties.ipConfigurations' @())) {
+                $subnetId = "$(Get-PathValue $ipCfg 'properties.subnet.id' '')".Trim().ToLowerInvariant()
+                if (-not $subnetId) { continue }
+                if ($subnetId -match '^(.+?/providers/microsoft\.network/virtualnetworks/([^/]+))/subnets/') {
+                    $vnetArmId = $Matches[1]
+                    $vnetNameKey = "$subGuid|$($Matches[2])"
+                    foreach ($vk in @($vnetArmId, $vnetNameKey)) {
+                        if (-not $hpsByVnetKey.ContainsKey($vk)) {
+                            $hpsByVnetKey[$vk] = New-Object System.Collections.Generic.List[object]
+                        }
+                        if (@($hpsByVnetKey[$vk] | Where-Object { $_.HpPseudo -ceq $hpInfo.HpPseudo }).Count -eq 0) {
+                            [void]$hpsByVnetKey[$vk].Add($hpInfo)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    $resolveStorageKey = {
+        param([string]$StorageArmId, [string]$AccountName)
+        if (-not [string]::IsNullOrWhiteSpace($StorageArmId)) {
+            $idLower = $StorageArmId.Trim().ToLowerInvariant()
+            $stSub = & $getSubGuid $idLower
+            return [pscustomobject]@{ Key = $idLower; SubGuid = $stSub }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($AccountName)) {
+            $nameLower = $AccountName.Trim().ToLowerInvariant()
+            if ($storageIdsByName.ContainsKey($nameLower) -and $storageIdsByName[$nameLower].Count -eq 1) {
+                $resolvedId = $storageIdsByName[$nameLower][0]
+                $stSub = if ($storageSubById.ContainsKey($resolvedId)) { $storageSubById[$resolvedId] } else { & $getSubGuid $resolvedId }
+                return [pscustomobject]@{ Key = $resolvedId; SubGuid = $stSub }
+            }
+            return [pscustomobject]@{ Key = "name:$nameLower"; SubGuid = '' }
+        }
+        return $null
+    }
+
+    $hpsByStorageKey = @{}
+    $linkHpToStorage = {
+        param($HpInfo, $StorageRef)
+        if ($null -eq $HpInfo -or $null -eq $StorageRef) { return }
+        if (-not $hpsByStorageKey.ContainsKey($StorageRef.Key)) {
+            $hpsByStorageKey[$StorageRef.Key] = New-Object System.Collections.Generic.List[string]
+        }
+        if (-not $hpsByStorageKey[$StorageRef.Key].Contains($HpInfo.HpPseudo)) {
+            [void]$hpsByStorageKey[$StorageRef.Key].Add($HpInfo.HpPseudo)
+        }
+        if ($StorageRef.SubGuid -and ($StorageRef.SubGuid -cne $HpInfo.SubGuid)) {
+            Add-KnownName $StorageRef.SubGuid
+            & $addEdge $HpInfo.HpPseudo (Get-Pseudonym 'sub' $StorageRef.SubGuid) 'storage'
+        }
+    }
+
+    $galleryHps = @{}
+    $laScopes = @{}
+    $subsByRolePrincipal = @{}
+
+    # Pass 2: collect peering, storage, gallery, log-analytics, private-dns, and role-assignment links per subscription.
+    foreach ($subGuidRaw in ($SubscriptionDirs.Keys | Sort-Object)) {
+        $subGuid = "$subGuidRaw".Trim().ToLowerInvariant()
+        if (-not $subGuid) { continue }
+        $subPseudo = Get-Pseudonym 'sub' $subGuid
+        $subDir = $SubscriptionDirs[$subGuidRaw]
+        $rebuildDir = Join-Path $subDir 'rebuild'
+
+        # 1. VNet Peering
+        foreach ($vnet in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.network-virtualnetworks.json'))) {
+            Add-KnownName (Get-Prop $vnet 'name')
+            Add-KnownName (Get-Prop $vnet 'id')
+            foreach ($peering in @(Get-PathValue $vnet 'properties.virtualNetworkPeerings' @())) {
+                $remoteId = "$(Get-PathValue $peering 'properties.remoteVirtualNetwork.id' (Get-PathValue $peering 'remoteVirtualNetwork.id' ''))".Trim()
+                if (-not $remoteId) { continue }
+                Add-KnownName $remoteId
+                $remoteSubGuid = & $getSubGuid $remoteId
+                if ($remoteSubGuid -and ($remoteSubGuid -cne $subGuid)) {
+                    Add-KnownName $remoteSubGuid
+                    & $addEdge $subPseudo (Get-Pseudonym 'sub' $remoteSubGuid) 'peering'
+                }
+            }
+        }
+
+        # 2. Storage (run-commands, host-pool/RG FSLogixPath or storage links, private endpoints)
+        foreach ($rcRead in @(Read-JsonFile -Path (Join-Path $rebuildDir 'rest/run-commands.json'))) {
+            if ("$(Get-Prop $rcRead 'status' '')" -ne 'ok') { continue }
+            $parentVmId = "$(Get-Prop $rcRead 'parentId' '')".Trim().ToLowerInvariant()
+            if (-not $parentVmId -or -not $vmToHp.ContainsKey($parentVmId)) { continue }
+            $hpInfo = $vmToHp[$parentVmId]
+            foreach ($rcItem in @(Get-Prop $rcRead 'items' @())) {
+                foreach ($prm in @(Get-PathValue $rcItem 'properties.parameters' @())) {
+                    $pval = "$(Get-Prop $prm 'value' '')"
+                    if ($pval -match '(?i)\\\\([a-z0-9]{3,24})\.file\.core\.') {
+                        $acct = $Matches[1]
+                        Add-KnownName $acct
+                        $stRef = & $resolveStorageKey '' $acct
+                        & $linkHpToStorage $hpInfo $stRef
+                    }
+                }
+            }
+        }
+
+        $rbHpById = @{}
+        foreach ($rbHp in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.desktopvirtualization-hostpools.json'))) {
+            $rbHpId = "$(Get-Prop $rbHp 'id' '')".Trim().ToLowerInvariant()
+            if ($rbHpId) { $rbHpById[$rbHpId] = $rbHp }
+        }
+        $hpByRgName = @{}
+        foreach ($hpRow in @(Read-Dataset -Directory $subDir -Name 'avd-host-pools')) {
+            $hpArmId = "$(Get-Prop $hpRow 'Id' '')".Trim().ToLowerInvariant()
+            if (-not $hpArmId -or -not $hpArmToInfo.ContainsKey($hpArmId)) { continue }
+            $hpInfo = $hpArmToInfo[$hpArmId]
+            $rbHp = if ($rbHpById.ContainsKey($hpArmId)) { $rbHpById[$hpArmId] } else { $null }
+            $rgName = "$(Get-Prop $hpRow 'ResourceGroupName' '')".Trim().ToLowerInvariant()
+            if (-not $rgName -and $hpArmId -match '/resourcegroups/([^/]+)/') { $rgName = $Matches[1] }
+            if ($rgName) {
+                if (-not $hpByRgName.ContainsKey($rgName)) { $hpByRgName[$rgName] = New-Object System.Collections.Generic.List[object] }
+                [void]$hpByRgName[$rgName].Add($hpInfo)
+            }
+            $fslTag = Get-ResourceTagValue -Row $hpRow -RebuildRow $rbHp -TagName 'FSLogixPath'
+            if ($fslTag -match '(?i)\\\\([a-z0-9]{3,24})\.file\.core\.') {
+                $acct = $Matches[1]
+                Add-KnownName $acct
+                $stRef = & $resolveStorageKey '' $acct
+                & $linkHpToStorage $hpInfo $stRef
+            }
+            $linkedStId = Get-ResourceTagValue -Row $hpRow -RebuildRow $rbHp -TagName 'StorageAccountId'
+            if (-not $linkedStId) {
+                $linkedStId = "$(Get-Prop $hpRow 'StorageAccountId' (Get-PathValue $rbHp 'properties.storageAccountId' ''))".Trim()
+            }
+            if ($linkedStId -match '(?i)/providers/microsoft\.storage/storageaccounts/') {
+                Add-KnownName $linkedStId
+                $stRef = & $resolveStorageKey $linkedStId ''
+                & $linkHpToStorage $hpInfo $stRef
+            }
+        }
+        foreach ($rgRow in @(Read-Dataset -Directory $subDir -Name 'resource-groups')) {
+            $rgName = "$(Get-Prop $rgRow 'ResourceGroupName' '')".Trim().ToLowerInvariant()
+            if (-not $rgName -or -not $hpByRgName.ContainsKey($rgName)) { continue }
+            $fslTag = Get-ResourceTagValue -Row $rgRow -RebuildRow $null -TagName 'FSLogixPath'
+            if ($fslTag -match '(?i)\\\\([a-z0-9]{3,24})\.file\.core\.') {
+                $acct = $Matches[1]
+                Add-KnownName $acct
+                $stRef = & $resolveStorageKey '' $acct
+                foreach ($hpInfo in $hpByRgName[$rgName]) {
+                    & $linkHpToStorage $hpInfo $stRef
+                }
+            }
+        }
+
+        $rbPes = @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.network-privateendpoints.json'))
+        if ($rbPes.Count -gt 0) {
+            foreach ($pe in $rbPes) {
+                Add-KnownName (Get-Prop $pe 'name')
+                Add-KnownName (Get-Prop $pe 'id')
+                $peSubnetId = "$(Get-PathValue $pe 'properties.subnet.id' '')".Trim().ToLowerInvariant()
+                $peVnetId = if ($peSubnetId -match '^(.+?/providers/microsoft\.network/virtualnetworks/[^/]+)/subnets/') { $Matches[1] } else { '' }
+                $conns = @(Get-PathValue $pe 'properties.privateLinkServiceConnections' @()) + @(Get-PathValue $pe 'properties.manualPrivateLinkServiceConnections' @())
+                foreach ($c in $conns) {
+                    $plsId = "$(Get-PathValue $c 'properties.privateLinkServiceId' '')".Trim()
+                    if ($plsId -match '(?i)/providers/microsoft\.storage/storageaccounts/') {
+                        Add-KnownName $plsId
+                        $stRef = & $resolveStorageKey $plsId ''
+                        if ($stRef.SubGuid -and ($stRef.SubGuid -cne $subGuid)) {
+                            Add-KnownName $stRef.SubGuid
+                            & $addEdge $subPseudo (Get-Pseudonym 'sub' $stRef.SubGuid) 'storage'
+                        }
+                        if ($peVnetId -and $hpsByVnetKey.ContainsKey($peVnetId)) {
+                            foreach ($hpInfo in $hpsByVnetKey[$peVnetId]) {
+                                & $linkHpToStorage $hpInfo $stRef
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            foreach ($pe in @(Read-Dataset -Directory $subDir -Name 'private-endpoints')) {
+                $peVnetName = "$(Get-Prop $pe 'VNet' '')".Trim().ToLowerInvariant()
+                $grpIds = "$(Get-Prop $pe 'GroupIds' '')".ToLowerInvariant()
+                foreach ($t in ("$(Get-Prop $pe 'TargetResource' '')" -split ',\s*')) {
+                    $tTrim = "$t".Trim()
+                    if (-not $tTrim) { continue }
+                    $tLower = $tTrim.ToLowerInvariant()
+                    $isStorageTarget = ($storageIdsByName.ContainsKey($tLower)) -or ($grpIds -match '\b(file|blob|dfs|table|queue)\b')
+                    if (-not $isStorageTarget) { continue }
+                    $stRef = & $resolveStorageKey '' $tTrim
+                    if ($stRef.SubGuid -and ($stRef.SubGuid -cne $subGuid)) {
+                        Add-KnownName $stRef.SubGuid
+                        & $addEdge $subPseudo (Get-Pseudonym 'sub' $stRef.SubGuid) 'storage'
+                    }
+                    if ($peVnetName) {
+                        $vnetNameKey = "$subGuid|$peVnetName"
+                        if ($hpsByVnetKey.ContainsKey($vnetNameKey)) {
+                            foreach ($hpInfo in $hpsByVnetKey[$vnetNameKey]) {
+                                & $linkHpToStorage $hpInfo $stRef
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        # 3. Shared Image Gallery
+        foreach ($vmRow in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.compute-virtualmachines.json'))) {
+            $vmIdLower = "$(Get-Prop $vmRow 'id' '')".Trim().ToLowerInvariant()
+            if (-not $vmIdLower -or -not $vmToHp.ContainsKey($vmIdLower)) { continue }
+            $hpInfo = $vmToHp[$vmIdLower]
+            $imgRefId = "$(Get-PathValue $vmRow 'properties.storageProfile.imageReference.id' '')".Trim()
+            if ($imgRefId -match '(?i)^(.*?/providers/microsoft\.compute/galleries/[^/]+)') {
+                $galId = $Matches[1].ToLowerInvariant()
+                Add-KnownName $imgRefId
+                Add-KnownName $galId
+                if (-not $galleryHps.ContainsKey($galId)) {
+                    $galleryHps[$galId] = New-Object System.Collections.Generic.List[string]
+                }
+                if (-not $galleryHps[$galId].Contains($hpInfo.HpPseudo)) {
+                    [void]$galleryHps[$galId].Add($hpInfo.HpPseudo)
+                }
+                $galSubGuid = & $getSubGuid $galId
+                if ($galSubGuid -and ($galSubGuid -cne $hpInfo.SubGuid)) {
+                    Add-KnownName $galSubGuid
+                    & $addEdge $hpInfo.HpPseudo (Get-Pseudonym 'sub' $galSubGuid) 'gallery'
+                }
+            }
+        }
+
+        # 4. Log Analytics (diagnostic settings & DCR associations)
+        foreach ($diagRel in @('rest/diagnostic-settings.json', 'rest/subscription-diagnostic-settings.json', 'rest/storage-diagnostic-settings.json', 'rest/storage-account-diagnostic-settings.json', 'rest/storage-blob-diagnostic-settings.json')) {
+            $diagPath = Join-Path $rebuildDir $diagRel
+            if (-not (Test-Path -LiteralPath $diagPath)) { continue }
+            foreach ($read in @(Read-JsonFile -Path $diagPath)) {
+                if ("$(Get-Prop $read 'status' 'ok')" -ne 'ok') { continue }
+                $parentLower = "$(Get-Prop $read 'parentId' '')".Trim().ToLowerInvariant()
+                $scopePseudo = $subPseudo
+                $scopeSubGuid = $subGuid
+                if ($parentLower -and $hpArmToInfo.ContainsKey($parentLower)) {
+                    $scopePseudo = $hpArmToInfo[$parentLower].HpPseudo
+                    $scopeSubGuid = $hpArmToInfo[$parentLower].SubGuid
+                } elseif ($parentLower -and $vmToHp.ContainsKey($parentLower)) {
+                    $scopePseudo = $vmToHp[$parentLower].HpPseudo
+                    $scopeSubGuid = $vmToHp[$parentLower].SubGuid
+                } elseif ($parentLower) {
+                    $pSub = & $getSubGuid $parentLower
+                    if ($pSub) {
+                        $scopeSubGuid = $pSub
+                        $scopePseudo = Get-Pseudonym 'sub' $pSub
+                    }
+                }
+                foreach ($item in @(Get-Prop $read 'items' @())) {
+                    $wsId = "$(Get-PathValue $item 'properties.workspaceId' '')".Trim()
+                    if (-not $wsId) { continue }
+                    Add-KnownName $wsId
+                    $wsLower = $wsId.ToLowerInvariant()
+                    if (-not $laScopes.ContainsKey($wsLower)) {
+                        $laScopes[$wsLower] = New-Object System.Collections.Generic.List[string]
+                    }
+                    if (-not $laScopes[$wsLower].Contains($scopePseudo)) {
+                        [void]$laScopes[$wsLower].Add($scopePseudo)
+                    }
+                    $wsSubGuid = & $getSubGuid $wsLower
+                    if ($wsSubGuid -and $scopeSubGuid -and ($wsSubGuid -cne $scopeSubGuid)) {
+                        Add-KnownName $wsSubGuid
+                        & $addEdge $scopePseudo (Get-Pseudonym 'sub' $wsSubGuid) 'log-analytics'
+                    }
+                }
+            }
+        }
+        foreach ($dcra in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.insights-datacollectionruleassociations.json'))) {
+            Add-KnownName (Get-Prop $dcra 'name')
+            Add-KnownName (Get-Prop $dcra 'id')
+            $dcraId = "$(Get-Prop $dcra 'id' '')".Trim().ToLowerInvariant()
+            $dcrId = "$(Get-PathValue $dcra 'properties.dataCollectionRuleId' '')".Trim().ToLowerInvariant()
+            if (-not $dcrId -or -not $dcrWorkspaces.ContainsKey($dcrId)) { continue }
+            $targetId = if ($dcraId -match '^(.+?)/providers/microsoft\.insights/datacollectionruleassociations/') { $Matches[1] } else { '' }
+            $scopePseudo = $subPseudo
+            $scopeSubGuid = $subGuid
+            if ($targetId -and $vmToHp.ContainsKey($targetId)) {
+                $scopePseudo = $vmToHp[$targetId].HpPseudo
+                $scopeSubGuid = $vmToHp[$targetId].SubGuid
+            } elseif ($targetId -and $hpArmToInfo.ContainsKey($targetId)) {
+                $scopePseudo = $hpArmToInfo[$targetId].HpPseudo
+                $scopeSubGuid = $hpArmToInfo[$targetId].SubGuid
+            } elseif ($targetId) {
+                $tSub = & $getSubGuid $targetId
+                if ($tSub) {
+                    $scopeSubGuid = $tSub
+                    $scopePseudo = Get-Pseudonym 'sub' $tSub
+                }
+            }
+            foreach ($wsLower in @($dcrWorkspaces[$dcrId])) {
+                if (-not $laScopes.ContainsKey($wsLower)) {
+                    $laScopes[$wsLower] = New-Object System.Collections.Generic.List[string]
+                }
+                if (-not $laScopes[$wsLower].Contains($scopePseudo)) {
+                    [void]$laScopes[$wsLower].Add($scopePseudo)
+                }
+                $wsSubGuid = & $getSubGuid $wsLower
+                if ($wsSubGuid -and $scopeSubGuid -and ($wsSubGuid -cne $scopeSubGuid)) {
+                    Add-KnownName $wsSubGuid
+                    & $addEdge $scopePseudo (Get-Pseudonym 'sub' $wsSubGuid) 'log-analytics'
+                }
+            }
+        }
+
+        # 5. Private DNS (private-dns-zone-groups & privateDnsZones/virtualNetworkLinks)
+        foreach ($pdzg in @(Read-JsonFile -Path (Join-Path $rebuildDir 'rest/private-dns-zone-groups.json'))) {
+            if ("$(Get-Prop $pdzg 'status' '')" -ne 'ok') { continue }
+            $parentPeId = "$(Get-Prop $pdzg 'parentId' '')".Trim()
+            $peSubGuid = & $getSubGuid $parentPeId
+            if (-not $peSubGuid) { $peSubGuid = $subGuid }
+            foreach ($item in @(Get-Prop $pdzg 'items' @())) {
+                foreach ($cfg in @(Get-PathValue $item 'properties.privateDnsZoneConfigs' @())) {
+                    $zoneId = "$(Get-PathValue $cfg 'properties.privateDnsZoneId' (Get-Prop $cfg 'privateDnsZoneId' ''))".Trim()
+                    if (-not $zoneId) { continue }
+                    Add-KnownName $zoneId
+                    $dnsSubGuid = & $getSubGuid $zoneId
+                    if ($dnsSubGuid -and ($dnsSubGuid -cne $peSubGuid)) {
+                        Add-KnownName $dnsSubGuid
+                        & $addEdge (Get-Pseudonym 'sub' $peSubGuid) (Get-Pseudonym 'sub' $dnsSubGuid) 'private-dns'
+                    }
+                }
+            }
+        }
+        foreach ($vlink in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.network-privatednszones-virtualnetworklinks.json'))) {
+            $linkId = "$(Get-Prop $vlink 'id' '')".Trim()
+            Add-KnownName (Get-Prop $vlink 'name')
+            Add-KnownName $linkId
+            $dnsSubGuid = & $getSubGuid $linkId
+            if (-not $dnsSubGuid) { $dnsSubGuid = $subGuid }
+            $vnetId = "$(Get-PathValue $vlink 'properties.virtualNetwork.id' '')".Trim()
+            if (-not $vnetId) { continue }
+            Add-KnownName $vnetId
+            $vnetSubGuid = & $getSubGuid $vnetId
+            if ($vnetSubGuid -and ($vnetSubGuid -cne $dnsSubGuid)) {
+                Add-KnownName $vnetSubGuid
+                & $addEdge (Get-Pseudonym 'sub' $vnetSubGuid) (Get-Pseudonym 'sub' $dnsSubGuid) 'private-dns'
+            }
+        }
+
+        # 6. Role assignment principal -> subscription mapping for CA exclusion correlation
+        foreach ($ra in @(Read-Dataset -Directory $subDir -Name 'role-assignments')) {
+            $oid = "$(Get-Prop $ra 'ObjectId' '')".Trim().ToLowerInvariant()
+            if (-not $oid) { continue }
+            $raScope = "$(Get-Prop $ra 'Scope' '')".Trim()
+            $raSub = & $getSubGuid $raScope
+            if (-not $raSub) { $raSub = $subGuid }
+            $raSubPseudo = Get-Pseudonym 'sub' $raSub
+            if (-not $subsByRolePrincipal.ContainsKey($oid)) {
+                $subsByRolePrincipal[$oid] = New-Object System.Collections.Generic.List[string]
+            }
+            if (-not $subsByRolePrincipal[$oid].Contains($raSubPseudo)) {
+                [void]$subsByRolePrincipal[$oid].Add($raSubPseudo)
+            }
+        }
+        foreach ($rbRa in @(Read-JsonFile -Path (Join-Path $rebuildDir 'resources/microsoft.authorization-roleassignments.json'))) {
+            $oid = "$(Get-PathValue $rbRa 'properties.principalId' '')".Trim().ToLowerInvariant()
+            if (-not $oid) { continue }
+            $raScope = "$(Get-PathValue $rbRa 'properties.scope' '')".Trim()
+            $raSub = & $getSubGuid $raScope
+            if (-not $raSub) { $raSub = $subGuid }
+            $raSubPseudo = Get-Pseudonym 'sub' $raSub
+            if (-not $subsByRolePrincipal.ContainsKey($oid)) {
+                $subsByRolePrincipal[$oid] = New-Object System.Collections.Generic.List[string]
+            }
+            if (-not $subsByRolePrincipal[$oid].Contains($raSubPseudo)) {
+                [void]$subsByRolePrincipal[$oid].Add($raSubPseudo)
+            }
+        }
+    }
+
+    foreach ($stKey in $hpsByStorageKey.Keys) {
+        & $addPairwiseEdges @($hpsByStorageKey[$stKey].ToArray()) 'storage'
+    }
+    foreach ($galKey in $galleryHps.Keys) {
+        & $addPairwiseEdges @($galleryHps[$galKey].ToArray()) 'gallery'
+    }
+    foreach ($wsKey in $laScopes.Keys) {
+        & $addPairwiseEdges @($laScopes[$wsKey].ToArray()) 'log-analytics'
+    }
+
+    # 7. Conditional Access exclusions shared across scopes
+    if (-not [string]::IsNullOrWhiteSpace($CollectorPackageDir)) {
+        $entraDir = Join-Path $CollectorPackageDir 'entra'
+        if (Test-Path -LiteralPath $entraDir) {
+            $avdAppIds = @('9cdead84-a844-4324-93f2-b2e6bb768d07', 'a4a365df-50f1-4397-bc59-1a1564b8bb9c', '270efc09-cd0d-444b-a71f-39af4910ec45', '00cb2876-7ebd-4aa4-9cc9-d28bd4d359a9', '0af06dc6-e4b5-4f28-818e-e78e62d137a5')
+            foreach ($ca in @(Read-Dataset -Directory $entraDir -Name 'conditionalAccessPolicies')) {
+                $state = "$(Get-Prop $ca 'state' 'enabled')"
+                if ($state -eq 'disabled') { continue }
+                $incApps = @(Get-PathValue $ca 'conditions.applications.includeApplications' @())
+                $targetsAvd = ($incApps -contains 'All') -or (@($incApps | Where-Object { $avdAppIds -contains "$_" }).Count -gt 0)
+                if (-not $targetsAvd) { continue }
+                $exUsers = @(Get-PathValue $ca 'conditions.users.excludeUsers' @() | ForEach-Object { "$_".Trim().ToLowerInvariant() } | Where-Object { $_ -and $_ -notin @('none', 'guestsorexternalusers', 'all') })
+                $exGroups = @(Get-PathValue $ca 'conditions.users.excludeGroups' @() | ForEach-Object { "$_".Trim().ToLowerInvariant() } | Where-Object { $_ -and $_ -notin @('none', 'all') })
+                foreach ($pidLower in @($exUsers + $exGroups | Sort-Object -Unique)) {
+                    Add-KnownName $pidLower
+                    if ($subsByRolePrincipal.ContainsKey($pidLower)) {
+                        & $addPairwiseEdges @($subsByRolePrincipal[$pidLower].ToArray()) 'ca-exclusion'
+                    }
+                }
+            }
+        }
+    }
+
+    $sortedEdges = @($edgeList | Sort-Object -Property @(
+            @{ Expression = { $_.scopeId } },
+            @{ Expression = { $_.sharedWithScopeId } },
+            @{ Expression = { $_.surface } }
+        ))
+    return , [object[]]$sortedEdges
+}
+
 function Find-Leak {
     # Walks the snapshot. Returns what looks like tenant data; version fields are exempt from the IP check.
     param($Node, [string]$Path = '$')
@@ -2225,6 +2829,7 @@ try {
     }
 
     $subscriptions = @()
+    $subDirs = @{}
     $targetsBySub = @{}
     $groupRoleAssignments = 0
     $azureLocalTotals = @{
@@ -2241,6 +2846,7 @@ try {
         # Same folder naming as the collector's Sanitize-FolderName
         $folder = Join-Path $p.Directory ($subName -replace '[^\w\-\.\s]', '_' -replace '\s+', '_')
         if (-not (Test-Path -LiteralPath $folder)) { Write-FactsLog "A subscription folder is missing from $($p.Name); skipped." -Level WARN; continue }
+        $subDirs[$id] = $folder
         $facts = Get-SubscriptionFact -Directory $folder -SubscriptionId $id -CollectedUtc $p.GeneratedUtc -ManagedDevices $managedDevices -AzureLocalAccumulator $azureLocalTotals
         foreach ($ra in @(Read-Dataset -Directory $folder -Name 'role-assignments')) {
             if ("$(Get-Prop $ra 'RoleDefinitionName' '')" -eq 'Desktop Virtualization User' -and "$(Get-Prop $ra 'ObjectType' '')" -eq 'Group') { $groupRoleAssignments++ }
@@ -2344,6 +2950,15 @@ try {
         }
     }
     $snapshot.validations = $validations
+    $collectorDirForEdges = if ($null -ne $latestCollectorPkg) { $latestCollectorPkg.Directory } else { '' }
+    $isolationEdges = Get-IsolationEdge -SubscriptionDirs $subDirs -CollectorPackageDir $collectorDirForEdges
+    if ($isolationEdges.Count -gt 0) {
+        $edgeLeaks = @(Find-Leak -Node $isolationEdges -Path '$.isolationEdges')
+        if ($edgeLeaks.Count) {
+            throw "Refusing isolationEdges: it looks like it holds tenant data ($(($edgeLeaks | Select-Object -First 5) -join '; '))."
+        }
+        $snapshot.isolationEdges = $isolationEdges
+    }
     $snapshot.redactedValues = $script:RedactedValues
 
     if ($assessInput -and $assessInput.Intake -and "$(Get-Prop $assessInput.Intake 'estate' '')" -cne $snapshot.estate) {
