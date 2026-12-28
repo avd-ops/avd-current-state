@@ -1,8 +1,8 @@
 <#
     The optional avd-ops-reader identity (docs/reader-identity.md): checks and plans as pure functions.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     avd_ops_reader.ps1 reads Microsoft Graph and ARM and hands the objects here; nothing in this module
     calls Azure or GitHub, so every rule tests offline. The collector and validator never load it: they

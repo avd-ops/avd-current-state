@@ -3,8 +3,8 @@
     Offline, read-only planner and cycle scorer for the H1.5 5-fault planted-drift protocol.
 
 .DESCRIPTION
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Read-only tool: makes zero Azure or network calls.
       -Plan    Reads a proposed drift baseline (-BaselinePath from avd_current_state_drift.ps1 -ProposeBaseline)

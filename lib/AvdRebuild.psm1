@@ -1,8 +1,8 @@
 <#
     Rebuild-fidelity reads for the collector (docs/rebuild-fidelity-spec.md).
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Pure functions over data, so they test offline: the scope file, Resource Graph query text, the
     never-collect scrubber and its final scan, and the mapping from saved Resource Graph rows to the

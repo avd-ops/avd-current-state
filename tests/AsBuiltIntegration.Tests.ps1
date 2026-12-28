@@ -23,7 +23,7 @@ Describe 'PR 2 integration: collector -AsBuilt and CollectorVersion provenance' 
     ($help.parameters.parameter | Where-Object name -eq 'AsBuilt') | Should -Not -BeNullOrEmpty
 
     $raw = [System.IO.File]::ReadAllText($script:collector)
-    $raw | Should -Match '\$script:CollectorVersion\s*=\s*''\d+\.\d+\.\d+'''
+    $raw | Should -Match '\$script:CollectorVersion\s*=\s*\(Get-Content -LiteralPath \(Join-Path \$PSScriptRoot ''VERSION''\) -Raw\)\.Trim\(\)'
     $raw | Should -Match '-ScriptVersion\s+\$script:CollectorVersion'
     $raw | Should -Match '\| Version \| ``\$script:CollectorVersion`` \|'
   }

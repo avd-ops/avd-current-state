@@ -7,9 +7,9 @@
     Canonical C11 and C21 outputs never read from or depend on this module.
     Windows PowerShell 5.1 and PowerShell 7 compatible. Offline and read-only.
 
-    Personal project, not for production use. Provided as is, without warranty
-    of any kind (MIT License, see LICENSE). Not affiliated with the author's
-    employer or with Microsoft.
+    Read-only community tool, provided as is without warranty
+    of any kind (MIT License, see LICENSE); not affiliated with the author's
+    employer or Microsoft.
 #>
 
 Set-StrictMode -Version Latest

@@ -4,6 +4,33 @@ All notable changes, in the format of [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+### Breaking (planned for v2.0.0)
+
+- Planned safety default changes for v2.0.0:
+  - Replace automatic PowerShell module installation with explicit opt-in `-AutoInstallModules` (fail-clear guidance by default when required modules are missing).
+  - Document and treat `-Cloud usgov` explicitly as Preview until live US Government validation completes.
+  - Replace the GitHub Pages root redirect stub behavior with the consolidated portal redirect posture.
+
+### Added
+
+- Single-source root `VERSION` file consumed by `avd_current_state_collector.ps1`, `avd_current_state_facts.ps1`, `avd_deployment_validator.ps1`, and `avd_current_state_drift.ps1`, plus `tests/Version.Tests.ps1`.
+- Reference documentation (`docs/reference/*.md`) for all 15 top-level PowerShell scripts and automatic discovery in `.github/workflows/hygiene.yml`.
+- GitHub community profile files (`CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`, and `.github/PULL_REQUEST_TEMPLATE.md`).
+
+### Changed
+
+- Updated `.github/workflows/release-local.yml` to `Release toolkit` with $0/mo unsigned-with-attestation releases (removed `azure/artifact-signing-action`, scoped `id-token: write` to the attestation job only, added `retention-days: 14` on `upload-artifact`, and added `--prerelease` handling for prerelease tags).
+- Replaced remaining retired disclaimer wording in repo-owned scripts, docs, portal files, and tests with `profiles.readonly` wording aligned with `site/assets/disclaimer.json`.
+- Updated `README.md` Quickstart to use pinned Release ZIP downloads with `gh attestation verify` and SHA-256 verification, fixed all 37 box-drawing mojibake lines, removed archived repo promotions in favor of active `avd-swarm` and `avd-benchmark`, clarified Hero vs. Secondary/Preview features, and documented optional `Microsoft.Graph.Authentication` read-only scopes and `az` CLI prerequisites.
+
+### Removed
+
+- Deleted `.github/workflows/dependabot-auto-merge.yml` to enforce owner-merge-only governance and eliminate `startup_failure` checks.
+
+### Fixed
+
+- Fixed CodeQL `js/incomplete-multi-character-sanitization` alert in `tests/portal/site.test.mjs` without weakening assertions.
+
 ## [1.7.0] - 2026-12-28
 
 ### Added
@@ -26,6 +53,32 @@ All notable changes, in the format of [Keep a Changelog](https://keepachangelog.
 
 - Packaged `Export-AvdAsBuiltReport.ps1` in `scripts/Build-AvdToolkitRelease.ps1` and fixed a Windows PowerShell 5.1 single-subnet `StrictMode` edge case in `lib/AvdAnyEstate.psm1` (#213).
 - Widened diagram channels, rendered edge labels as top-layer pills, and fixed gateway transit and management group ordering in `lib/AvdDiagram.psm1` (#218).
+
+## [1.6.0] - 2026-12-27
+
+### Added
+
+- Presence-only C37 governance tags in `avd_current_state_facts.ps1` and `avd-assess@v5.6.0` pin (#209).
+- `entra.subscribedSkus`, `vmSkuMixed`, and 7-surface `isolationEdges` emission in `avd_current_state_collector.ps1` (#208).
+- Root `llms.txt` for agent-readiness parity (#207).
+
+### Changed
+
+- Hardened Assess and Status portals for Workbench Eligible #2 fold (#206).
+- Extracted `site/interrogate/interrogate.css`, dropped `unsafe-inline` from CSP, and updated the header switcher (#205).
+- Synced `avd-assess` pin to `v5.5.0` and `reusable-docs-check` pin to `ec800dea` (#204).
+
+## [1.5.0] - 2026-12-24
+
+### Added
+
+- Wired C19 v2, Mode B workbench parity, and `avd-assess@v5.4.0` pin for interrogation and assessment (#203).
+- Added Deploy tab to the 6-tab header switcher in the portal (#201).
+
+### Changed
+
+- Synced reusable workflow pins, hardened checkout credentials, and enabled `check-workflows` (#202).
+- Simplified affiliation disclaimer to employer or Microsoft (#200).
 
 ## [1.4.0] - 2026-12-23
 

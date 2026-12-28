@@ -4,8 +4,8 @@
     collector run wrote with the values avd-landing-zone's parameters/dev.bicepparam deployed.
 
 .DESCRIPTION
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Prints one line per parameter: name, status and match or NO MATCH. It never prints a value, so the
     output can be pasted into a chat or an issue. Exits 0 when every parameter resolves (found, derived,

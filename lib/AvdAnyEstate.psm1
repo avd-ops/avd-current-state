@@ -1,8 +1,8 @@
 <#
     Any-estate classification and discovery helpers (docs/any-estate-current-state-spec.md, ADR 0053).
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Pure, read-only functions over already-collected Resource Graph and Graph objects. Zero Azure, Graph,
     or vendor API calls; never reads custom tag values or JsonADDomainExtension.properties.settings.

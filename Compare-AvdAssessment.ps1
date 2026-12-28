@@ -3,8 +3,8 @@
     Compares two C21 assessment reports (avd-assessment-*.json) for H1.3 / H1.4 score parity.
 
 .DESCRIPTION
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Offline, read-only tool. Reads two avd-assessment/v1 or avd-assessment/v2 JSON files, compares method metadata,
     pillar scores and coverage, plane coverage and scores, and every per-check outcome, and prints

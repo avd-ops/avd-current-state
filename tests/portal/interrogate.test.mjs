@@ -809,7 +809,7 @@ test('Gate 13: browser CSP, _headers frame-ancestors, exact SRI sha384 hashes, b
       }
     }
     if (f.endsWith('.mjs')) {
-      assert.match(src.split('\n')[0], /Personal project, not for production, as is; not affiliated with the author's employer or Microsoft\./, f);
+      assert.match(src.split('\n')[0], /Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft\./, f);
     }
   }
   assert.doesNotMatch(read('site/interrogate/interrogate-core.mjs'), /\bfetch\s*\(/, 'interrogate-core.mjs must never call fetch');

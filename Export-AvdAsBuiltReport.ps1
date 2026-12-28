@@ -15,8 +15,8 @@
     extraction with streaming decompression-bomb caps, and destination-adjacent recoverable
     publication.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind
-    (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty
+    (MIT License, see LICENSE); not affiliated with the author's employer or Microsoft.
 
 .PARAMETER PackagePath
     Path to an existing avd-current-state collector output directory or .zip archive.

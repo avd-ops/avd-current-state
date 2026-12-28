@@ -1,11 +1,13 @@
-# AVD Tooling for Azure Commercial
+# AVD Current State Toolkit
 
 Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop.
 
-Read-only PowerShell tooling for Azure Virtual Desktop (AVD) environments on Azure
-Commercial. The collector and validator read through Azure Resource Manager and write
-nothing. Their evidence packages feed [avd-second-brain](https://github.com/avd-ops/avd-second-brain), which turns them into a
-living knowledge base of the estate.
+Read-only PowerShell tooling for Azure Virtual Desktop (AVD) and Windows 365 environments
+(**Azure Commercial verified; Azure US Government Preview**). The collector and validator read
+configuration through Azure Resource Manager, Azure Resource Graph, and optional read-only
+Microsoft Graph endpoints, and write nothing to your cloud estate. Their redacted `C11` facts
+and `C21`/`C25` outputs feed active downstream workflows in [avd-swarm](https://github.com/avd-ops/avd-swarm)
+and [avd-benchmark](https://github.com/avd-ops/avd-benchmark).
 
 <!-- generated:disclaimer begin -->
 > [!WARNING]
@@ -23,12 +25,26 @@ living knowledge base of the estate.
 | Direction | Repo | Relationship |
 |---|---|---|
 | Front door | [avd-ops](https://github.com/avd-ops/avd-ops#readme) | Overview, [repo page](https://avd-ops.dev/docs/repos/avd-current-state.html), and [portal](https://avd-ops.app/assess/) |
-| Standards | [avd-assess](https://github.com/avd-ops/avd-assess#readme) | Supplies `method.json` and `endpoints.json` at a pinned commit |
-| Downstream | [avd-migrate](https://github.com/avd-ops/avd-migrate#readme) | Consumes `C11` facts to design `C14` single-pool target baselines |
-| Downstream | [avd-remediate](https://github.com/avd-ops/avd-remediate#readme) | Consumes `C11` and `C21` outputs for root-cause triage |
-| Downstream | [avd-second-brain](https://github.com/avd-ops/avd-second-brain#readme) | Ingests evidence packages and `C11` facts into the estate vault |
-| Drift target | [avd-landing-zone](https://github.com/avd-ops/avd-landing-zone#readme) | Drift check compares live state against what the landing zone deployed |
-| Network | [avd-linecheck](https://github.com/avd-ops/avd-linecheck#readme) | Companion browser network check (`avd-ops.app/linecheck/`) |
+| Standards | [avd-assess](https://github.com/avd-ops/avd-assess#readme) | Supplies `method.json`, `index.json`, schemas, and `interrogation-pack.json` at a pinned release |
+| Downstream | [avd-swarm](https://github.com/avd-ops/avd-swarm#readme) | Consumes redacted `C11` facts through human-approved triage and governance gates |
+| Downstream | [avd-benchmark](https://github.com/avd-ops/avd-benchmark#readme) | Pairs live `C25`/`C27` observational exports with controlled synthetic benchmarks |
+| Drift target | [avd-landing-zone](https://github.com/avd-ops/avd-landing-zone#readme) | Drift check compares live state against what the landing zone deployed (maintenance mode) |
+
+> **Historical note:** Earlier contract specs (`C1`, `C11`, `C14`) originated in archived read-only
+> reference repositories. Active orchestration and benchmarking live in `avd-swarm` and `avd-benchmark`.
+
+### Hero vs. Secondary / Preview Capabilities
+
+- **Hero (core read-only path):** `avd_current_state_collector.ps1` (Commercial verified), `avd_deployment_validator.ps1`, `avd_current_state_facts.ps1` (`-Assess` / `-StatusReport`), `Export-AvdAsBuiltReport.ps1`, and `Export-AvdDiagram.ps1`.
+- **Secondary / companion tools:** `avd_current_state.ps1` (unified front door), `avd_current_state_drift.ps1`, `avd_ops_reader.ps1`, `avd_portal_publish.ps1`, `Compare-AvdAssessment.ps1`, `Export-AvdBenchmarkEvidence.ps1`, `Export-AvdInsightsUsage.ps1`, `Export-AvdNetworkingOutputs.ps1`, `Export-AvdSecurityPosture.ps1`, and `Test-AvdPlantedDrift.ps1`.
+- **Preview:** `-Cloud usgov` (Azure US Government) support and optional multi-plane Entra/Intune/M365/Power Platform reads beyond Azure ARM.
+
+### Credits
+
+The As-Built documentation generator (`Export-AvdAsBuiltReport.ps1`) draws conceptual inspiration from
+**Carl Webster**'s long-running community documentation scripts for Active Directory, Citrix, DNS, and DHCP
+(concept-only, zero third-party code reuse). Thank you to Carl Webster and the EUC community for setting the
+bar for thorough, operator-ready documentation.
 
 | Script | When to run | What it answers |
 |---|---|---|
@@ -38,7 +54,6 @@ living knowledge base of the estate.
 | [`avd_deployment_validator.ps1`](#deployment-validator) | Before and after an AVD deployment | *Is this subscription ready to deploy, and did the deployment land correctly?* Produces a pass/fail report. |
 | [`avd_current_state_facts.ps1`](#facts-snapshot-for-the-brain-and-avd-swarm) | After a collector or validator run | *What can the brain's agents know about this estate?* Turns the packages into one redacted facts snapshot: counts, public values and pseudonyms, no names or IDs. |
 | [`avd_current_state_drift.ps1`](#drift-check) | On a schedule, from a private repository | *Does the estate still match what the landing zone deployed, and who changed what?* Reports drift and unexplained changes; changes nothing. |
-| [`avd_second_brain.ps1`](#second-brain) (in [avd-second-brain](https://github.com/avd-ops/avd-second-brain)) | After every collector or validator run | *What changed, what is still broken, and why is it built this way?* Keeps a Markdown knowledge base of the estate over time. |
 
 ### Unified Front Door (`avd_current_state.ps1`)
 
@@ -81,12 +96,13 @@ security audit.
 - **Azure identity** with at least **Reader** on the target subscriptions
   - `Desktop Virtualization Reader` is recommended for full AVD session host enumeration
   - No write role is needed by either script
+- **Azure CLI (`az`)** (optional): used as a fallback for `az rest` in lightweight `-Mode Summary` / `-Light` runs when no `Az.Accounts` session is active, and for local release verification with `gh`
 - **Internet access** to the PowerShell Gallery, only if the Az modules are not pre-installed
 
-## Az Modules
+## Az and Optional Graph Modules
 
-Missing modules are installed from PSGallery automatically. The exact versions used are
-recorded in every output package.
+Missing Az modules are installed from PSGallery automatically in current v1.x releases. The exact versions used are
+recorded in every output package. (Planned for v2.0.0: explicit opt-in `-AutoInstallModules`.)
 
 | Module | Collector | Validator | Purpose |
 |---|---|---|---|
@@ -99,11 +115,54 @@ recorded in every output package.
 | Az.OperationalInsights | — | Optional | Log Analytics workspaces |
 | Az.RecoveryServices | — | Optional | Recovery Services vaults; backup coverage |
 | Az.Monitor | — | Optional | Diagnostic settings |
+| Microsoft.Graph.Authentication | Optional | Optional | Multi-plane Entra ID, Intune, and M365 read-only discovery (`-Planes entra,intune,m365`) |
+
+### Optional Microsoft Graph Read-Only Scopes
+
+When collecting Entra ID, Intune, or M365 planes (`rebuild/scope.json`), connect using strictly **read-only** delegated or app scopes. Core scopes include:
+
+- `Directory.Read.All`
+- `Policy.Read.All`
+- `DeviceManagementConfiguration.Read.All`
+- `DeviceManagementManagedDevices.Read.All`
+
+Additional plane-specific read-only scopes listed in [`rebuild/scope.json`](rebuild/scope.json) are `Group.Read.All`, `Application.Read.All`, `RoleManagement.Read.Directory`, `DeviceManagementServiceConfig.Read.All`, `CloudPC.Read.All`, `Organization.Read.All`, and `SharePointTenantSettings.Read.All`.
+
+**Strict write-scope ban:** `Test-AvdReadOnlyToken` refuses tokens carrying any `.ReadWrite.*`, `.Write.*`, `.Manage.*`, or `Directory.AccessAsUser.All` scope or role.
 
 If one of the validator's **optional** modules is unavailable, only its own checks report
 `SKIP` and the run continues.
 
-## Azure Cloud Shell
+## Quickstart (Pinned Release ZIP)
+
+Do **not** upload a single `.ps1` file on its own: the collector unconditionally imports
+`lib/AvdRebuild.psm1`, `lib/AvdPortalState.psm1`, `lib/AvdRebuildMap.psm1`, and `rebuild/scope.json`
+from the toolkit directory. Download and verify the full pinned Release ZIP instead.
+
+### Windows (PowerShell 7+) — verify before unblock
+
+```powershell
+$tag = 'v1.7.0'
+$base = "https://github.com/avd-ops/avd-current-state/releases/download/$tag"
+Invoke-WebRequest -Uri "$base/avd-current-state-toolkit.zip" -OutFile './avd-current-state-toolkit.zip'
+Invoke-WebRequest -Uri "$base/avd-current-state-toolkit.zip.sha256" -OutFile './avd-current-state-toolkit.zip.sha256'
+
+# 1. Verify GitHub build provenance attestation (requires GitHub CLI `gh`)
+gh attestation verify './avd-current-state-toolkit.zip' -R avd-ops/avd-current-state
+
+# 2. Verify SHA-256 checksum
+$expected = ((Get-Content -LiteralPath './avd-current-state-toolkit.zip.sha256' -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+$actual = (Get-FileHash -LiteralPath './avd-current-state-toolkit.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actual -ne $expected) { throw "SHA-256 mismatch: expected $expected, got $actual" }
+
+# 3. Unblock and extract only after verification passes
+Unblock-File -LiteralPath './avd-current-state-toolkit.zip'
+Expand-Archive -LiteralPath './avd-current-state-toolkit.zip' -DestinationPath './avd-current-state' -Force
+Set-Location './avd-current-state'
+./avd_current_state_collector.ps1
+```
+
+### Azure Cloud Shell (`curl` + `unzip`)
 
 Both scripts detect Cloud Shell automatically:
 
@@ -111,9 +170,16 @@ Both scripts detect Cloud Shell automatically:
 - **Authentication is pre-established** — the existing context is detected and the login prompt skipped.
 - **Az modules are pre-installed** — already-available modules are not reinstalled.
 
-```powershell
-# Upload the script via Cloud Shell's file upload, then:
-./avd_current_state_collector.ps1
+```bash
+TAG="v1.7.0"
+BASE="https://github.com/avd-ops/avd-current-state/releases/download/$TAG"
+mkdir -p ~/clouddrive/avd-current-state && cd ~/clouddrive/avd-current-state
+curl -fsSL "$BASE/avd-current-state-toolkit.zip" -o avd-current-state-toolkit.zip
+curl -fsSL "$BASE/avd-current-state-toolkit.zip.sha256" -o avd-current-state-toolkit.zip.sha256
+sha256sum -c avd-current-state-toolkit.zip.sha256
+unzip -o avd-current-state-toolkit.zip -d toolkit
+cd toolkit
+pwsh -NoProfile -File ./avd_current_state_collector.ps1
 ```
 
 Output appears under `~/clouddrive/`, downloadable from the Cloud Shell file browser or via
@@ -205,36 +271,36 @@ tenant IDs are omitted by default unless `-IncludeIds` is passed.
 
 ```
 avd-current-state-20260617T143022/
-â”œâ”€â”€ az-module-versions.csv
-â”œâ”€â”€ az-module-versions.json
-â”œâ”€â”€ summary.md
-â”œâ”€â”€ summary.html
-â”œâ”€â”€ manifest.json
-â”œâ”€â”€ Subscription_A/
-â”‚   â”œâ”€â”€ resource-groups.csv / .json
-â”‚   â”œâ”€â”€ arm-resources.csv / .json
-â”‚   â”œâ”€â”€ virtual-networks.csv / .json
-â”‚   â”œâ”€â”€ subnets.csv / .json
-â”‚   â”œâ”€â”€ nsgs.csv / .json
-â”‚   â”œâ”€â”€ nsg-rules.csv / .json
-â”‚   â”œâ”€â”€ route-tables.csv / .json
-â”‚   â”œâ”€â”€ public-ips.csv / .json
-â”‚   â”œâ”€â”€ virtual-machines.csv / .json
-â”‚   â”œâ”€â”€ vm-extensions.csv / .json
-â”‚   â”œâ”€â”€ storage-accounts.csv / .json
-â”‚   â”œâ”€â”€ key-vaults.csv / .json
-â”‚   â”œâ”€â”€ log-analytics-workspaces.csv / .json
-â”‚   â”œâ”€â”€ recovery-services-vaults.csv / .json
-â”‚   â”œâ”€â”€ private-endpoints.csv / .json
-â”‚   â”œâ”€â”€ policy-assignments.csv / .json
-â”‚   â”œâ”€â”€ role-assignments.csv / .json
-â”‚   â”œâ”€â”€ avd-host-pools.csv / .json
-â”‚   â”œâ”€â”€ avd-workspaces.csv / .json
-â”‚   â”œâ”€â”€ avd-application-groups.csv / .json
-â”‚   â””â”€â”€ avd-session-hosts.csv / .json
-â”œâ”€â”€ Subscription_B/
-â”‚   â””â”€â”€ (same structure)
-â””â”€â”€ avd-current-state-20260617T143022.zip
+├── az-module-versions.csv
+├── az-module-versions.json
+├── summary.md
+├── summary.html
+├── manifest.json
+├── Subscription_A/
+│   ├── resource-groups.csv / .json
+│   ├── arm-resources.csv / .json
+│   ├── virtual-networks.csv / .json
+│   ├── subnets.csv / .json
+│   ├── nsgs.csv / .json
+│   ├── nsg-rules.csv / .json
+│   ├── route-tables.csv / .json
+│   ├── public-ips.csv / .json
+│   ├── virtual-machines.csv / .json
+│   ├── vm-extensions.csv / .json
+│   ├── storage-accounts.csv / .json
+│   ├── key-vaults.csv / .json
+│   ├── log-analytics-workspaces.csv / .json
+│   ├── recovery-services-vaults.csv / .json
+│   ├── private-endpoints.csv / .json
+│   ├── policy-assignments.csv / .json
+│   ├── role-assignments.csv / .json
+│   ├── avd-host-pools.csv / .json
+│   ├── avd-workspaces.csv / .json
+│   ├── avd-application-groups.csv / .json
+│   └── avd-session-hosts.csv / .json
+├── Subscription_B/
+│   └── (same structure)
+└── avd-current-state-20260617T143022.zip
 ```
 
 ### Collected Datasets
@@ -405,13 +471,13 @@ always win. Keys beginning with `_` are treated as comments.
 
 ```
 avd-validation-20260919T141120/
-â”œâ”€â”€ validation-report.md      # Executive report: summary, failures, warnings, all checks
-â”œâ”€â”€ validation-report.html    # The same report as one page in the avd-ops look
-â”œâ”€â”€ validation-results.csv    # One row per check
-â”œâ”€â”€ validation-results.json   # Same data, structured
-â”œâ”€â”€ manifest.json             # Run inputs, verdict and counts, for reproducibility
-â”œâ”€â”€ az-module-versions.csv    # Tooling provenance
-â””â”€â”€ run-log.txt               # Full run log
+├── validation-report.md      # Executive report: summary, failures, warnings, all checks
+├── validation-report.html    # The same report as one page in the avd-ops look
+├── validation-results.csv    # One row per check
+├── validation-results.json   # Same data, structured
+├── manifest.json             # Run inputs, verdict and counts, for reproducibility
+├── az-module-versions.csv    # Tooling provenance
+└── run-log.txt               # Full run log
 avd-validation-20260919T141120.zip
 ```
 
@@ -434,29 +500,14 @@ pwsh -NoProfile -File ./scripts/Build-AvdSampleReports.ps1 -Check
 
 ---
 
-## Second Brain
+## Downstream Consumption (`avd-swarm` and `avd-benchmark`)
 
-The estate's memory moved to **[avd-second-brain](https://github.com/avd-ops/avd-second-brain)**: one second brain for the
-whole AVD lifecycle, shared with
-the assessment project
-and [avd-landing-zone](https://github.com/avd-ops/avd-landing-zone) (deployment and operations).
-The script and its vault template are there, at `vault/avd_second_brain.ps1`, with the
-same parameters plus an optional `-KnowledgePath`. This repository stays the **sensor**: the collector and the validator
-produce the evidence packages the vault ingests ([contract C1](https://github.com/avd-ops/avd-second-brain/blob/main/docs/contracts.md)).
+This repository is the read-only **sensor** layer for the active `avd-ops` workflow:
 
-```powershell
-git clone https://github.com/avd-ops/avd-second-brain.git ..\avd-second-brain
-..\avd-second-brain\vault\avd_second_brain.ps1 -BrainPath ..\avd-brain -Init
-..\avd-second-brain\vault\avd_second_brain.ps1 -BrainPath ..\avd-brain -PackagePath .\avd-current-state-20261015T091500, .\avd-validation-20261016T100000.zip
-```
+- **[avd-swarm](https://github.com/avd-ops/avd-swarm)** consumes redacted `C11` facts (`avd-current-state-facts/v1`) and `C21` assessments (`avd-assessment/v2`) strictly through human-approved triage and governance gates — it never receives raw unredacted collector packages.
+- **[avd-benchmark](https://github.com/avd-ops/avd-benchmark)** consumes redacted observational exports from `Export-AvdBenchmarkEvidence.ps1` (`C25`) and `Export-AvdInsightsUsage.ps1` (`C27`) to compare live estate metrics against synthetic baselines.
 
-What the move adds: `-Init` seeds a vault with the organization's shared runbooks, and
-`scripts/Get-VaultHarvest.ps1` proposes what a vault may contribute back to the shared
-knowledge base, generalized, without tenant data. The vault itself still belongs in its own
-**private** repository. See [the vault docs](https://github.com/avd-ops/avd-second-brain/blob/main/docs/vault.md).
-
-A change to the packages' dataset names or fields is a contract change: avd-second-brain's
-The brain's [tests/Connectors.Tests.ps1](https://github.com/avd-ops/avd-second-brain/blob/main/tests/Connectors.Tests.ps1) runs minimal collector and validator packages through the vault.
+Earlier estate-vault tooling is retained only as archived read-only reference history. Keep raw unredacted collector/validator packages in your own approved **private** storage.
 
 ---
 
@@ -476,15 +527,14 @@ Set-Location ~/avd-current-state
 pwsh -NoLogo -File ./avd_current_state_drift.ps1 -Environment dev -ConfigPath ~/avd-private/drift
 ```
 
-## Facts snapshot for the brain and avd-swarm
+## Facts snapshot for avd-swarm and assessment
 
 The packages hold tenant data: subscription and object IDs, resource and user names, IP
-addresses, tags. They belong in the customer's private vault. `avd_current_state_facts.ps1`
-makes the form of the same evidence that [avd-second-brain](https://github.com/avd-ops/avd-second-brain)'s agents read and that
-[avd-swarm](https://github.com/avd-ops/avd-swarm) sees through the brain: the fact collection layer of both, defined as
-[contract C11](https://github.com/avd-ops/avd-second-brain/blob/main/docs/contracts.md) (`avd-current-state-facts/v1`). avd-swarm never consumes a
-package or a snapshot directly; the brain cites the facts, and avd-swarm's governance gate
-re-reads live state before any change.
+addresses, tags. They belong in approved private storage. `avd_current_state_facts.ps1`
+produces the redacted form defined as contract `C11` (`avd-current-state-facts/v1`) that
+[avd-swarm](https://github.com/avd-ops/avd-swarm) and automated assessment pipelines can safely read.
+`avd-swarm` never consumes a raw collector package directly; its governance gate re-reads live
+state before any human-approved change.
 
 ```powershell
 # First run for an estate: -NewKey creates the estate's pseudonymization key
@@ -514,15 +564,13 @@ subscription and mode, offline, and writes `avd-current-state-facts-<timestamp>.
 The brain checks the snapshot again and files it in the vault:
 `scripts/Import-CurrentStateFacts.ps1 -FactsPath <snapshot> -VaultPath <vault> -Apply`.
 
-`contracts/current-state-facts.schema.json` is a copy of the brain's schema, which is the
-authority. A change to it is a contract change in three repos: avd-second-brain, this one
-and avd-swarm. The tests (`tests/Facts.Tests.ps1`, Pester, offline) build packages full of
+`contracts/current-state-facts.schema.json` is pinned from [avd-assess](https://github.com/avd-ops/avd-assess) (`contracts/PINS.json`). The tests (`tests/Facts.Tests.ps1`, Pester, offline) build packages full of
 names, IDs and addresses and check that none reach the snapshot.
 
 ### From inventory to a deployment-ready manifest
 
 After writing the snapshot, the script prints its **manifest coverage**: how many of the
-design decisions in a target-state manifest (avd-second-brain contract C14) this estate's
+design decisions in a target-state manifest (contract `C14`) this estate's
 Azure-side facts can support, and which ones can't be decided from Azure at all:
 
 ```
@@ -636,10 +684,11 @@ Nothing here needs an app registration: Cloud Shell is already signed in, and Az
 
 ### Both scripts
 
-- **ARM-level only.** Neither script inspects OS-level configuration, Group Policy, FSLogix registry settings, Intune policy, or Microsoft Entra conditional access. The collector reads FSLogix settings only where a managed Run Command applied them (the landing zone's session hosts).
+- **Cloud API scope only.** On-premises Active Directory, Group Policy, FSLogix registry values inside guest OSes, and local client health require companion or local collection. (FSLogix settings applied through managed Run Commands on Azure session hosts are read when visible.)
+- **Optional non-ARM planes need read-only Graph consent.** Entra ID Conditional Access, Intune policies, M365 settings, and Power Platform reads run only when `-Planes` includes them and an authenticated read-only session (such as `Microsoft.Graph.Authentication`) is present with the scopes listed in [`rebuild/scope.json`](rebuild/scope.json); otherwise those planes report `skipped` / `unknown`.
 - **Network effective state is not evaluated.** NSG effective rules, NVA and firewall inspection, and DNS resolution behavior require separate validation from inside the session host subnet.
-- **No Entra ID object enumeration.** Users, groups and conditional access policies are outside ARM scope.
-- **Read-only.** No Azure resource is created, modified or deleted.
+- **US Government (`-Cloud usgov`) is Preview.** Azure Commercial is verified; US Government parity awaits live sovereign-cloud validation.
+- **Read-only.** No Azure or Microsoft Entra resource is created, modified, or deleted.
 
 ### Current State Collector
 
@@ -686,20 +735,26 @@ Nothing here needs an app registration: Cloud Shell is already signed in, and Az
 
 ## Entry points
 
-Each links its reference page, generated from the script's own help by the second brain's [Update-BrainDocs.ps1](https://github.com/avd-ops/avd-second-brain/blob/main/scripts/Update-BrainDocs.ps1). Edit the help, not the page. Changes are in [CHANGELOG.md](CHANGELOG.md).
+Each links its reference page under `docs/reference/`, generated from the script's own comment-based help. Edit the script help, not the generated page. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
 <!-- generated:entry-points begin -->
-<!-- Generated by scripts/Update-BrainDocs.ps1. Do not edit between the markers; edit the source and regenerate. -->
 | Script | What it does |
 |---|---|
-| [`avd_current_state_drift.ps1`](docs/reference/avd_current_state_drift.md) | AVD Current State Drift -- compares a live landing zone with what avd-landing-zone last deployed, attributes every change, and reports it. |
-| [`avd_current_state_facts.ps1`](docs/reference/avd_current_state_facts.md) | AVD Current State Facts -- turns collector and validator evidence packages into one redacted facts snapshot (avd-current-state-facts/v1) for avd-second-brain and avd-swarm. |
-| [`avd_current_state.ps1`](docs/reference/avd_current_state.md) | Unified front door for avd-current-state (docs/local-collector-spec.md section 4). |
-| [`avd_ops_reader.ps1`](docs/reference/avd_ops_reader.md) | avd-ops-reader -- the optional read-only identity for unattended avd-current-state runs: set it up, check it, remove it (docs/reader-identity.md). |
+| [`avd_current_state.ps1`](docs/reference/avd_current_state.md) | Unified front door for avd-current-state (`collect`, `validate`, `facts`, `assess`, `asbuilt`, `local`). |
+| [`avd_current_state_collector.ps1`](docs/reference/avd_current_state_collector.md) | Read-only collector across Azure Commercial (verified) and US Gov (Preview) with optional multi-plane discovery. |
+| [`avd_current_state_drift.ps1`](docs/reference/avd_current_state_drift.md) | Compares a live landing zone with what `avd-landing-zone` last deployed, attributes every change, and reports drift. |
+| [`avd_current_state_facts.ps1`](docs/reference/avd_current_state_facts.md) | Turns collector and validator evidence packages into one redacted `C11` facts snapshot (plus optional `C21` assessment and status report). |
+| [`avd_deployment_validator.ps1`](docs/reference/avd_deployment_validator.md) | Read-only preflight and post-deployment validation for AVD estates. |
+| [`avd_ops_reader.ps1`](docs/reference/avd_ops_reader.md) | Sets up, checks, or removes the optional read-only federated identity for unattended runs. |
 | [`avd_portal_publish.ps1`](docs/reference/avd_portal_publish.md) | Publishes a copy of the assessment portal into your own subscription (optional), or removes it. |
-| [`Export-AvdAsBuiltReport.ps1`](docs/reference/Export-AvdAsBuiltReport.md) | Generates offline As-Built documentation (HTML, Markdown, and editable Word .docx) from an existing avd-current-state collector package. |
-| [`Export-AvdBenchmarkEvidence.ps1`](docs/reference/Export-AvdBenchmarkEvidence.md) | Exports collected read-only AVD Insights / Log Analytics telemetry into a redacted Contract C25 (avd-benchmark-result/v2) Tier 2 observational benchmark JSON bundle. |
-| [`Export-AvdInsightsUsage.ps1`](docs/reference/Export-AvdInsightsUsage.md) | Read-only AVD Insights / Log Analytics KQL exporter that emits a pseudonymous Contract C27 (avd-measured-usage/v1) Tier 2 measured-usage JSON document. |
+| [`Compare-AvdAssessment.ps1`](docs/reference/Compare-AvdAssessment.md) | Compares two `C21` assessment reports for pillar, plane, and per-check parity. |
+| [`Export-AvdAsBuiltReport.ps1`](docs/reference/Export-AvdAsBuiltReport.md) | Generates offline As-Built documentation (HTML, Markdown, and editable Word `.docx`) from an existing collector package. |
+| [`Export-AvdBenchmarkEvidence.ps1`](docs/reference/Export-AvdBenchmarkEvidence.md) | Exports collected AVD Insights / Log Analytics telemetry into a redacted `C25` Tier 2 observational benchmark JSON bundle. |
+| [`Export-AvdDiagram.ps1`](docs/reference/Export-AvdDiagram.md) | Generates offline multi-view architecture diagrams (SVG, Draw.io, Mermaid, JSON report), redacted by default. |
+| [`Export-AvdInsightsUsage.ps1`](docs/reference/Export-AvdInsightsUsage.md) | Exports pseudonymous `C27` (`avd-measured-usage/v1`) Tier 2 measured-usage metrics from AVD Insights / Log Analytics. |
+| [`Export-AvdNetworkingOutputs.ps1`](docs/reference/Export-AvdNetworkingOutputs.md) | Exports redacted `C31` (`avd-networking-outputs/v1`) hub networking outputs from a collector package. |
+| [`Export-AvdSecurityPosture.ps1`](docs/reference/Export-AvdSecurityPosture.md) | Exports redacted `C34` (`avd-security-posture/v1`) security posture checks from a `C11` facts bundle. |
+| [`Test-AvdPlantedDrift.ps1`](docs/reference/Test-AvdPlantedDrift.md) | Offline planner and cycle scorer for the H1.5 5-fault planted-drift verification protocol. |
 <!-- generated:entry-points end -->
 
 ## Contributing

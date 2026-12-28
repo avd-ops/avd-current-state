@@ -1,4 +1,4 @@
-name: Release signed toolkit
+name: Release toolkit
 
 on:
   push:
@@ -25,14 +25,12 @@ jobs:
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Invoke-Pester -Path ./tests -CI -Output Detailed
 
-  build-and-release:
+  build:
+    name: Build toolkit artifacts
     needs: test-linux
     runs-on: windows-latest
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    environment: release
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,9 +39,10 @@ jobs:
 
       - name: Verify SemVer tag and main ancestry (on tag)
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        env:
+          TAG: ${{ github.ref_name }}
         shell: bash
         run: |
-          TAG="${{ github.ref_name }}"
           [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] || { echo "RESULT FAIL $TAG is not SemVer"; exit 1; }
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "RESULT FAIL $TAG is not an ancestor of origin/main"; exit 1; }
@@ -66,22 +65,8 @@ jobs:
         run: |
           Invoke-Pester -Path ./tests/LocalCollector.Tests.ps1 -CI
 
-      - name: Sign with Azure Artifact Signing (when enabled)
-        if: ${{ vars.ARTIFACT_SIGNING_ENABLED == 'true' }}
-        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          command: sign
-          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
-          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
-          trusted-signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
-          files-folder: dist
-          files-folder-filter: 'ps1,psm1,psd1'
-          files-folder-recurse: true
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
+      # Releases use $0/mo unsigned artifacts verified via GitHub build provenance attestations
+      # and SHA-256 checksums. Azure Artifact Signing remains paused/optional pending a paid-service ADR.
 
       - name: Pack toolkit ZIP and refresh SHA-256 checksums
         shell: pwsh
@@ -91,22 +76,39 @@ jobs:
           $packed = & ./scripts/Build-AvdToolkitRelease.ps1 -PackOnly -StageDir dist/toolkit -ZipPath dist/avd-current-state-toolkit.zip
           Write-Host "Packed $($packed.ZipPath) ($($packed.ZipSha256))"
 
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avd-current-state-release
+          retention-days: 14
+          path: |
+            dist/avd_current_state_local.ps1
+            dist/avd_current_state_local.ps1.sha256
+            dist/avd-current-state-toolkit.zip
+            dist/avd-current-state-toolkit.zip.sha256
+
+  attest-and-release:
+    name: Attest and publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    environment: release
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: avd-current-state-release
+          path: dist
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/avd_current_state_local.ps1
             dist/avd-current-state-toolkit.zip
-
-      - name: Upload release artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: avd-current-state-release
-          path: |
-            dist/avd_current_state_local.ps1
-            dist/avd_current_state_local.ps1.sha256
-            dist/avd-current-state-toolkit.zip
-            dist/avd-current-state-toolkit.zip.sha256
 
       - name: Publish GitHub Release on tag
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -121,5 +123,9 @@ jobs:
             echo "RESULT FAIL release notes matched leak pattern"
             exit 1
           fi
-          gh release create "$TAG" dist/avd_current_state_local.ps1 dist/avd_current_state_local.ps1.sha256 dist/avd-current-state-toolkit.zip dist/avd-current-state-toolkit.zip.sha256 --draft --verify-tag --title "$TAG" --notes-file release-notes.md
+          PRE_FLAG=()
+          if [[ "$TAG" == *-* ]]; then
+            PRE_FLAG=(--prerelease)
+          fi
+          gh release create "$TAG" dist/avd_current_state_local.ps1 dist/avd_current_state_local.ps1.sha256 dist/avd-current-state-toolkit.zip dist/avd-current-state-toolkit.zip.sha256 --draft --verify-tag "${PRE_FLAG[@]}" --title "$TAG" --notes-file release-notes.md
           gh release edit "$TAG" --draft=false

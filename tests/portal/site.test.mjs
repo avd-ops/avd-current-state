@@ -23,7 +23,7 @@ test('the notice comes before the step list, and each script carries it', () => 
   assert.doesNotMatch(top, /Not for production/i);
   assert.match(read('site/index.html'), /Read-only community tool\. Use at your own risk\. No warranty\./);
   assert.doesNotMatch(read('site/index.html'), /Not for production/i);
-  for (const f of scripts) assert.match(read(f).split('\n')[0], /Personal project, not for production, as is; not affiliated with the author's employer or Microsoft\./, f);
+  for (const f of scripts) assert.match(read(f).split('\n')[0], /Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft\./, f);
 });
 
 test('the avd-ops design system is vendored at one version and nothing else is loaded', () => {
@@ -197,7 +197,13 @@ test('the portal is a wizard: every step has its screen, a title and one purpose
     const sec = (html.match(new RegExp(`<section class="wz-stage[^"]*" id="stage-${id}" data-step="${id}"[^>]*>([\\s\\S]*?)</section>`)) || [])[1];
     assert.ok(sec, `${id} has a screen`);
     assert.match(sec, new RegExp(`^\\s*<h2 id="${id}-title">[^<]+</h2>\\s*<p class="purpose">`), `${id} opens with its title and purpose line`);
-    const purpose = sec.match(/<p class="purpose">([\s\S]*?)<\/p>/)[1].replace(/<[^>]+>/g, '');
+    let purpose = '';
+    let inTag = false;
+    for (const ch of sec.match(/<p class="purpose">([\s\S]*?)<\/p>/)[1]) {
+      if (ch === '<') inTag = true;
+      else if (ch === '>') inTag = false;
+      else if (!inTag) purpose += ch;
+    }
     assert.ok(purpose.length <= 100, `${id}: the purpose line is one short line`);
   }
   assert.equal([...html.matchAll(/<section class="wz-stage/g)].length, steps.length, 'one screen per step');

@@ -35,7 +35,7 @@
     account. Runs in Azure Cloud Shell (PowerShell) at the repo root, with Az.Accounts, and Az.Storage for
     -Hosting Storage. Uses ARM REST through Invoke-AzRestMethod.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License, see LICENSE); not affiliated with the author's employer or Microsoft.
 
 .EXAMPLE
     ./avd_portal_publish.ps1 -Location eastus2

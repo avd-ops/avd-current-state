@@ -4,8 +4,8 @@
     pattern). Each function takes data read from Azure and returns data, so tests/PortalPublish.Tests.ps1
     checks them offline.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 #>
 
 Set-StrictMode -Version Latest
@@ -143,7 +143,7 @@ function Get-AvdcsPortalConfigScript {
     if ($PortalUrl -notmatch '^https://[A-Za-z0-9.-]+(:\d+)?/[A-Za-z0-9._/-]*$') { throw "The portal URL '$PortalUrl' is not an https URL." }
     $cfg = [ordered]@{ repoUrl = $RepoUrl.TrimEnd('/'); ref = $Ref; portalUrl = $PortalUrl; hosting = $Hosting }
     $json = $cfg | ConvertTo-Json -Compress
-    "/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.`n   Written by avd_portal_publish.ps1 for this copy of the assessment portal. */`nwindow.AVDCS_PORTAL_CONFIG = $json;`n"
+    "/* Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft. MIT.`n   Written by avd_portal_publish.ps1 for this copy of the assessment portal. */`nwindow.AVDCS_PORTAL_CONFIG = $json;`n"
 }
 
 function Get-AvdcsStaticWebAppConfig {

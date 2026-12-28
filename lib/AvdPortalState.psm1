@@ -3,8 +3,8 @@
     machine-readable line at the end of a collector, facts or validator run, so the page can say what ran
     and build the next block.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     <<<AVDCS-STATE {"v":1,"stage":"collect","status":"done",...} AVDCS-STATE>>>
 

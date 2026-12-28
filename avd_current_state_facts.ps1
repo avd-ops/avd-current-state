@@ -25,7 +25,7 @@
     operations brain, in its Key Vault), never in a repository and never in the snapshot.
     Losing or rotating it breaks the link to earlier snapshots, by design.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License, see LICENSE); not affiliated with the author's employer or Microsoft.
 
     OFFLINE AND LOCAL
     ------------------------------------------------------------------
@@ -116,7 +116,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:FactsVersion = '1.2.0'
+$script:FactsVersion = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 $script:TempDirs = New-Object System.Collections.Generic.List[string]
 $script:RedactedValues = 0
 $script:PseudonymModule = Join-Path $PSScriptRoot 'lib/AvdPseudonym.psm1'

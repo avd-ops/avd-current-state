@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+# Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft.
 
 <#
 .SYNOPSIS
@@ -100,6 +100,7 @@ $rootDocs = @(
     'README.md',
     'SECURITY.md',
     'CHANGELOG.md',
+    'VERSION',
     'platforms.json'
 )
 

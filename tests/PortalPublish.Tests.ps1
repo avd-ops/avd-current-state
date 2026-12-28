@@ -52,7 +52,7 @@ Describe 'Get-AvdcsPortalHostRegion' {
 Describe 'Get-AvdcsPortalConfigScript' {
     It 'writes one JSON object on the one global the page reads' {
         $js = Get-AvdcsPortalConfigScript -RepoUrl 'https://github.com/contoso/avd-current-state/' -Ref v1.2.0 -PortalUrl 'https://site.example.net/portal/' -Hosting Storage
-        $js | Should -Match '^/\* Personal project, not for production'
+        $js | Should -Match '^/\* Read-only community tool,'
         $json = ($js -split "`n" | Where-Object { $_ -like 'window.AVDCS_PORTAL_CONFIG = *' }) -replace '^window\.AVDCS_PORTAL_CONFIG = (.*);$', '$1' | ConvertFrom-Json
         $json.repoUrl | Should -Be 'https://github.com/contoso/avd-current-state'
         $json.ref | Should -Be 'v1.2.0'

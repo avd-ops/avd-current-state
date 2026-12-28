@@ -1,7 +1,7 @@
 # Sample workflow for YOUR PRIVATE repo, not this one: a weekly avd-current-state collection as the optional
 # avd-ops-reader, with nobody signed in (docs/reader-identity.md). Copy it to .github/workflows/ there.
 #
-# Personal project, not for production use. Provided as is, without warranty of any kind (MIT License).
+# Read-only community tool, provided as is without warranty (MIT License).
 # Not affiliated with the author's employer or with Microsoft.
 #
 # Before the first run (the setup script prints these too):
