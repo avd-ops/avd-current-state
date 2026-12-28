@@ -87,6 +87,7 @@ pwsh -c "Invoke-Pester -Path ./tests -CI"
 node --test "tests/portal/*.test.mjs"
 ```
 
+- `Invoke-ScriptAnalyzer -Path` accepts a single `[string]` file or directory (never a comma-separated array); loop with `foreach ($p in ...) { Invoke-ScriptAnalyzer -Path $p -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit }` when targeting multiple scripts/modules.
 - Read what Azure has; never change an estate. Checks are pure functions tested offline.
 - The foundation contracts come from avd-assess at the pinned commits (`assess/PINS.json`,
   `contracts/PINS.json`); never edit a vendored copy by hand.
