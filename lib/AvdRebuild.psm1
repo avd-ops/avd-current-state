@@ -114,27 +114,138 @@ function Test-AvdReadOnlyToken {
     <#
     .SYNOPSIS
         Runtime read-only guard: inspects a JWT access token's scp and roles claims and refuses to run
-        if any .ReadWrite.*, .Write.*, .Manage.*, or Directory.AccessAsUser.All scope is present.
+        on missing/malformed tokens, empty claims, write-capable scopes, or non-allowlisted scopes.
     #>
-    param([AllowEmptyString()][string]$Token)
-    if ([string]::IsNullOrWhiteSpace($Token)) { return $true }
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Token = '',
+        [Parameter()]
+        [string[]]$AllowedScopes = @(
+            'Group.Read.All', 'Policy.Read.All', 'Application.Read.All',
+            'Directory.Read.All', 'RoleManagement.Read.Directory',
+            'DeviceManagementConfiguration.Read.All',
+            'DeviceManagementManagedDevices.Read.All',
+            'DeviceManagementServiceConfig.Read.All',
+            'CloudPC.Read.All', 'Organization.Read.All',
+            'SharePointTenantSettings.Read.All',
+            'openid', 'profile', 'email', 'offline_access', 'User.Read'
+        )
+    )
+    if ([string]::IsNullOrWhiteSpace($Token)) {
+        throw 'Read-only guard failed: bearer token is missing or empty.'
+    }
     $parts = $Token.Trim() -split '\.'
-    if ($parts.Count -lt 2) { throw 'Invalid JWT format passed to Test-AvdReadOnlyToken.' }
+    if ($parts.Count -ne 3 -or [string]::IsNullOrWhiteSpace($parts[0]) -or [string]::IsNullOrWhiteSpace($parts[1]) -or [string]::IsNullOrWhiteSpace($parts[2])) {
+        throw 'Read-only guard failed: malformed JWT bearer token.'
+    }
     $payloadB64 = $parts[1].Replace('-', '+').Replace('_', '/')
     switch ($payloadB64.Length % 4) {
+        0 { }
         2 { $payloadB64 += '==' }
         3 { $payloadB64 += '=' }
+        default { throw 'Read-only guard failed: malformed JWT bearer token.' }
     }
-    $json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payloadB64))
-    $claims = $json | ConvertFrom-Json
-    $scopes = @()
+    try {
+        $json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payloadB64))
+        $claims = $json | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw 'Read-only guard failed: malformed JWT bearer token.'
+    }
+    if ($null -eq $claims) {
+        throw 'Read-only guard failed: malformed JWT bearer token.'
+    }
+    $scopes = [System.Collections.Generic.List[string]]::new()
     $scp = Get-RebuildValue $claims 'scp'
-    if ($scp) { $scopes += @("$scp" -split '\s+' | Where-Object { $_ }) }
+    if ($null -ne $scp) {
+        if ($scp -is [string]) {
+            foreach ($item in ($scp -split '\s+')) {
+                if (-not [string]::IsNullOrWhiteSpace($item)) { $scopes.Add($item.Trim()) }
+            }
+        } else {
+            foreach ($item in @($scp)) {
+                if (-not [string]::IsNullOrWhiteSpace("$item")) { $scopes.Add("$item".Trim()) }
+            }
+        }
+    }
     $roles = Get-RebuildValue $claims 'roles'
-    if ($roles) { $scopes += @($roles | ForEach-Object { "$_" } | Where-Object { $_ }) }
+    if ($null -ne $roles) {
+        if ($roles -is [string]) {
+            foreach ($item in ($roles -split '\s+')) {
+                if (-not [string]::IsNullOrWhiteSpace($item)) { $scopes.Add($item.Trim()) }
+            }
+        } else {
+            foreach ($item in @($roles)) {
+                if (-not [string]::IsNullOrWhiteSpace("$item")) { $scopes.Add("$item".Trim()) }
+            }
+        }
+    }
+    if ($scopes.Count -eq 0) {
+        throw 'Read-only guard failed: JWT contains no scopes or application roles.'
+    }
+    $allowedSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($a in @($AllowedScopes)) {
+        if (-not [string]::IsNullOrWhiteSpace("$a")) { [void]$allowedSet.Add("$a".Trim()) }
+    }
     foreach ($s in $scopes) {
-        if ($s -match '(\.ReadWrite(\.|$)|\.Write(\.|$)|\.Manage(\.|$)|Directory\.AccessAsUser\.All)') {
+        if ($s -match '(?i)(\.ReadWrite(\.|$)|\.Write(\.|$)|\.Manage(\.|$)|^Directory\.AccessAsUser\.All$)') {
             throw "Refusing token with write-capable scope or role '$s'. Only read-only (.Read.All) scopes are permitted."
+        }
+        if (-not $allowedSet.Contains($s)) {
+            throw "Read-only guard failed: scope or role '$s' is not in the read-only allowlist."
+        }
+    }
+    return $true
+}
+
+function Assert-AvdReadOnlyMgContext {
+    <#
+    .SYNOPSIS
+        Runtime read-only guard: asserts an active Microsoft.Graph context has non-empty Scopes
+        within the read-only allowlist and refuses any write-capable scope.
+    #>
+    param(
+        [Parameter()][object]$Context = $null,
+        [Parameter()][string[]]$AllowedScopes = @(
+            'Group.Read.All', 'Policy.Read.All', 'Application.Read.All',
+            'Directory.Read.All', 'RoleManagement.Read.Directory',
+            'DeviceManagementConfiguration.Read.All',
+            'DeviceManagementManagedDevices.Read.All',
+            'DeviceManagementServiceConfig.Read.All',
+            'CloudPC.Read.All', 'Organization.Read.All',
+            'SharePointTenantSettings.Read.All',
+            'openid', 'profile', 'email', 'offline_access', 'User.Read'
+        )
+    )
+    if ($null -eq $Context) {
+        throw 'Read-only guard failed: Microsoft.Graph context is missing.'
+    }
+    $rawScopes = Get-RebuildValue $Context 'Scopes'
+    $scopes = [System.Collections.Generic.List[string]]::new()
+    if ($null -ne $rawScopes) {
+        if ($rawScopes -is [string]) {
+            foreach ($item in ($rawScopes -split '\s+')) {
+                if (-not [string]::IsNullOrWhiteSpace($item)) { $scopes.Add($item.Trim()) }
+            }
+        } else {
+            foreach ($item in @($rawScopes)) {
+                if (-not [string]::IsNullOrWhiteSpace("$item")) { $scopes.Add("$item".Trim()) }
+            }
+        }
+    }
+    if ($scopes.Count -eq 0) {
+        throw 'Read-only guard failed: Microsoft.Graph context contains no scopes.'
+    }
+    $allowedSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($a in @($AllowedScopes)) {
+        if (-not [string]::IsNullOrWhiteSpace("$a")) { [void]$allowedSet.Add("$a".Trim()) }
+    }
+    foreach ($s in $scopes) {
+        if ($s -match '(?i)(\.ReadWrite(\.|$)|\.Write(\.|$)|\.Manage(\.|$)|^Directory\.AccessAsUser\.All$)') {
+            throw "Refusing Microsoft.Graph context with write-capable scope '$s'. Only read-only scopes are permitted."
+        }
+        if (-not $allowedSet.Contains($s)) {
+            throw "Read-only guard failed: Microsoft.Graph context scope '$s' is not in the read-only allowlist."
         }
     }
     return $true
@@ -225,7 +336,9 @@ function Get-AvdStateEntra {
         [ValidateSet('commercial', 'usgov')]
         [string]$Cloud = 'commercial'
     )
-    $null = Test-AvdReadOnlyToken -Token $Token
+    if ($PSBoundParameters.ContainsKey('Token')) {
+        $null = Test-AvdReadOnlyToken -Token $Token
+    }
     if ($null -eq $Invoker) {
         return @{ Status = 'unconsented'; Reason = 'insufficient-scope'; Data = @{} }
     }
@@ -288,7 +401,9 @@ function Get-AvdStateIntune {
         [ValidateSet('commercial', 'usgov')]
         [string]$Cloud = 'commercial'
     )
-    $null = Test-AvdReadOnlyToken -Token $Token
+    if ($PSBoundParameters.ContainsKey('Token')) {
+        $null = Test-AvdReadOnlyToken -Token $Token
+    }
     if ($null -eq $Invoker) {
         return @{ Status = 'unconsented'; Reason = 'insufficient-scope'; Data = @{} }
     }
@@ -365,7 +480,9 @@ function Get-AvdStateM365 {
         [ValidateSet('commercial', 'usgov')]
         [string]$Cloud = 'commercial'
     )
-    $null = Test-AvdReadOnlyToken -Token $Token
+    if ($PSBoundParameters.ContainsKey('Token')) {
+        $null = Test-AvdReadOnlyToken -Token $Token
+    }
     if ($null -eq $Invoker) {
         return @{ Status = 'unconsented'; Reason = 'insufficient-scope'; Data = @{} }
     }
@@ -413,7 +530,9 @@ function Get-AvdStatePowerPlatform {
         [ValidateSet('commercial', 'usgov')]
         [string]$Cloud = 'commercial'
     )
-    $null = Test-AvdReadOnlyToken -Token $Token
+    if ($PSBoundParameters.ContainsKey('Token')) {
+        $null = Test-AvdReadOnlyToken -Token $Token
+    }
     if ($null -eq $Invoker) {
         return @{ Status = 'skipped'; Reason = 'bap-unavailable'; Data = @{} }
     }
@@ -644,10 +763,11 @@ function Invoke-RebuildGraphQuery {
 function Invoke-RebuildRestRead {
     <#
     .SYNOPSIS
-        GET one REST path and follow nextLink with bounded HTTP 429/503 retry and Retry-After /
-        exponential backoff. $Invoker takes a path and returns @{ StatusCode; Content; Headers? }.
-        Returns @{ Status; Items; Error; Complete }: 'ok', 'none' (404, or 400 when the parent lacks the
-        requested capability), or 'failed'; Complete is false when it stopped with pages left.
+        GET one REST path and follow @odata.nextLink / nextLink with origin validation and bounded
+        HTTP 429/503 retry and Retry-After / exponential backoff. $Invoker takes a path and returns
+        @{ StatusCode; Content; Headers? }. Returns @{ Status; Items; Error; Complete }: 'ok', 'none'
+        (404, or 400 when the parent lacks the requested capability), or 'failed'; Complete is false
+        when it stopped with pages left or rejected an untrusted nextLink URL.
     #>
     param(
         [Parameter(Mandatory)] [string]$Path,
@@ -655,8 +775,26 @@ function Invoke-RebuildRestRead {
         [int]$MaxPages = 100,
         [int]$MaxRetries = 3,
         [int]$MaxRetryDelaySeconds = 30,
-        [scriptblock]$SleepAction = $null
+        [scriptblock]$SleepAction = $null,
+        [string[]]$AllowedNextLinkHosts = @()
     )
+    $allowedHosts = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($AllowedNextLinkHosts.Count -gt 0) {
+        foreach ($h in $AllowedNextLinkHosts) {
+            if (-not [string]::IsNullOrWhiteSpace("$h")) {
+                [void]$allowedHosts.Add("$h".Trim().ToLowerInvariant())
+            }
+        }
+    } elseif ($Path -match '^https?://') {
+        $pathUri = $null
+        if ([System.Uri]::TryCreate($Path, [System.UriKind]::Absolute, [ref]$pathUri) -and -not [string]::IsNullOrWhiteSpace($pathUri.Host)) {
+            [void]$allowedHosts.Add($pathUri.Host.ToLowerInvariant())
+        }
+    } else {
+        [void]$allowedHosts.Add('management.azure.com')
+    }
+    $pathIsRelative = $Path.StartsWith('/', [System.StringComparison]::Ordinal)
+
     $items = [System.Collections.Generic.List[object]]::new()
     $next = $Path
     $stoppedEarly = $false
@@ -685,16 +823,59 @@ function Invoke-RebuildRestRead {
             }
             return @{ Status = 'failed'; Items = $items.ToArray(); Error = "HTTP ${code}: $content"; Complete = $false }
         }
-        $result = $response.Content | ConvertFrom-Json
+        $result = $null
+        try {
+            $result = $response.Content | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            return @{ Status = 'failed'; Items = $items.ToArray(); Error = "Malformed JSON response: $($_.Exception.Message)"; Complete = $false }
+        }
+        if ($null -eq $result) {
+            return @{ Status = 'failed'; Items = $items.ToArray(); Error = 'Empty JSON response.'; Complete = $false }
+        }
         $value = Get-RebuildValue $result 'value'
         if ($null -ne $value -or $null -ne $result.PSObject.Properties['value']) {
             $pageItems = @($value | Where-Object { $null -ne $_ })
             foreach ($i in $pageItems) { $items.Add($i) }
-            $next = Get-RebuildValue $result 'nextLink'
-            if ($next -and $next -match '^https://[^/]+(/.*)$') { $next = $Matches[1] }
+            $nextRaw = $null
+            if ($result -is [System.Collections.IDictionary]) {
+                if ($result.Contains('@odata.nextLink') -and -not [string]::IsNullOrWhiteSpace("$($result['@odata.nextLink'])")) {
+                    $nextRaw = $result['@odata.nextLink']
+                } elseif ($result.Contains('nextLink')) {
+                    $nextRaw = $result['nextLink']
+                }
+            } else {
+                $nlProp = $result.PSObject.Properties['@odata.nextLink']
+                if ($null -eq $nlProp -or [string]::IsNullOrWhiteSpace("$($nlProp.Value)")) {
+                    $nlProp = $result.PSObject.Properties['nextLink']
+                }
+                if ($null -ne $nlProp) {
+                    $nextRaw = $nlProp.Value
+                }
+            }
+            $nextText = if ($null -ne $nextRaw) { "$nextRaw".Trim() } else { '' }
+            $validatedNext = $null
+            if (-not [string]::IsNullOrWhiteSpace($nextText)) {
+                if ($nextText.StartsWith('//', [System.StringComparison]::Ordinal) -or $nextText.StartsWith('/\', [System.StringComparison]::Ordinal)) {
+                    return @{ Status = 'failed'; Items = $items.ToArray(); Error = 'Rejected untrusted nextLink URL.'; Complete = $false }
+                } elseif ($nextText.StartsWith('/', [System.StringComparison]::Ordinal)) {
+                    $validatedNext = $nextText
+                } else {
+                    $nextUri = $null
+                    $parsed = [System.Uri]::TryCreate($nextText, [System.UriKind]::Absolute, [ref]$nextUri)
+                    if (-not $parsed -or $nextUri.Scheme -ine 'https' -or -not [string]::IsNullOrEmpty($nextUri.UserInfo) -or -not $nextUri.IsDefaultPort -or -not $allowedHosts.Contains($nextUri.Host.ToLowerInvariant())) {
+                        return @{ Status = 'failed'; Items = $items.ToArray(); Error = 'Rejected untrusted nextLink URL.'; Complete = $false }
+                    }
+                    $validatedNext = if ($pathIsRelative) { $nextUri.PathAndQuery } else { $nextUri.AbsoluteUri }
+                }
+            }
             # An empty page ends the loop (avd-landing-zone lesson 0008); a next link it still carried means
             # the read may be incomplete, which Complete says.
-            if ($pageItems.Count -eq 0) { if ($next) { $stoppedEarly = $true }; $next = $null }
+            if ($pageItems.Count -eq 0) {
+                if ($validatedNext) { $stoppedEarly = $true }
+                $next = $null
+            } else {
+                $next = $validatedNext
+            }
         } else {
             $items.Add($result)
             $next = $null
@@ -1354,5 +1535,5 @@ function ConvertTo-SafeLongPath {
 
 Export-ModuleMember -Function Get-RebuildValue, Get-RebuildScope, Get-RebuildFileName, Get-RebuildQuery, Get-RebuildRestPath,
     ConvertTo-RebuildSafeObject, Get-RebuildSecretFinding, Get-RebuildRetryDelaySeconds, Invoke-RebuildGraphQuery, Invoke-RebuildRestRead, Get-RebuildEvidence, Get-RebuildDataset,
-    Resolve-AvdPlanes, Test-AvdReadOnlyToken, Resolve-AvdCloudEnvironment, Resolve-AvdScopeUri, Get-AvdStateEntra, Get-AvdStateIntune, Get-AvdStateM365, Get-AvdStatePowerPlatform,
+    Resolve-AvdPlanes, Test-AvdReadOnlyToken, Assert-AvdReadOnlyMgContext, Resolve-AvdCloudEnvironment, Resolve-AvdScopeUri, Get-AvdStateEntra, Get-AvdStateIntune, Get-AvdStateM365, Get-AvdStatePowerPlatform,
     New-AvdRebuildBlueprint, Get-AvdSiemRuntimeTelemetry, ConvertTo-SafeLongPath

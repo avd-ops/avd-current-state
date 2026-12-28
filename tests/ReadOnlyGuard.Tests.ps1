@@ -197,13 +197,116 @@ Describe 'Runtime token and plane helpers' {
   }
 
   It 'accepts read-only tokens and rejects .ReadWrite.*, .Write.*, .Manage.* and AccessAsUser' {
-    $ro = New-TestJwt @{ scp = 'Group.Read.All Policy.Read.All DeviceManagementConfiguration.Read.All'; roles = @('Directory.Read.All') }
+    $ro = New-TestJwt @{ scp = 'Group.Read.All Policy.Read.All DeviceManagementConfiguration.Read.All CloudPC.Read.All'; roles = @('Directory.Read.All') }
     Test-AvdReadOnlyToken -Token $ro | Should -BeTrue
 
     foreach ($badScope in @('Directory.ReadWrite.All', 'DeviceManagementConfiguration.ReadWrite.All', 'Policy.Write.All', 'PowerPlatform.Manage.All', 'Directory.AccessAsUser.All')) {
       $rw = New-TestJwt @{ scp = "Group.Read.All $badScope" }
       { Test-AvdReadOnlyToken -Token $rw } | Should -Throw '*write-capable scope*'
     }
+  }
+
+  It 'fails closed on missing, whitespace, malformed, empty-claim, or non-allowlisted tokens' {
+    { Test-AvdReadOnlyToken -Token '' } | Should -Throw '*missing or empty*'
+    { Test-AvdReadOnlyToken -Token '   ' } | Should -Throw '*missing or empty*'
+    { Test-AvdReadOnlyToken -Token $null } | Should -Throw '*missing or empty*'
+
+    foreach ($badJwt in @('not-a-jwt', 'header.payload', 'header..sig', 'header.!!!.sig', 'eyJhbGciOiJub25lIn0.bm90LWpzb24.sig')) {
+      { Test-AvdReadOnlyToken -Token $badJwt } | Should -Throw '*malformed JWT*'
+    }
+
+    { Test-AvdReadOnlyToken -Token (New-TestJwt @{ sub = 'user-1' }) } | Should -Throw '*no scopes or application roles*'
+    { Test-AvdReadOnlyToken -Token (New-TestJwt @{ scp = '   '; roles = @() }) } | Should -Throw '*no scopes or application roles*'
+    { Test-AvdReadOnlyToken -Token (New-TestJwt @{ scp = 'Mail.Send' }) } | Should -Throw '*not in the read-only allowlist*'
+
+    $okInvoker = { param($u) $null = $u; @{ StatusCode = 200; Content = '{"value":[]}' } }
+    { Get-AvdStateEntra -Invoker $okInvoker -Token '' } | Should -Throw '*missing or empty*'
+    { Get-AvdStateIntune -Invoker $okInvoker -Token '' } | Should -Throw '*missing or empty*'
+    { Get-AvdStateM365 -Invoker $okInvoker -Token '' } | Should -Throw '*missing or empty*'
+    { Get-AvdStatePowerPlatform -Invoker $okInvoker -Token '' } | Should -Throw '*missing or empty*'
+  }
+
+  It 'validates active Microsoft.Graph context scopes in Assert-AvdReadOnlyMgContext and blocks mis-scoped collector runs before Graph GETs' {
+    { Assert-AvdReadOnlyMgContext -Context $null } | Should -Throw '*context is missing*'
+    { Assert-AvdReadOnlyMgContext -Context ([pscustomobject]@{ Environment = 'Global' }) } | Should -Throw '*contains no scopes*'
+    { Assert-AvdReadOnlyMgContext -Context ([pscustomobject]@{ Environment = 'Global'; Scopes = @() }) } | Should -Throw '*contains no scopes*'
+    { Assert-AvdReadOnlyMgContext -Context ([pscustomobject]@{ Environment = 'Global'; Scopes = @('CloudPC.Read.All', 'CloudPC.ReadWrite.All') }) } | Should -Throw '*write-capable scope*'
+    { Assert-AvdReadOnlyMgContext -Context ([pscustomobject]@{ Environment = 'Global'; Scopes = @('Group.Read.All', 'Mail.Read') }) } | Should -Throw '*not in the read-only allowlist*'
+
+    $validScopes = @(
+      'Group.Read.All', 'Policy.Read.All', 'Application.Read.All',
+      'Directory.Read.All', 'RoleManagement.Read.Directory',
+      'DeviceManagementConfiguration.Read.All',
+      'DeviceManagementManagedDevices.Read.All',
+      'DeviceManagementServiceConfig.Read.All',
+      'CloudPC.Read.All', 'Organization.Read.All',
+      'SharePointTenantSettings.Read.All',
+      'openid', 'profile', 'email', 'offline_access', 'User.Read'
+    )
+    Assert-AvdReadOnlyMgContext -Context ([pscustomobject]@{ Environment = 'Global'; Scopes = $validScopes }) | Should -BeTrue
+
+    $out = Join-Path $TestDrive 'guard-misscoped-mg'
+    $fakeRoot = Join-Path $TestDrive 'fakes-misscoped-mg'
+    $mgDir = Join-Path $fakeRoot 'Microsoft.Graph.Authentication'
+    $uriLog = Join-Path $TestDrive 'misscoped-mggraph.log'
+    $null = New-Item -ItemType Directory -Path $out, $mgDir -Force
+    Copy-Item -Path (Join-Path $script:root 'tests/fakes/Az.Accounts') -Destination $fakeRoot -Recurse -Force
+    Copy-Item -Path (Join-Path $script:root 'tests/fakes/Az.Resources') -Destination $fakeRoot -Recurse -Force
+
+    @'
+function Get-MgContext {
+  [pscustomobject]@{
+    Environment = 'Global'
+    Scopes      = @('CloudPC.Read.All', 'CloudPC.ReadWrite.All')
+  }
+}
+function Invoke-MgGraphRequest {
+  param(
+    [string]$Method,
+    [string]$Uri,
+    [string]$OutputType = 'Json',
+    [string]$ErrorAction = 'Stop'
+  )
+  if ($env:FAKEMGRAPH_LOG) {
+    Add-Content -LiteralPath $env:FAKEMGRAPH_LOG -Value "$Method $Uri"
+  }
+  return '{"value":[]}'
+}
+Export-ModuleMember -Function Get-MgContext, Invoke-MgGraphRequest
+'@ | Set-Content -LiteralPath (Join-Path $mgDir 'Microsoft.Graph.Authentication.psm1') -Encoding UTF8
+
+    @'
+@{
+  RootModule = 'Microsoft.Graph.Authentication.psm1'
+  ModuleVersion = '2.0.0'
+  GUID = '33333333-3333-4333-8333-333333333333'
+  FunctionsToExport = @('Get-MgContext', 'Invoke-MgGraphRequest')
+}
+'@ | Set-Content -LiteralPath (Join-Path $mgDir 'Microsoft.Graph.Authentication.psd1') -Encoding UTF8
+
+    $saved = @{
+      PSModulePath         = $env:PSModulePath
+      FAKEAZ_SUBSCRIPTIONS = $env:FAKEAZ_SUBSCRIPTIONS
+      FAKEMGRAPH_LOG       = $env:FAKEMGRAPH_LOG
+    }
+    try {
+      $env:PSModulePath = $fakeRoot
+      $env:FAKEAZ_SUBSCRIPTIONS = '1'
+      $env:FAKEMGRAPH_LOG = $uriLog
+      $collector = Join-Path $script:root 'avd_current_state_collector.ps1'
+      $pwsh = (Get-Process -Id $PID).Path
+      $command = "`$env:PSModulePath = '$fakeRoot'; Import-Module Microsoft.Graph.Authentication -Force; & '$collector' -Planes @('intune') -OutputPath '$out'; exit `$LASTEXITCODE"
+      $log = & $pwsh -NoProfile -NonInteractive -Command $command 2>&1
+      $code = $LASTEXITCODE
+    } finally {
+      $env:PSModulePath = $saved.PSModulePath
+      $env:FAKEAZ_SUBSCRIPTIONS = $saved.FAKEAZ_SUBSCRIPTIONS
+      $env:FAKEMGRAPH_LOG = $saved.FAKEMGRAPH_LOG
+    }
+
+    $code | Should -Not -Be 0
+    ($log | Out-String) | Should -Match 'write-capable scope'
+    (Test-Path -LiteralPath $uriLog) | Should -BeFalse
   }
 
   It 'collects Entra, Intune, M365 and Power Platform planes and degrades gracefully on 403 or missing services' {

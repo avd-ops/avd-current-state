@@ -1604,6 +1604,10 @@ if (Get-Command Get-CsTeamsVdiPolicy -ErrorAction SilentlyContinue) {
     $teamsVdiInvoker = { param($cmd) & $cmd }
 }
 
+if (-not $script:IsSummaryMode -and $useMgGraphForPlanes -and @($script:SelectedPlanes | Where-Object { $_ -in @('entra', 'intune', 'm365') }).Count -gt 0) {
+    $null = Assert-AvdReadOnlyMgContext -Context $activeMgCtx
+}
+
 foreach ($plane in @('entra', 'intune', 'm365', 'power-platform')) {
     if ($script:SelectedPlanes -notcontains $plane) {
         $script:PlanesCollected[$plane] = [ordered]@{ status = 'skipped'; reason = 'not-selected' }
