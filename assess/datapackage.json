@@ -3,7 +3,7 @@
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
   "version": "5.8.0",
-  "created": "2026-12-27T22:02:39-06:00",
+  "created": "2026-12-27T23:08:56-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.",
   "licenses": [
@@ -19,7 +19,7 @@
     }
   ],
   "avdAssess": {
-    "commit": "d3b8f4d09233202ae6581c5f47e31b4f138db6ef",
+    "commit": "10ac7885e47730c12476f63d413b363d7d9200b0",
     "tag": "v5.8.0",
     "profile": "avd-assess-bundle/v1"
   },
