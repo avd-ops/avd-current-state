@@ -134,6 +134,26 @@ Describe 'Get-AvdConnectivityTopology' {
     (Get-AvdConnectivityTopology -Vnet $vnetDef).connectivityMode | Should -Be 'DefaultOutbound'
     (Get-AvdConnectivityTopology -Vnet $null).connectivityMode | Should -Be 'Unknown'
   }
+
+  It 'handles single-subnet VNets cleanly under StrictMode Latest' {
+    Set-StrictMode -Version Latest
+    $vnetId = "$($script:sub)/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-single"
+    $vnetSingle = ConvertTo-Obj @{
+      id = $vnetId
+      properties = @{
+        addressSpace = @{ addressPrefixes = @('10.20.0.0/24') }
+        subnets      = @(@{ id = "$vnetId/subnets/hosts"; name = 'hosts'; properties = @{} })
+      }
+    }
+    $natSubnet = ConvertTo-Obj @{
+      id         = "$vnetId/subnets/hosts"
+      name       = 'hosts'
+      properties = @{ natGateway = @{ id = "$vnetId/nat" } }
+    }
+
+    (Get-AvdConnectivityTopology -Vnet $vnetSingle).connectivityMode | Should -Be 'DefaultOutbound'
+    (Get-AvdConnectivityTopology -Vnet $vnetSingle -HostSubnets @($natSubnet)).connectivityMode | Should -Be 'Standalone'
+  }
 }
 
 Describe 'Get-AvdManagementPlaneClassification and Tier B VDI Clusters' {

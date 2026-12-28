@@ -18,6 +18,7 @@ Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desk
 - [Benchmark evidence exporter](Export-AvdBenchmarkEvidence.ps1): Exports redacted Tier 2 observational evidence (`C25`)
 - [Insights usage exporter](Export-AvdInsightsUsage.ps1): Exports AVD Insights / Log Analytics measured-usage facts
 - [Security posture exporter](Export-AvdSecurityPosture.ps1): Exports read-only security posture signals
+- [As-Built report generator](Export-AvdAsBuiltReport.ps1): Generates offline Markdown, zero-JS HTML, and pure-PowerShell Word (.docx) As-Built documentation from collector packages
 
 ## Specifications
 
@@ -29,6 +30,7 @@ Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desk
 - [Rebuild fidelity spec](docs/rebuild-fidelity-spec.md): Resource Graph and REST scope for full estate rebuild mapping
 - [Companion discovery](docs/companion-discovery.md): Optional operator-run companion references outside Azure `Reader` scope
 - [Threat model](docs/threat-model.md): Assets, trust boundaries, and mitigations
+- [As-Built report spec](docs/as-built-report-spec.md): Offline Markdown, zero-JS HTML, and pure-PowerShell Word (.docx) As-Built documentation engine
 
 ## Contracts and pinned standards
 
@@ -54,6 +56,7 @@ Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desk
 - [Status portal](site/status/index.html): Static estate status dashboard (`avd-ops.app/status/`)
 - [Sample summary report](examples/sample-summary.html): Synthetic offline collector HTML report preview
 - [Sample status report](examples/sample-status-report.html): Synthetic offline redacted `-StatusReport` preview
+- [Sample As-Built report](examples/sample-as-built.html): Synthetic offline multi-plane As-Built HTML documentation preview
 - [Changelog](CHANGELOG.md): Release history and merged change log
 - [Security](SECURITY.md): Security policy and vulnerability reporting
 - [License](LICENSE): MIT License

@@ -8,7 +8,7 @@ Unified front door for avd-current-state (docs/local-collector-spec.md section 4
 
 | Parameter | Type | Required | Default | What it does |
 |---|---|---|---|---|
-| `-Routine` | string | no | `''` |  |
+| `-Routine` | string | no | `''` | Routine to dispatch (`collect`, `validate`, `facts`, `assess`, `asbuilt`, `local`). Omit for read-only local discovery and suggested routine output. |
 | `-Mode` | string | no | `'Device'` |  |
 | `-OutputPath` | string | no | `''` |  |
 | `-Hours` | int | no | `24` |  |
@@ -19,3 +19,5 @@ Unified front door for avd-current-state (docs/local-collector-spec.md section 4
 | `-Add` | string[] | no | `@()` |  |
 | `-WhoamiGroups` | string[] | no | `@()` |  |
 | `-ReaderData` | hashtable | no | `@{}` |  |
+| `-Invoke` | switch | no |  | When set with `-Routine` `collect`, `validate`, `facts`, `assess`, or `asbuilt`, executes the resolved script directly instead of returning its path hashtable. Ignored for zero-arg discovery and `-Routine local`. |
+| `-RoutineArgs` | hashtable | no | `@{}` | Optional hashtable of named parameters splatted to the resolved routine script when `-Invoke` is set. For `-Routine assess`, `-Assess` is added automatically unless already supplied. |

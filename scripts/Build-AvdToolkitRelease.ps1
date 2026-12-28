@@ -76,6 +76,7 @@ $rootScripts = @(
     'avd_ops_reader.ps1',
     'avd_portal_publish.ps1',
     'Compare-AvdAssessment.ps1',
+    'Export-AvdAsBuiltReport.ps1',
     'Export-AvdBenchmarkEvidence.ps1',
     'Export-AvdInsightsUsage.ps1',
     'Export-AvdNetworkingOutputs.ps1',
