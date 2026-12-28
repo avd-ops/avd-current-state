@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 2,
+  "tagline": "See, then act",
+  "summaryLong": "Community research project. Use at your own risk. No warranty.",
+  "summaryShort": "Use at your own risk",
+  "oneLine": "Community research project, not for production, provided as is; not affiliated with the author's employer or Microsoft.",
+  "affiliation": "Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.",
+  "labOnly": "Don't run any of it in production or against tenants that matter. Test in a dedicated lab subscription and tenant first.",
+  "warranty": "Provided \"as is\", without warranty of any kind, under each repo's license. You use it at your own risk and own the Azure charges it incurs.",
+  "contribute": "Contributions and forks are welcome and encouraged.",
+  "contributeUrl": "https://avd-ops.dev/index.html#contribute",
+  "licenseUrl": "https://github.com/avd-ops/avd-ops/blob/main/LICENSE",
+  "demoNote": "Public demo runs on static Contoso sample data in your browser. Zero sign-in, zero backend storage, zero Azure spend.",
+  "linecheckNote": "Not a certification, a compliance attestation or a security audit. A browser measures only part of a connection.",
+  "profiles": {
+    "labOnly": {
+      "summaryLong": "Community research project. Use at your own risk. No warranty.",
+      "summaryShort": "Use at your own risk",
+      "oneLine": "Community research project, not for production, provided as is; not affiliated with the author's employer or Microsoft.",
+      "affiliation": "Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.",
+      "scope": "Don't run any of it in production or against tenants that matter. Test in a dedicated lab subscription and tenant first.",
+      "warranty": "Provided \"as is\", without warranty of any kind, under each repo's license. You use it at your own risk and own the Azure charges it incurs.",
+      "contribute": "Contributions and forks are welcome and encouraged."
+    },
+    "readonly": {
+      "summaryLong": "Read-only community tool. Use at your own risk. No warranty.",
+      "summaryShort": "Use at your own risk",
+      "oneLine": "Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft.",
+      "affiliation": "Built on my own time as an open-source community tool. Not affiliated with, endorsed by or supported by my employer or Microsoft.",
+      "scope": "Designed for read-only inspection of live or lab AVD estates. This output is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.",
+      "warranty": "Provided \"as is\", without warranty of any kind, under the MIT License. You use it at your own risk and own any Azure charges incurred.",
+      "dataHandling": "Reports hold details read from your subscription. Share or store them only where that subscription's details may go.",
+      "dataHandlingUnredacted": "It holds unredacted details from your environment. Keep it in approved private storage only.",
+      "contribute": "Contributions and forks are welcome and encouraged."
+    }
+  },
+  "retiredPhrases": {
+    "any": [
+      "Deploy quietly",
+      "Personal project. Research and learning only. Not for production. No warranty.",
+      "Research and learning only. Not for production."
+    ],
+    "labOnly": [
+      "Read-only community tool",
+      "Personal project.",
+      "Personal project,"
+    ],
+    "readonly": [
+      "Not for production",
+      "run any of it in production",
+      "Personal project.",
+      "Personal project,"
+    ]
+  }
+}

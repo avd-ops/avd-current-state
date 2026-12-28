@@ -2046,6 +2046,6 @@ export function renderDecisionRegisterMarkdown(bundle) {
       lines.push(`- ${c.cohortId}: MUS [${(c.mus || []).join(', ')}]`);
     }
   }
-  lines.push('', 'Personal project, not for production, as is; not affiliated with the author\'s employer or Microsoft.');
+  lines.push('', /* generated:disclaimer-oneline */ "Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft." /* /generated:disclaimer-oneline */);
   return lines.join('\n') + '\n';
 }

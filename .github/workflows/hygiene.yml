@@ -12,7 +12,7 @@ permissions: {}
 
 jobs:
   hygiene:
-    uses: avd-ops/avd-ops/.github/workflows/reusable-hygiene.yml@579d561ab6e31aa2ffb881c1b62384de6c42bfe9 # main
+    uses: avd-ops/avd-ops/.github/workflows/reusable-hygiene.yml@f5a86e32278f6e38b1d09476716082a0dc08ecbc # main
     permissions:
       contents: read
     with:
@@ -21,6 +21,8 @@ jobs:
       check-pr-text: true
       check-workflows: true
       check-ps-help: true
-      tools-ref: '579d561ab6e31aa2ffb881c1b62384de6c42bfe9'
+      notice-profile: 'readonly'
+      notice-files: 'README.md,llms.txt,site/index.html,site/portal/index.html,site/status/index.html,site/interrogate/index.html,examples/sample-*.html'
+      tools-ref: 'f5a86e32278f6e38b1d09476716082a0dc08ecbc'
       ps-entry-points: 'avd_current_state.ps1,avd_current_state_collector.ps1,avd_deployment_validator.ps1,avd_current_state_facts.ps1,avd_current_state_drift.ps1,Export-AvdAsBuiltReport.ps1'
       report-files: 'examples/sample-*.html'

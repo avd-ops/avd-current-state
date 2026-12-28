@@ -15,10 +15,11 @@
 <body class="portal shell">
 <header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
 <nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="https://avd-ops.app/workbench/">Workbench</a><a href="https://avd-ops.app/deploy/">Deploy</a><a href="https://avd-ops.app/assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="./" aria-current="page">Status</a></nav>
-<details class="notice" id="disclaimer"><summary><strong class="long">Personal project. Not for production. No warranty.</strong><strong class="short">Not for production</strong></summary>
-<div class="full"><ul><li><strong>Personal project, not for production.</strong> Provided as is, without warranty of any kind (<a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>).</li>
-<li>Not affiliated with, endorsed by or supported by the author's employer, and not an official Microsoft product.</li>
-<li>Not a certification, a compliance attestation or a security audit.</li></ul></div></details>
+<!-- shell:notice --><details class="notice" id="disclaimer"><summary><strong class="long">Read-only community tool. Use at your own risk. No warranty.</strong><strong class="short">Use at your own risk</strong></summary>
+<div class="full"><ul><li>Built on my own time as an open-source community tool. Not affiliated with, endorsed by or supported by my employer or Microsoft.</li>
+<li>Designed for read-only inspection of live or lab AVD estates. This output is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.</li>
+<li>Provided &quot;as is&quot;, without warranty of any kind, under the <a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>. You use it at your own risk and own any Azure charges incurred.</li>
+<li>Reports hold details read from your subscription. Share or store them only where that subscription's details may go.</li></ul></div></details><!-- /shell:notice -->
 <div class="tools"><button class="iconbtn dev" type="button" aria-pressed="false" aria-label="Show contract and decision IDs (dev mode)" title="Show contract and decision IDs (dev mode)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 3 10l3.5 3.5M13.5 6.5 17 10l-3.5 3.5M11.2 4.5 8.8 15.5"/></svg></button><button class="iconbtn theme" type="button" aria-label="Switch theme"><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.8v2.2M10 16v2.2M1.8 10H4M16 10h2.2M4.2 4.2l1.6 1.6M14.2 14.2l1.6 1.6M4.2 15.8l1.6-1.6M14.2 5.8l1.6-1.6"/></svg><svg class="moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9Z"/></svg></button></div></div></header>
 
 <main class="wz-layout">
@@ -297,9 +298,9 @@ $pkg = Get-ChildItem (Join-Path $out "pkg") -Directory | Sort-Object LastWriteTi
 </main>
 
 <div class="after">
-  <footer class="disclaimer">
-    <p>Personal project, not for production, as is. Not affiliated with the author's employer or Microsoft. Everything runs in your browser.</p>
-  </footer>
+  <!-- shell:disclaimer-footer --><footer class="disclaimer">
+    <p>Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft. Everything runs in your browser.</p>
+  </footer><!-- /shell:disclaimer-footer -->
   <p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p>
 </div>
 <script defer src="status.js" integrity="sha384-jUql86UZ0VZUguSHD1Q2Gis5GtrBySJknMoKpIFOlBJ5ArWrlzR7Cwf4aCrF49lv" crossorigin="anonymous"></script>

@@ -81,6 +81,8 @@ Describe 'Export-AvdAsBuiltDocx & Test-AvdDocxPackage' {
     $docText | Should -Match 'Heading 4 excluded'
     $docText | Should -Match 'Sample paragraph <tag> & "quote"'
     $docText | Should -Match 'valclean'
+    $docText | Should -Match 'Read-only community tool, provided as is without warranty'
+    $docText | Should -Not -Match 'Not for production'
     $docText | Should -Match 'Report Complete'
   }
 
@@ -169,5 +171,13 @@ Describe 'Export-AvdAsBuiltDocx & Test-AvdDocxPackage' {
     { Export-AvdAsBuiltDocx -Document (New-SampleDocModel) -Path $out -MaxPartBytes 100 } | Should -Throw '*single-part ceiling*'
     { Export-AvdAsBuiltDocx -Document (New-SampleDocModel) -Path $out -MaxUncompressedBytes 500 } | Should -Throw '*aggregate uncompressed*'
     { Export-AvdAsBuiltDocx -Document (New-SampleDocModel) -Path $out -MaxCompressedBytes 100 } | Should -Throw '*compressed package exceeded ceiling*'
+  }
+
+  It 'resolves Get-AvdcsDisclaimer when imported standalone in a fresh PowerShell session' {
+    $modPath = Join-Path $script:root 'lib/AvdDocx.psm1'
+    $exe = (Get-Process -Id $PID).Path
+    $out = & $exe -NoProfile -Command "Import-Module '$modPath' -Force; (Get-AvdcsDisclaimer).SummaryLong"
+    $LASTEXITCODE | Should -Be 0
+    ($out -join "`n").Trim() | Should -Be 'Read-only community tool. Use at your own risk. No warranty.'
   }
 }

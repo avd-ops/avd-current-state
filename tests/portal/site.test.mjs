@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +17,12 @@ const scripts = ['site/assets/portal-theme.js', 'site/portal/portal-config.js', 
 test('the notice comes before the step list, and each script carries it', () => {
   const html = read('site/portal/index.html');
   const top = html.split('<ol class="wz-list"')[0];
-  assert.match(top, /Personal project, not for production\./);
+  assert.match(top, /Read-only community tool\. Use at your own risk\. No warranty\./);
   assert.match(top, /without warranty of any kind/);
-  assert.match(top, /Not affiliated with, endorsed by or supported by the author's employer/);
-  assert.match(read('site/index.html'), /Personal project, not for production\./);
+  assert.match(top, /Not affiliated with, endorsed by or supported by my employer or Microsoft\./);
+  assert.doesNotMatch(top, /Not for production/i);
+  assert.match(read('site/index.html'), /Read-only community tool\. Use at your own risk\. No warranty\./);
+  assert.doesNotMatch(read('site/index.html'), /Not for production/i);
   for (const f of scripts) assert.match(read(f).split('\n')[0], /Personal project, not for production, as is; not affiliated with the author's employer or Microsoft\./, f);
 });
 
@@ -101,11 +104,13 @@ test('the portal opens in the avd-ops shell bar, with the credit line', () => {
   assert.match(bar, /<a class="brand" href="https:\/\/avd-ops\.dev\/"><img class="mark" src="\.\.\/assets\/brand\/mark\.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops<\/span><span class="tag">See, then act<\/span><\/span><\/a>/, 'brand as in the horizontal lockup');
   // The research notice sits in the bar (design system 2.3.0): a pill that opens to the full text.
   const notice = (bar.match(/<details class="notice" id="disclaimer">([\s\S]*?)<\/details>/) || [])[1] || '';
-  assert.match(notice, /<strong class="short">Not for production<\/strong>/);
-  assert.match(notice, /<strong>Personal project, not for production\.<\/strong> Provided as is, without warranty of any kind/);
+  assert.match(notice, /<strong class="short">Use at your own risk<\/strong>/);
+  assert.match(notice, /Read-only community tool\. Use at your own risk\. No warranty\./);
+  assert.match(notice, /without warranty of any kind/);
   assert.match(notice, /MIT License/);
-  assert.match(notice, /Not affiliated with, endorsed by or supported by the author's employer/);
-  assert.match(notice, /Not a certification, a compliance attestation or a security audit\./);
+  assert.match(notice, /Not affiliated with, endorsed by or supported by my employer or Microsoft\./);
+  assert.match(notice, /not a production-readiness certification, a compliance attestation or a security audit\./);
+  assert.doesNotMatch(notice, /Not for production/i);
   assert.match(bar, /<a href="https:\/\/avd-ops\.dev\/">Docs<\/a><a href="https:\/\/avd-ops\.app\/workbench\/">Workbench<\/a><a href="https:\/\/avd-ops\.app\/deploy\/">Deploy<\/a><a href="\.\/" aria-current="page">Assess<\/a><a href="https:\/\/avd-ops\.app\/benchmark\/">Benchmark<\/a><a href="https:\/\/avd-ops\.dev\/blog\/index\.html">Blog<\/a><a href="https:\/\/avd-ops\.app\/status\/">Status<\/a>/);
   assert.match(html, /https:\/\/avd-ops\.app\/interrogate\//);
   const statusHtml = read('site/status/index.html');
@@ -138,6 +143,17 @@ test('the vendored files match the hashes in design-system.lock.json', () => {
   for (const [f, sha] of Object.entries(lock.files)) {
     assert.equal(createHash('sha256').update(readFileSync(join(root, 'site/assets', f))).digest('hex'), sha, f);
   }
+});
+
+test('the vendored disclaimer.json matches disclaimer.lock.json and synced notices are current', () => {
+  const lock = JSON.parse(read('site/assets/disclaimer.lock.json'));
+  assert.equal(lock.source, 'avd-ops/avd-ops');
+  assert.equal(lock.path, 'disclaimer.json');
+  assert.match(lock.commit, /^[0-9a-f]{40}$/);
+  assert.match(lock.sha256, /^[0-9a-f]{64}$/);
+  const actual = createHash('sha256').update(readFileSync(join(root, 'site/assets/disclaimer.json'))).digest('hex');
+  assert.equal(actual, lock.sha256, 'site/assets/disclaimer.json hash mismatch');
+  execFileSync(process.execPath, [join(root, 'scripts/sync-disclaimer.mjs'), '--check'], { cwd: root, stdio: 'pipe' });
 });
 
 // engine.lock.json records the avd-ops portal engine tag and commit the copy came from and each file's hash from
