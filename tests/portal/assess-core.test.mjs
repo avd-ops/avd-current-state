@@ -58,14 +58,14 @@ test('no estate without a finished facts run', () => {
 });
 
 test('every block stands alone in Cloud Shell and only reads', () => {
-  const settings = { subscriptions: "Contoso Prod\nO'Brien Dev", validationSubscription: '', resourceGroup: 'rg-avd' };
+  const settings = { subscriptions: 'Contoso Prod\nFabrikam Dev', validationSubscription: '', resourceGroup: 'rg-avd' };
   for (const cmd of [core.collectCommand(settings), core.analyzeCommand(settings), core.intakeCommand(core.buildIntake(answers).intake)]) {
     assert.match(cmd, /git clone --quiet https:\/\/github\.com\/avd-ops\/avd-current-state\.git/);
     assert.match(cmd, /^Set-Location \$repo$/m);
     assert.doesNotMatch(cmd, /\b(New|Set|Update|Remove|Start|Stop|Restart)-Az/, 'no command that writes to Azure');
   }
   const collect = core.collectCommand(settings);
-  assert.match(collect, /-SubscriptionNames 'Contoso Prod','O''Brien Dev' -OutputPath \$out/);
+  assert.match(collect, /-SubscriptionNames 'Contoso Prod','Fabrikam Dev' -OutputPath \$out/);
   assert.match(collect, /avd_current_state_facts\.ps1 -PackagePath \$out -KeyPath \$key -NewKey:\(-not \(Test-Path \$key\)\)/);
   assert.match(core.collectCommand({}), /avd_current_state_collector\.ps1 -OutputPath \$out/);
   assert.match(core.collectCommand({ planes: ['azure', 'entra'] }), /avd_current_state_collector\.ps1 -Planes 'azure','entra' -OutputPath \$out/);
@@ -74,6 +74,7 @@ test('every block stands alone in Cloud Shell and only reads', () => {
   assert.match(core.analyzeCommand(settings), /-Mode PostDeployment -SubscriptionName 'Contoso Prod' -ResourceGroupName 'rg-avd' -OutputPath \$out/);
   assert.match(core.analyzeCommand({ ...settings, planes: ['azure', 'intune'] }), /-Planes 'azure','intune' -OutputPath \$out/);
   assert.match(core.analyzeCommand({ ...settings, cloud: 'usgov' }), /-Cloud 'usgov' -OutputPath \$out/);
+  assert.throws(() => core.collectCommand({ subscriptions: "O'Brien Dev" }), /forbidden character/);
   assert.throws(() => core.collectCommand({ subscriptions: 'a\u0007b' }), /control character/);
 });
 
@@ -193,7 +194,7 @@ test('run in: the engine carries platforms.json, and it lists every script a blo
 });
 
 test('run in: PowerShell runs every block as it is; Bash writes it word for word to a file and runs pwsh', () => {
-  const blocks = [core.collectCommand({ subscriptions: "O'Brien" }), core.analyzeCommand({}), core.intakeCommand({ schema: 'avd-intake/v1' })];
+  const blocks = [core.collectCommand({ subscriptions: 'Sub A' }), core.analyzeCommand({}), core.intakeCommand({ schema: 'avd-intake/v1' })];
   for (const c of blocks) {
     assert.equal(core.forRunIn(c, null), c);
     assert.equal(core.forRunIn(c, { where: 'macos', shell: 'pwsh' }), c);
@@ -319,9 +320,10 @@ test('reader: the page only offers the reader check, which reads; setup and remo
   assert.doesNotMatch(c, /Initialize|Remove/);
 });
 
-test('a typographic single quote is doubled too: PowerShell ends a string at it', () => {
-  assert.equal(core.psQuote('O’Brien'), "'O’’Brien'");
-  assert.match(core.collectCommand({ subscriptions: "x’; Remove-Item ~ -Recurse; ’" }), /-SubscriptionNames 'x’’; Remove-Item ~ -Recurse; ’’'/);
+test('ADR 0055 F1: assess-core rejects ASCII and typographic single quotes; vendored engine still doubles them', () => {
+  assert.equal(engineBlocks.psQuote('O\u2019Brien'), "'O\u2019\u2019Brien'");
+  assert.throws(() => core.psQuote('O\u2019Brien'), /forbidden character/);
+  assert.throws(() => core.collectCommand({ subscriptions: "x\u2019; Remove-Item ~ -Recurse; \u2019" }), /forbidden character/);
 });
 
 // ---- Where the commands come from (portal-config.js) and Report a problem (the engine's redact.js) ----

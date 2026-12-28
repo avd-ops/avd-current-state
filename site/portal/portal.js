@@ -155,7 +155,7 @@
         for (const i of document.querySelectorAll('#planes input')) {
           i.checked = !Array.isArray(state.settings.planes) || !state.settings.planes.length || state.settings.planes.includes(i.value);
         }
-        renderCommands(); fillDiscover(); renderCollect(); renderAnalyze();
+        renderCommands(); syncCloud(); fillDiscover(); renderCollect(); renderAnalyze();
         if (state.review && state.review.reviewedOn) $('reviewedOn').value = state.review.reviewedOn;
         renderReview(); go(state.step, false);
         if ($('state-io-status')) $('state-io-status').textContent = `Loaded ${f.name} (${kb(f.size)}).`;
@@ -170,16 +170,31 @@
   // Kept under one key for every avd-ops portal, in this browser only; blocked storage means the default.
   let runIn = core.validRunIn(null);
   try { runIn = core.validRunIn(JSON.parse(localStorage.getItem('avd-ops-runin') || 'null')); } catch (e) { /* storage blocked: the default */ }
+  function syncCloud() {
+    const cloud = state.settings.cloud === 'usgov' ? 'usgov' : 'commercial';
+    for (const i of document.querySelectorAll('input[name="runin-cloud"]')) i.checked = i.value === cloud;
+  }
   function syncRunIn() {
     const bash = document.querySelector('input[name="runin-shell"][value="bash"]');
     bash.disabled = runIn.where === 'windows';
     bash.parentNode.title = bash.disabled ? 'On Windows the commands run in PowerShell 7' : '';
     for (const i of document.querySelectorAll('input[name="runin-where"], input[name="runin-shell"]')) i.checked = i.value === runIn.where || i.value === runIn.shell;
+    syncCloud();
+    const cloudNote = state.settings.cloud === 'usgov' ? 'Cloud: Azure US Gov / GCC High (Preview). Commands target AzureUSGovernment.' : '';
     $('runin-note').textContent = [runIn.where === 'cloudshell' ? (runIn.shell === 'bash' ? 'These blocks need Cloud Shell\'s Bash prompt (you@Azure:~$). If it shows PS /home/you>, type bash first.' : 'These blocks need Cloud Shell\'s PowerShell prompt (PS /home/you>). If it shows you@Azure:~$, type pwsh first.') : '',
       runIn.where === 'windows' ? 'Windows runs the commands in PowerShell 7.' : '',
-      runIn.where === 'cloudshell' ? '' : 'Each block signs in to Azure with a device code if this machine is not signed in yet.'].filter(Boolean).join(' ');
+      runIn.where === 'cloudshell' ? '' : 'Each block signs in to Azure with a device code if this machine is not signed in yet.',
+      cloudNote].filter(Boolean).join(' ');
     for (const l of document.querySelectorAll('.runin-where')) l.textContent = `${core.PLACES[runIn.where]}, ${runIn.shell === 'bash' ? 'Bash' : 'PowerShell'}`;
     for (const pre of document.querySelectorAll('pre[data-raw]')) paint(pre);
+  }
+  for (const i of document.querySelectorAll('input[name="runin-cloud"]')) {
+    i.addEventListener('change', () => {
+      state.settings.cloud = i.value === 'usgov' ? 'usgov' : 'commercial';
+      if (state.settings.cloud === 'usgov') state.answers.cloud = 'usgov';
+      else delete state.answers.cloud;
+      save(); renderCommands(); syncRunIn();
+    });
   }
   for (const i of document.querySelectorAll('input[name="runin-where"], input[name="runin-shell"]')) {
     i.addEventListener('change', () => {
@@ -218,7 +233,7 @@
   function renderCommands() {
     setCommand('collect-cmd', () => core.collectCommand(state.settings));
     setCommand('analyze-cmd', () => core.analyzeCommand(state.settings));
-    setCommand('reader-cmd', () => core.readerCommand());
+    setCommand('reader-cmd', () => core.readerCommand(state.settings));
   }
   document.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-copy]');

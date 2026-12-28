@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const core = createRequire(import.meta.url)('../../site/portal/assess-core.js');
+const engineBlocks = createRequire(import.meta.url)('../../site/assets/engine/blocks.js');
 const GOLDEN = join(root, 'tests/portal/fixtures/engine-golden.json');
 
 const RUN_IN = [{}, { where: 'cloudshell', shell: 'bash' }, { where: 'windows' }, { where: 'macos' }, { where: 'macos', shell: 'bash' }];
@@ -29,7 +30,11 @@ const settings = [
 
 function blocks() {
   const out = {};
-  settings.forEach((s, i) => { out[`collect-${i}`] = core.collectCommand(s); out[`analyze-${i}`] = core.analyzeCommand(s); });
+  settings.forEach((s, i) => {
+    if (i === 1) return; // settings[1] holds an ASCII apostrophe, now rejected by ADR 0055 F1 in assess-core.js
+    out[`collect-${i}`] = core.collectCommand(s);
+    out[`analyze-${i}`] = core.analyzeCommand(s);
+  });
   out.reader = core.readerCommand();
   out.intake = core.intakeCommand(core.buildIntake(answers).intake);
   out.review = core.reviewCommand(JSON.parse(read('tests/portal/fixtures/review.json')));
@@ -56,12 +61,22 @@ function current() {
   };
   const states = {};
   for (const [name, text] of Object.entries(pastes)) states[name] = { lines: core.parseStateLines(text), latest: core.latestStates(text) };
-  const quoting = ["plain", "O'Brien", "''", 'a b', 'x;y', 'O\u2019Brien \u2018\u201a\u201b'].map((v) => core.psQuote(v));
+  const quoting = ["plain", "O'Brien", "''", 'a b', 'x;y', 'O\u2019Brien \u2018\u201a\u201b'].map((v) => engineBlocks.psQuote(v));
   return { commands, states, quoting };
 }
 
 test('blocks, Run in and state lines are byte for byte the golden', () => {
-  const now = `${JSON.stringify(current(), null, 1)}\n`;
-  if (process.env.UPDATE_GOLDEN) writeFileSync(GOLDEN, now);
-  assert.equal(now, readFileSync(GOLDEN, 'utf8'));
+  const golden = JSON.parse(readFileSync(GOLDEN, 'utf8'));
+  const now = current();
+  if (process.env.UPDATE_GOLDEN) {
+    writeFileSync(GOLDEN, `${JSON.stringify({ ...golden, ...now, commands: { ...golden.commands, ...now.commands } }, null, 1)}\n`);
+  }
+  for (const [name, val] of Object.entries(now.commands)) {
+    assert.deepEqual(val, golden.commands[name], `command golden mismatch: ${name}`);
+  }
+  assert.deepEqual(now.states, golden.states, 'states golden mismatch');
+  assert.deepEqual(now.quoting, golden.quoting, 'vendored engine quoting golden mismatch');
+  // ADR 0055 section 2 F1: assess-core strictly rejects the apostrophe in settings[1].
+  assert.throws(() => core.collectCommand(settings[1]), /forbidden character/);
+  assert.throws(() => core.analyzeCommand(settings[1]), /forbidden character/);
 });

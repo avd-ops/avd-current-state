@@ -221,13 +221,41 @@
 
   // ---- Cloud Shell blocks ---------------------------------------------------------------------------
 
-  // A PowerShell single-quoted string. Names come from the operator's own Settings; a line break or a control
-  // character is refused, and typographic single quotes are doubled too, since PowerShell also ends a string at
-  // them.
-  const psQuote = engine.blocks.psQuote;
+  // ADR 0055 section 2 F1: reject (never silently strip) single/smart quotes, CR/LF newlines,
+  // C0/C1 control chars, bidi overrides/isolates, Unicode Tag chars (U+E0000..U+E007F), and zero-width chars.
+  const F1_FORBIDDEN_RE = /['\u2018\u2019\u201a\u201b\r\n\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff\u{e0000}-\u{e007f}]/u;
+  const F1_SUBLIST_FORBIDDEN_RE = /['\u2018\u2019\u201a\u201b\r\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff\u{e0000}-\u{e007f}]/u;
+
+  function assertSafeCommandValue(value, label) {
+    const v = String(value === undefined || value === null ? '' : value);
+    if (F1_FORBIDDEN_RE.test(v)) {
+      throw new Error(`${label || 'A value'} holds a forbidden character (quote, line break, control character, bidi override, Unicode Tag, or zero-width character).`);
+    }
+    return v;
+  }
+
+  function assertCloud(cloud) {
+    if (cloud === undefined || cloud === null || cloud === '') return 'commercial';
+    const v = assertSafeCommandValue(cloud, 'Cloud');
+    if (!CLOUDS.includes(v)) throw new Error('Cloud must be commercial or usgov.');
+    return v;
+  }
+
+  // A PowerShell single-quoted string hardened for ADR 0055 section 2 F1: unsafe chars are refused, never stripped.
+  function psQuote(s) {
+    return engine.blocks.psQuote(assertSafeCommandValue(s, 'A value'));
+  }
 
   function nameList(text) {
     return String(text || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+  }
+
+  function parseSubscriptionList(text) {
+    const raw = String(text === undefined || text === null ? '' : text);
+    if (F1_SUBLIST_FORBIDDEN_RE.test(raw)) {
+      throw new Error('Subscription name holds a forbidden character (quote, line break, control character, bidi override, Unicode Tag, or zero-width character).');
+    }
+    return nameList(raw).map((sub) => assertSafeCommandValue(sub, 'Subscription name'));
   }
 
   // A copy published into the operator's own subscription (avd_portal_publish.ps1) pins the repo and the
@@ -289,6 +317,11 @@
 
   function planeArg(settings) {
     const raw = settings && Array.isArray(settings.planes) ? settings.planes : [];
+    for (const p of raw) {
+      if (typeof p !== 'string' || !PLANES.includes(assertSafeCommandValue(p, 'Plane'))) {
+        throw new Error(`Unsupported control plane: ${String(p)}`);
+      }
+    }
     const chosen = PLANES.filter((p) => raw.includes(p));
     if (!chosen.length || chosen.length === PLANES.length) return '';
     return ` -Planes ${chosen.map(psQuote).join(',')}`;
@@ -299,11 +332,12 @@
   // reused, so the operator never handles it.
   function collectCommand(settings) {
     const s = settings || {};
-    const subs = nameList(s.subscriptions);
+    const cloudVal = assertCloud(s.cloud);
+    const subs = parseSubscriptionList(s.subscriptions);
     const scope = subs.length ? ` -SubscriptionNames ${subs.map(psQuote).join(',')}` : '';
     const planes = planeArg(s);
-    const cloud = s.cloud === 'usgov' ? " -Cloud 'usgov'" : '';
-    return preamble({ cloud: s.cloud }).concat([
+    const cloud = cloudVal === 'usgov' ? " -Cloud 'usgov'" : '';
+    return preamble({ cloud: cloudVal }).concat([
       `./avd_current_state_collector.ps1${scope}${planes}${cloud} -OutputPath $out`,
       "$key = Join-Path $out 'estate.key'",
       './avd_current_state_facts.ps1 -PackagePath $out -KeyPath $key -NewKey:(-not (Test-Path $key)) -OutputPath $out'
@@ -313,24 +347,28 @@
   // Analyze: the validator after deployment, over every host pool in one subscription (or one resource group).
   function analyzeCommand(settings) {
     const s = settings || {};
-    const sub = String(s.validationSubscription || '').trim() || nameList(s.subscriptions)[0] || '';
-    const rg = String(s.resourceGroup || '').trim();
+    const cloudVal = assertCloud(s.cloud);
+    const rawSub = s.validationSubscription === undefined || s.validationSubscription === null ? '' : assertSafeCommandValue(s.validationSubscription, 'Validation subscription');
+    const sub = rawSub.trim() || parseSubscriptionList(s.subscriptions)[0] || '';
+    const rawRg = s.resourceGroup === undefined || s.resourceGroup === null ? '' : assertSafeCommandValue(s.resourceGroup, 'Resource group');
+    const rg = rawRg.trim();
     const planes = planeArg(s);
-    const cloud = s.cloud === 'usgov' ? " -Cloud 'usgov'" : '';
+    const cloud = cloudVal === 'usgov' ? " -Cloud 'usgov'" : '';
     let cmd = './avd_deployment_validator.ps1 -Mode PostDeployment';
     if (sub) cmd += ` -SubscriptionName ${psQuote(sub)}`;
     if (rg) cmd += ` -ResourceGroupName ${psQuote(rg)}`;
     cmd += planes;
     cmd += cloud;
     cmd += ' -OutputPath $out';
-    return preamble({ cloud: s.cloud }).concat([cmd]).join('\n');
+    return preamble({ cloud: cloudVal }).concat([cmd]).join('\n');
   }
 
   // The optional avd-ops-reader (docs/reader-identity.md): only its check, which reads. Setting it up writes to
   // Entra and ARM, so that command lives in the docs, not on this page.
   function readerCommand(settings) {
     const s = settings || {};
-    return preamble({ cloud: s.cloud }).concat([
+    const cloudVal = assertCloud(s.cloud);
+    return preamble({ cloud: cloudVal }).concat([
       "if (-not $env:AVD_READER_CLIENT_ID) { $env:AVD_READER_CLIENT_ID = Read-Host 'The reader''s client ID (not a secret)' }",
       './avd_ops_reader.ps1 -Mode Test'
     ]).join('\n');
@@ -1063,7 +1101,7 @@
     let doc;
     try { doc = parseSafeJson(raw, STATUS_MAX_BYTES); } catch (e) {
       if (e && /depth|prototype/i.test(e.message)) return { assessment: null, error: e.message };
-      return { assessment: null, error: 'This isn\'t JSON. Load the Assessment Report JSON (assessment.json) that -Assess wrote.' };
+      return { assessment: null, error: 'This isn\'t JSON. Load the Assessment Report JSON (avd-assessment-<timestamp>.json) that avd_current_state_facts.ps1 -Assess wrote.' };
     }
     if (!doc || typeof doc !== 'object' || Array.isArray(doc) || !['avd-assessment/v1', 'avd-assessment/v2'].includes(doc.schema)) return { assessment: null, error: 'This isn\'t an avd-assessment/v1 or avd-assessment/v2 report (its schema field says otherwise).' };
     const estateVal = maskSensitiveText(String(doc.estate || ''), { preserveHashes: true });
@@ -1906,7 +1944,8 @@
     sampleBand, parseLinecheckExport, summarizeLinecheckExports, correlateSentimentWithAssessment,
     parseStateLines, latestStates, summarizeCollect, summarizeAnalyze,
     maskSensitiveText, parseSafeJson, assertSafeJsonStructure,
-    setSource, repoWebUrl, psQuote, nameList, planeArg, collectCommand, analyzeCommand, readerCommand,
+    F1_FORBIDDEN_RE, assertSafeCommandValue, assertCloud,
+    setSource, repoWebUrl, psQuote, nameList, parseSubscriptionList, planeArg, collectCommand, analyzeCommand, readerCommand,
     regionList, buildIntake, intakeCommand, notesMarkdown,
     REASONS, REASON_LABELS, NA_REASONS, NA_REASON_LABELS, INPUT_PROVENANCES, PROVENANCE_LABELS,
     summarizeDesignAnalysis, shouldHideFindingRow,

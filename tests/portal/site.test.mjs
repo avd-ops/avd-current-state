@@ -120,8 +120,9 @@ test('the portal opens in the avd-ops shell bar, with the credit line', () => {
   assert.match(statusHtml, /href="https:\/\/avd-ops\.app\/workbench\/"/);
   assert.doesNotMatch(statusHtml, /\/assistant\//);
   const rootHtml = read('site/index.html');
-  assert.match(rootHtml, /avd-ops\.app\/assess\//);
+  assert.match(rootHtml, /avd-ops\.app\/workbench\/assess\//);
   assert.match(rootHtml, /content="0; url=portal\/"/);
+  assert.match(html, /Azure US Gov \/ GCC High \(Preview\)/);
   assert.match(bar, /class="iconbtn dev"/);
   assert.match(bar, /class="iconbtn theme"/);
   assert.match(html, /Assessment Report \(<code>assessment\.json<\/code><span class="dev-id">, C21<\/span>\)/);
