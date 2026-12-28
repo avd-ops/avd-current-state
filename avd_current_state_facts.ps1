@@ -806,16 +806,26 @@ function Get-SubscriptionFact {
     }
     $arcMachines = if (Test-Path -LiteralPath $arcMachinesFile) { @(Read-JsonFile -Path $arcMachinesFile | Where-Object { $null -ne $_ }) } else { @() }
     $arcMachineById = @{}
+    $arcMachineMetaById = @{}
     $arcConnectedMachines = 0
     foreach ($am in $arcMachines) {
         Add-KnownName (Get-Prop $am 'name')
         Add-KnownName (Get-Prop $am 'id')
+        Add-KnownName (Get-PathValue $am 'properties.domainName')
+        Add-KnownName (Get-PathValue $am 'properties.dnsFqdn')
+        Add-KnownName (Get-PathValue $am 'properties.adFqdn')
+        Add-KnownName (Get-PathValue $am 'properties.detectedProperties.domainName')
+        Add-KnownName (Get-PathValue $am 'properties.osProfile.computerName')
         $amId = "$(Get-Prop $am 'id' '')".ToLowerInvariant()
         $amStatus = "$(Get-PathValue $am 'properties.status' '')".ToLowerInvariant()
         if ($amStatus -eq 'connected') { $arcConnectedMachines++ }
-        if ($amId) { $arcMachineById[$amId] = $amStatus }
+        if ($amId) {
+            $arcMachineById[$amId] = $amStatus
+            $arcMachineMetaById[$amId] = $am
+        }
     }
     $arcCloudDevExtFailedByMachine = @{}
+    $arcJoinExtByMachine = @{}
     if (Test-Path -LiteralPath $arcExtFile) {
         foreach ($aext in @(Read-JsonFile -Path $arcExtFile)) {
             Add-KnownName (Get-Prop $aext 'name')
@@ -823,8 +833,28 @@ function Get-SubscriptionFact {
             $aextId = "$(Get-Prop $aext 'id' '')".ToLowerInvariant()
             $aextType = "$(Get-PathValue $aext 'properties.type' (Get-Prop $aext 'name' ''))"
             $aextState = "$(Get-PathValue $aext 'properties.provisioningState' '')"
-            if ($aextType -match 'CloudDeviceExtension' -and $aextState -ne 'Succeeded' -and $aextId -match '^(.+/providers/microsoft\.hybridcompute/machines/[^/]+)/extensions/') {
-                $arcCloudDevExtFailedByMachine[$Matches[1]] = $true
+            if ($aextId -match '^(.+/providers/microsoft\.hybridcompute/machines/[^/]+)/extensions/') {
+                $mKey = $Matches[1]
+                if ($aextType -match 'CloudDeviceExtension' -and $aextState -ne 'Succeeded') {
+                    $arcCloudDevExtFailedByMachine[$mKey] = $true
+                }
+                if (-not $arcJoinExtByMachine.ContainsKey($mKey)) {
+                    $arcJoinExtByMachine[$mKey] = @{ hasAad = $false; hasAdJoin = $false }
+                }
+                if ($aextType -eq 'AADLoginForWindows') { $arcJoinExtByMachine[$mKey].hasAad = $true }
+                elseif ($aextType -eq 'JsonADDomainExtension') { $arcJoinExtByMachine[$mKey].hasAdJoin = $true }
+            }
+        }
+    }
+    $arcRbacByPoolId = @{}
+    $arcRbacFile = Join-Path $rebuild 'rest/arc-rbac.json'
+    if (Test-Path -LiteralPath $arcRbacFile) {
+        foreach ($r in @(Read-JsonFile -Path $arcRbacFile)) {
+            $pidKey = "$(Get-Prop $r 'parentId' (Get-Prop $r 'hostPoolId' ''))".ToLowerInvariant()
+            if (-not $pidKey) { continue }
+            $assigned = Get-Prop $r 'assigned'
+            if ($assigned -is [bool]) {
+                $arcRbacByPoolId[$pidKey] = [bool]$assigned
             }
         }
     }
@@ -986,12 +1016,13 @@ function Get-SubscriptionFact {
                 $entry.sessionHosts.untaggedForCost = [int]$untagged
             }
         }
-        $azureVmHosts = 0; $azureLocalHostCount = 0; $arcHostCount = 0; $arcAgentDisconnected = 0; $cloudDevExtFailed = 0
+        $azureVmHosts = 0; $azureLocalHostCount = 0; $hybridArcHostCount = 0; $arcHostCount = 0; $arcAgentDisconnected = 0; $cloudDevExtFailed = 0
+        $clientMultisessionOnHybrid = 0; $windowsServerEntraOnlyOnHybrid = 0
         foreach ($h in $hosts) {
             $resId = "$(Get-Prop $h 'ResourceId' '')".ToLowerInvariant()
             if (-not $resId) { continue }
             $isHci = ($resId -match '/providers/microsoft\.azurestackhci/virtualmachineinstances/' -or $hciVmInstanceIds.ContainsKey($resId))
-            $isArc = ($resId -match '/providers/microsoft\.hybridcompute/machines/' -or $arcMachineById.ContainsKey($resId))
+            $isArc = (-not $isHci) -and ($resId -match '/providers/microsoft\.hybridcompute/machines/' -or $arcMachineById.ContainsKey($resId))
             if ($isHci) {
                 $azureLocalHostCount++
                 $arcHostCount++
@@ -1001,18 +1032,39 @@ function Get-SubscriptionFact {
                     if ($arcCloudDevExtFailedByMachine.ContainsKey($arcMachineId)) { $cloudDevExtFailed++ }
                 }
             } elseif ($isArc) {
+                $hybridArcHostCount++
                 $arcHostCount++
                 if ($arcMachineById.ContainsKey($resId) -and $arcMachineById[$resId] -ne 'connected') { $arcAgentDisconnected++ }
                 if ($arcCloudDevExtFailedByMachine.ContainsKey($resId)) { $cloudDevExtFailed++ }
+                $am = if ($arcMachineMetaById.ContainsKey($resId)) { $arcMachineMetaById[$resId] } else { $null }
+                $osName = "$(Get-PathValue $am 'properties.osName' (Get-Prop $h 'OSName' ''))"
+                $osSku = "$(Get-PathValue $am 'properties.osSku' (Get-PathValue $am 'properties.osEdition' (Get-Prop $h 'OSSku' '')))"
+                $osCombined = "$osName $osSku".Trim()
+                if ($osCombined -match '(?i)(multi-?session|serverrdsh|enterprise\s+for\s+virtual\s+desktops)' -and $osCombined -notmatch '(?i)windows\s+server') {
+                    $clientMultisessionOnHybrid++
+                }
+                if ($osCombined -match '(?i)windows\s+server') {
+                    $domainName = "$(Get-PathValue $am 'properties.domainName' (Get-PathValue $am 'properties.detectedProperties.domainName' ''))".Trim()
+                    $joinType = "$(Get-PathValue $am 'properties.osProfile.windowsConfiguration.joinType' (Get-PathValue $am 'properties.joinType' (Get-PathValue $am 'properties.detectedProperties.joinType' '')))".Trim()
+                    $extInfo = if ($arcJoinExtByMachine.ContainsKey($resId)) { $arcJoinExtByMachine[$resId] } else { $null }
+                    $hasAd = [bool]($domainName -or ($null -ne $extInfo -and $extInfo.hasAdJoin) -or ($joinType -match '(?i)(adds|active\s*directory|hybrid|serverad)'))
+                    $hasEntra = [bool](($null -ne $extInfo -and $extInfo.hasAad) -or ($joinType -match '(?i)^(azuread|entra|entra-?only)$'))
+                    if ($hasEntra -and -not $hasAd) {
+                        $windowsServerEntraOnlyOnHybrid++
+                    }
+                }
             } elseif ($resId -match '/providers/microsoft\.compute/virtualmachines/') {
                 $azureVmHosts++
             }
         }
         if ($hasAzureLocalData -or $azureLocalHostCount -gt 0 -or $arcHostCount -gt 0) {
-            if ($azureLocalHostCount -gt 0 -and $azureVmHosts -gt 0) {
+            $activeBuckets = ([int]($azureVmHosts -gt 0)) + ([int]($azureLocalHostCount -gt 0)) + ([int]($hybridArcHostCount -gt 0))
+            if ($activeBuckets -ge 2) {
                 $entry.hostPlacement = 'mixed'
             } elseif ($azureLocalHostCount -gt 0) {
                 $entry.hostPlacement = 'azure-local'
+            } elseif ($hybridArcHostCount -gt 0) {
+                $entry.hostPlacement = 'avd-hybrid'
             } elseif ($azureVmHosts -gt 0) {
                 $entry.hostPlacement = 'azure'
             }
@@ -1020,6 +1072,14 @@ function Get-SubscriptionFact {
             $entry.sessionHosts.arcConnected = [int]$arcHostCount
             $entry.sessionHosts.arcAgentDisconnected = [int]$arcAgentDisconnected
             $entry.sessionHosts.cloudDeviceExtensionFailed = [int]$cloudDevExtFailed
+            if ($entry.Contains('hostPlacement') -and $entry.hostPlacement -in @('avd-hybrid', 'mixed')) {
+                $entry.sessionHosts.clientMultisessionOnHybrid = [int]$clientMultisessionOnHybrid
+                $entry.sessionHosts.windowsServerEntraOnlyOnHybrid = [int]$windowsServerEntraOnlyOnHybrid
+            }
+            $hpArmIdLower = "$(Get-Prop $hpRowByName[$pool] 'Id' '')".ToLowerInvariant()
+            if ($arcHostCount -gt 0 -and $hpArmIdLower -and $arcRbacByPoolId.ContainsKey($hpArmIdLower)) {
+                $entry.arcResourceGroupReaderAssigned = [bool]$arcRbacByPoolId[$hpArmIdLower]
+            }
         }
         if ($hasBackupItems) {
             $entry.sessionHosts.backupProtected = [int]@($hosts | Where-Object { $backupVmIds.ContainsKey("$(Get-Prop $_ 'ResourceId' '')".ToLowerInvariant()) }).Count
@@ -2918,7 +2978,7 @@ try {
         $rawPlanes = Get-Prop $latestCollectorPkg.Manifest 'PlanesCollected'
         $pc = [ordered]@{}
         $validStatuses = @('collected', 'partial', 'skipped', 'unconsented')
-        $validReasons = @('not-selected', 'insufficient-scope', 'no-license', 'teams-ps-unavailable', 'bap-unavailable', 'not-applicable-intake')
+        $validReasons = @('not-selected', 'insufficient-scope', 'no-license', 'teams-ps-unavailable', 'bap-unavailable', 'not-applicable-intake', 'unsupported-in-cloud', 'azure-local-host')
         foreach ($pn in @('azure', 'entra', 'intune', 'm365', 'power-platform')) {
             $pObj = Get-Prop $rawPlanes $pn
             $st = "$(Get-Prop $pObj 'status' 'skipped')"

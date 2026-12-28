@@ -151,3 +151,293 @@ Export-ModuleMember -Function Get-MgContext, Invoke-MgGraphRequest
     $loggedUris | Should -Match '/beta/deviceManagement/assignmentFilters'
   }
 }
+
+Describe 'collector: RG-scoped Arc RBAC helper (standing: guarded) offline matrix' {
+  BeforeAll {
+    $script:root = Split-Path -Parent $PSScriptRoot
+    $script:pwsh = (Get-Process -Id $PID).Path
+    $tokens = $null
+    $errors = $null
+    $collectorAst = [System.Management.Automation.Language.Parser]::ParseFile(
+      (Join-Path $script:root 'avd_current_state_collector.ps1'),
+      [ref]$tokens,
+      [ref]$errors
+    )
+    foreach ($fnName in @('Get-PropValue', 'Invoke-AvdArcRbacRestPaged', 'Get-AvdArcHostPoolRbacSummary')) {
+      $fnAst = $collectorAst.Find({
+        param($n)
+        $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName
+      }, $true)
+      if ($null -ne $fnAst) {
+        Invoke-Expression $fnAst.Extent.Text
+      }
+    }
+    $script:subId = '11111111-2222-4333-8444-555555555555'
+    $script:miSysPid = 'aaaaaaaa-1111-4111-8111-111111111111'
+    $script:miUserPid = 'bbbbbbbb-2222-4222-8222-222222222222'
+    $script:readerRoleId = "/subscriptions/$($script:subId)/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
+    $script:hpId = "/subscriptions/$($script:subId)/resourceGroups/rg-avd/providers/Microsoft.DesktopVirtualization/hostPools/hp-hyb"
+    $script:rg1 = "/subscriptions/$($script:subId)/resourceGroups/rg-arc-1"
+    $script:rg2 = "/subscriptions/$($script:subId)/resourceGroups/rg-arc-2"
+  }
+
+  It 'resolves SystemAssigned and UserAssigned MI with Reader to true, and missing MI to false' {
+    $rowsSys = @{
+      'microsoft.desktopvirtualization/hostpools' = @(
+        [pscustomobject]@{ id = $script:hpId; identity = [pscustomobject]@{ type = 'SystemAssigned'; principalId = $script:miSysPid } }
+      )
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = @(
+        [pscustomobject]@{ id = "$($script:hpId)/sessionHosts/h1"; properties = [pscustomobject]@{ resourceId = "$($script:rg1)/providers/Microsoft.HybridCompute/machines/m1" } }
+      )
+    }
+    $invSys = {
+      param($p)
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[]}' } }
+      return @{
+        StatusCode = 200
+        Content    = (@{
+          value = @(@{ properties = @{ scope = $script:rg1; principalId = $script:miSysPid; principalType = 'ServicePrincipal'; roleDefinitionId = $script:readerRoleId } })
+        } | ConvertTo-Json -Depth 8)
+      }
+    }
+    $resSys = Get-AvdArcHostPoolRbacSummary -Rows $rowsSys -RestInvoker $invSys -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $resSys.InsufficientScope | Should -BeFalse
+    $resSys.Records[0].assigned | Should -BeTrue
+
+    $rowsUai = @{
+      'microsoft.desktopvirtualization/hostpools' = @(
+        [pscustomobject]@{
+          id       = $script:hpId
+          identity = [pscustomobject]@{
+            type                   = 'UserAssigned'
+            userAssignedIdentities = [pscustomobject]@{ '/subscriptions/s/rg/id1' = [pscustomobject]@{ principalId = $script:miUserPid } }
+          }
+        }
+      )
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = $rowsSys['microsoft.desktopvirtualization/hostpools/sessionhosts']
+    }
+    $invUai = {
+      param($p)
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[]}' } }
+      return @{
+        StatusCode = 200
+        Content    = (@{
+          value = @(@{ properties = @{ scope = $script:rg1; principalId = $script:miUserPid; principalType = 'ServicePrincipal'; roleDefinitionId = $script:readerRoleId } })
+        } | ConvertTo-Json -Depth 8)
+      }
+    }
+    $resUai = Get-AvdArcHostPoolRbacSummary -Rows $rowsUai -RestInvoker $invUai -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $resUai.Records[0].assigned | Should -BeTrue
+
+    $rowsNoMi = @{
+      'microsoft.desktopvirtualization/hostpools' = @([pscustomobject]@{ id = $script:hpId; identity = [pscustomobject]@{ type = 'None' } })
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = $rowsSys['microsoft.desktopvirtualization/hostpools/sessionhosts']
+    }
+    $resNoMi = Get-AvdArcHostPoolRbacSummary -Rows $rowsNoMi -RestInvoker $invSys -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $resNoMi.InsufficientScope | Should -BeFalse
+    $resNoMi.Records[0].assigned | Should -BeFalse
+    $resNoMi.Records[0].errorCode | Should -Be 'RBAC_NO_IDENTITY'
+  }
+
+  It 'omits assigned (never false) on custom-role NotActions, Group assignment, ABAC condition, eligible-only PIM, denyAssignments, and truncated nextLink' {
+    $baseRows = @{
+      'microsoft.desktopvirtualization/hostpools' = @(
+        [pscustomobject]@{ id = $script:hpId; identity = [pscustomobject]@{ type = 'SystemAssigned'; principalId = $script:miSysPid } }
+      )
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = @(
+        [pscustomobject]@{ id = "$($script:hpId)/sessionHosts/h1"; properties = [pscustomobject]@{ resourceId = "$($script:rg1)/providers/Microsoft.HybridCompute/machines/m1" } }
+      )
+    }
+
+    # 1. Custom role with NotActions
+    $customRoleId = "/subscriptions/$($script:subId)/providers/Microsoft.Authorization/roleDefinitions/99999999-1111-4111-8111-111111111111"
+    $invNotActions = {
+      param($p)
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[]}' } }
+      if ($p -like '*roleDefinitions*') {
+        return @{ StatusCode = 200; Content = '{"properties":{"permissions":[{"actions":["*/read"],"notActions":["Microsoft.HybridCompute/machines/read"]}]}}' }
+      }
+      return @{ StatusCode = 200; Content = (@{ value = @(@{ properties = @{ scope = $script:rg1; principalId = $script:miSysPid; principalType = 'ServicePrincipal'; roleDefinitionId = $customRoleId } }) } | ConvertTo-Json -Depth 8) }
+    }
+    $r1 = Get-AvdArcHostPoolRbacSummary -Rows $baseRows -RestInvoker $invNotActions -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $r1.Records[0].assigned | Should -BeNullOrEmpty
+    $r1.Records[0].errorCode | Should -Be 'RBAC_CUSTOM_NOT_ACTIONS'
+
+    # 2. Group assignment holding Reader
+    $invGroup = {
+      param($p)
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[]}' } }
+      return @{ StatusCode = 200; Content = (@{ value = @(@{ properties = @{ scope = $script:rg1; principalId = 'cccccccc-1111-4111-8111-111111111111'; principalType = 'Group'; roleDefinitionId = $script:readerRoleId } }) } | ConvertTo-Json -Depth 8) }
+    }
+    $r2 = Get-AvdArcHostPoolRbacSummary -Rows $baseRows -RestInvoker $invGroup -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $r2.Records[0].assigned | Should -BeNullOrEmpty
+    $r2.Records[0].errorCode | Should -Be 'RBAC_GROUP_ASSIGNMENT'
+
+    # 3. ABAC condition
+    $invAbac = {
+      param($p)
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[]}' } }
+      return @{ StatusCode = 200; Content = (@{ value = @(@{ properties = @{ scope = $script:rg1; principalId = $script:miSysPid; principalType = 'ServicePrincipal'; roleDefinitionId = $script:readerRoleId; condition = '@Resource[tag] StringEquals "avd"' } }) } | ConvertTo-Json -Depth 8) }
+    }
+    $r3 = Get-AvdArcHostPoolRbacSummary -Rows $baseRows -RestInvoker $invAbac -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $r3.Records[0].assigned | Should -BeNullOrEmpty
+    $r3.Records[0].errorCode | Should -Be 'RBAC_ABAC_CONDITION'
+
+    # 4. Eligible-only PIM
+    $invPim = {
+      param($p)
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[]}' } }
+      return @{ StatusCode = 200; Content = (@{ value = @(@{ properties = @{ scope = $script:rg1; principalId = $script:miSysPid; principalType = 'ServicePrincipal'; roleDefinitionId = $script:readerRoleId; assignmentType = 'Eligible' } }) } | ConvertTo-Json -Depth 8) }
+    }
+    $r4 = Get-AvdArcHostPoolRbacSummary -Rows $baseRows -RestInvoker $invPim -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $r4.Records[0].assigned | Should -BeNullOrEmpty
+    $r4.Records[0].errorCode | Should -Be 'RBAC_PIM_ELIGIBLE_ONLY'
+
+    # 5. Active denyAssignments entry
+    $invDeny = {
+      param($p)
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[{"id":"da-1"}]}' } }
+      return @{ StatusCode = 200; Content = (@{ value = @(@{ properties = @{ scope = $script:rg1; principalId = $script:miSysPid; principalType = 'ServicePrincipal'; roleDefinitionId = $script:readerRoleId } }) } | ConvertTo-Json -Depth 8) }
+    }
+    $r5 = Get-AvdArcHostPoolRbacSummary -Rows $baseRows -RestInvoker $invDeny -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $r5.Records[0].assigned | Should -BeNullOrEmpty
+    $r5.Records[0].errorCode | Should -Be 'RBAC_DENY_ASSIGNMENT_PRESENT'
+
+    # 6. Truncated @odata.nextLink pagination
+    $invTrunc = {
+      param($p)
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[]}' } }
+      return @{ StatusCode = 200; Content = '{"value":[],"@odata.nextLink":"https://management.azure.com/next?page=2"}' }
+    }
+    $r6 = Get-AvdArcHostPoolRbacSummary -Rows $baseRows -RestInvoker $invTrunc -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $r6.InsufficientScope | Should -BeTrue
+    $r6.Records[0].assigned | Should -BeNullOrEmpty
+    $r6.Records[0].errorCode | Should -Be 'RBAC_PAGINATION_TRUNCATED'
+  }
+
+  It 'enforces multi-RG false > omit > true precedence (RG1=false + RG2=403 -> false; RG1=true + RG2=403 -> omit) and handles 429 Retry-After cap' {
+    $multiRows = @{
+      'microsoft.desktopvirtualization/hostpools' = @(
+        [pscustomobject]@{ id = $script:hpId; identity = [pscustomobject]@{ type = 'SystemAssigned'; principalId = $script:miSysPid } }
+      )
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = @(
+        [pscustomobject]@{ id = "$($script:hpId)/sessionHosts/h1"; properties = [pscustomobject]@{ resourceId = "$($script:rg1)/providers/Microsoft.HybridCompute/machines/m1" } },
+        [pscustomobject]@{ id = "$($script:hpId)/sessionHosts/h2"; properties = [pscustomobject]@{ resourceId = "$($script:rg2)/providers/Microsoft.HybridCompute/machines/m2" } }
+      )
+    }
+
+    # RG1=false, RG2=403 -> pool assigned = $false, InsufficientScope = $true
+    $invFalse403 = {
+      param($p)
+      if ($p -like '*rg-arc-2*') { return @{ StatusCode = 403; Content = 'Forbidden' } }
+      return @{ StatusCode = 200; Content = '{"value":[]}' }
+    }
+    $rFalse403 = Get-AvdArcHostPoolRbacSummary -Rows $multiRows -RestInvoker $invFalse403 -SleepAction { param($s) $null = $s } -LogAction { param($m, $l) $null = $m, $l }
+    $rFalse403.InsufficientScope | Should -BeTrue
+    $rFalse403.Records[0].assigned | Should -BeFalse
+
+    # RG1=true (after capped 429 Retry-After=999), RG2=403 -> pool assigned = $null (omit), InsufficientScope = $true
+    $script:sleepRecorded = @()
+    $script:attempt429 = 0
+    $invTrue403 = {
+      param($p)
+      if ($p -like '*rg-arc-2*') { return @{ StatusCode = 403; Content = 'Forbidden' } }
+      if ($p -like '*denyAssignments*') { return @{ StatusCode = 200; Content = '{"value":[]}' } }
+      $script:attempt429++
+      if ($script:attempt429 -eq 1) {
+        return @{ StatusCode = 429; Content = 'TooManyRequests'; Headers = @{ 'Retry-After' = '999' } }
+      }
+      return @{ StatusCode = 200; Content = (@{ value = @(@{ properties = @{ scope = $script:rg1; principalId = $script:miSysPid; principalType = 'ServicePrincipal'; roleDefinitionId = $script:readerRoleId } }) } | ConvertTo-Json -Depth 8) }
+    }
+    $rTrue403 = Get-AvdArcHostPoolRbacSummary -Rows $multiRows -RestInvoker $invTrue403 -MaxRetryDelaySeconds 5 `
+      -SleepAction { param($s) $script:sleepRecorded += $s } -LogAction { param($m, $l) $null = $m, $l }
+    $script:sleepRecorded | Should -Be @(5)
+    $rTrue403.InsufficientScope | Should -BeTrue
+    $rTrue403.Records[0].assigned | Should -BeNullOrEmpty
+  }
+
+  It 'never leaks canary GUIDs or exception bodies on 403/exception and marks PlanesCollected.azure partial/insufficient-scope end-to-end' {
+    $canary = 'deadbeef-1234-4567-89ab-cdef01234567'
+    $canaryMsg = "AuthorizationFailed secret-token-$canary on rg-arc-secret"
+
+    # 1. Direct helper exception stream check
+    $capturedLogs = [System.Collections.Generic.List[string]]::new()
+    $rows = @{
+      'microsoft.desktopvirtualization/hostpools' = @(
+        [pscustomobject]@{ id = $script:hpId; identity = [pscustomobject]@{ type = 'SystemAssigned'; principalId = $script:miSysPid } }
+      )
+      'microsoft.desktopvirtualization/hostpools/sessionhosts' = @(
+        [pscustomobject]@{ id = "$($script:hpId)/sessionHosts/h1"; properties = [pscustomobject]@{ resourceId = "$($script:rg1)/providers/Microsoft.HybridCompute/machines/m1" } }
+      )
+    }
+    $invThrows = { param($p) $null = $p; throw $canaryMsg }
+    $rThrow = Get-AvdArcHostPoolRbacSummary -Rows $rows -RestInvoker $invThrows -SleepAction { param($s) $null = $s } `
+      -LogAction { param($m, $l) [void]$capturedLogs.Add("$l::$m") }
+    $rThrow.InsufficientScope | Should -BeTrue
+    $rThrow.Records[0].assigned | Should -BeNullOrEmpty
+    (($capturedLogs -join "`n") + ($rThrow | ConvertTo-Json -Depth 6)) | Should -Not -Match $canary
+    (($capturedLogs -join "`n") + ($rThrow | ConvertTo-Json -Depth 6)) | Should -Not -Match 'secret-token|AuthorizationFailed|rg-arc-secret'
+
+    # 2. Full end-to-end collector run with FAKEAZ_ROUTES returning 403 + canary GUID
+    $out = Join-Path $TestDrive 'run-rbac-403'
+    $routesFile = Join-Path $TestDrive 'rbac-routes.json'
+    New-Item -ItemType Directory -Path $out -Force | Out-Null
+    @(
+      @{
+        match   = "where type =~ 'microsoft\.desktopvirtualization/hostpools'"
+        status  = 200
+        content = @{ data = @(@{ id = $script:hpId; name = 'hp-hyb'; location = 'eastus2'; identity = @{ type = 'SystemAssigned'; principalId = $script:miSysPid }; properties = @{ hostPoolType = 'Pooled'; loadBalancerType = 'BreadthFirst'; maxSessionLimit = 8 } }) }
+      },
+      @{
+        match   = "where type =~ 'microsoft\.desktopvirtualization/hostpools/sessionhosts'"
+        status  = 200
+        content = @{ data = @(@{ id = "$($script:hpId)/sessionHosts/h1"; properties = @{ resourceId = "$($script:rg1)/providers/Microsoft.HybridCompute/machines/m1"; status = 'Available' } }) }
+      },
+      @{
+        match   = '/resourceGroups/.*/providers/Microsoft\.Authorization/(roleAssignments|denyAssignments)'
+        status  = 403
+        content = @{ error = @{ code = 'AuthorizationFailed'; message = $canaryMsg } }
+      }
+    ) | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $routesFile -Encoding UTF8
+
+    $saved = @{
+      PSModulePath         = $env:PSModulePath
+      FAKEAZ_SUBSCRIPTIONS = $env:FAKEAZ_SUBSCRIPTIONS
+      FAKEAZ_ROUTES        = $env:FAKEAZ_ROUTES
+    }
+    try {
+      $fakes = Join-Path $script:root 'tests/fakes'
+      $env:PSModulePath = $fakes
+      $env:FAKEAZ_SUBSCRIPTIONS = '1'
+      $env:FAKEAZ_ROUTES = $routesFile
+      $collector = Join-Path $script:root 'avd_current_state_collector.ps1'
+      $command = "`$env:PSModulePath = '$fakes'; & '$collector' -Planes @('azure') -OutputPath '$out'; exit `$LASTEXITCODE"
+      $log = & $script:pwsh -NoProfile -NonInteractive -Command $command 2>&1
+      $code = $LASTEXITCODE
+    } finally {
+      $env:PSModulePath = $saved.PSModulePath
+      $env:FAKEAZ_SUBSCRIPTIONS = $saved.FAKEAZ_SUBSCRIPTIONS
+      $env:FAKEAZ_ROUTES = $saved.FAKEAZ_ROUTES
+    }
+
+    $logText = ($log | Out-String)
+    $code | Should -Be 0 -Because $logText
+    $logText | Should -Not -Match $canary
+    $logText | Should -Not -Match 'AuthorizationFailed|secret-token|rg-arc-secret'
+
+    $manifestFile = Get-ChildItem -Path $out -Recurse -Filter 'manifest.json' | Select-Object -First 1
+    $manifest = Get-Content -LiteralPath $manifestFile.FullName -Raw | ConvertFrom-Json
+    $manifest.PlanesCollected.azure.status | Should -Be 'partial'
+    $manifest.PlanesCollected.azure.reason | Should -Be 'insufficient-scope'
+
+    $arcRbacFile = Get-ChildItem -Path $out -Recurse -Filter 'arc-rbac.json' | Select-Object -First 1
+    $arcRbacFile | Should -Not -BeNullOrEmpty
+    $arcRbacText = Get-Content -LiteralPath $arcRbacFile.FullName -Raw
+    $arcRbacText | Should -Not -Match $canary
+    $arcRbacText | Should -Not -Match $script:miSysPid
+    $arcRbacText | Should -Not -Match 'rg-arc-1|rg-arc-secret'
+    $arcRbacRows = @($arcRbacText | ConvertFrom-Json)
+    $arcRbacRows[0].assigned | Should -BeNullOrEmpty
+    $arcRbacRows[0].errorCode | Should -Be 'RBAC_READ_FORBIDDEN'
+  }
+}

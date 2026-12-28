@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     AVD Deployment Validator -- read-only preflight and post-deployment validation for
     Azure Virtual Desktop on Azure Commercial.
@@ -2478,6 +2478,561 @@ function Get-ResourceGroupFromId {
     return ''
 }
 
+function Resolve-AvdHybridCheckOutcome {
+    <#
+    .SYNOPSIS
+        Resolves aggregate outcome precedence (gap > warn > unknown > pass; not-applicable when none apply).
+    #>
+    param([string[]]$Outcomes = @())
+    $rank = @{ 'gap' = 4; 'warn' = 3; 'unknown' = 2; 'pass' = 1 }
+    $best = $null
+    foreach ($o in @($Outcomes)) {
+        $ol = "$o".Trim().ToLowerInvariant()
+        if (-not $rank.ContainsKey($ol)) { continue }
+        if ($null -eq $best -or $rank[$ol] -gt $rank[$best]) { $best = $ol }
+    }
+    if ($null -eq $best) { return 'not-applicable' }
+    return $best
+}
+
+function ConvertTo-AvdHybridValidatorStatus {
+    param([ValidateSet('pass', 'warn', 'gap', 'unknown', 'not-applicable')][string]$Outcome)
+    switch ($Outcome) {
+        'gap'            { return 'FAIL' }
+        'warn'           { return 'WARN' }
+        'pass'           { return 'PASS' }
+        'unknown'        { return 'SKIP' }
+        'not-applicable' { return 'SKIP' }
+    }
+    return 'SKIP'
+}
+
+function Get-AvdHybridHostPoolValidationCheck {
+    <#
+    .SYNOPSIS
+        Mirrors the five host-pool-scoped avd-assess hybrid checks (asm-hybrid-no-mixed-pool,
+        asm-hybrid-hostpool-identity-reader, asm-hybrid-arc-extension-healthy,
+        asm-hybrid-no-native-autoscale, asm-hybrid-supported-os) offline or from collected inventory.
+    #>
+    param(
+        [Parameter(Mandatory)]$HostPool,
+        [object[]]$SessionHosts = @(),
+        [hashtable]$ArcMachinesById = @{},
+        [hashtable]$HciVmInstanceIds = @{},
+        [hashtable]$ArcCloudDevExtFailedByMachine = @{},
+        [hashtable]$ArcJoinExtByMachine = @{},
+        [bool]$ArcTelemetryAvailable = $false,
+        [string]$ScalingPlanMethod = 'none',
+        $ArcResourceGroupReaderAssigned = $null,
+        [ValidateSet('commercial', 'usgov', '')][string]$Cloud = 'commercial'
+    )
+    $readField = {
+        param($Obj, [string]$Name)
+        if ($null -eq $Obj) { return $null }
+        if ($Obj -is [System.Collections.IDictionary]) {
+            if ($Obj.Contains($Name)) { return $Obj[$Name] }
+            return $null
+        }
+        $p = $Obj.PSObject.Properties[$Name]
+        if ($null -ne $p) { return $p.Value }
+        return $null
+    }
+
+    $poolNameRaw = "$(& $readField $HostPool 'Name')"
+    if (-not $poolNameRaw) { $poolNameRaw = "$(& $readField $HostPool 'name')" }
+    if (-not $poolNameRaw) { $poolNameRaw = 'unknown' }
+    $poolScope = ($poolNameRaw -replace '[\r\n\x00-\x1f]', ' ').Trim()
+    if ($poolScope.Length -gt 200) { $poolScope = $poolScope.Substring(0, 200) }
+
+    $allowedScaling = @('none', 'power-management', 'dynamic')
+    $safeScaling = if ($ScalingPlanMethod -in $allowedScaling) { $ScalingPlanMethod } else { 'unknown' }
+    $rawStartVm = & $readField $HostPool 'StartVMOnConnect'
+    if ($null -eq $rawStartVm) {
+        $hpProps = & $readField $HostPool 'Properties'
+        if ($null -eq $hpProps) { $hpProps = & $readField $HostPool 'properties' }
+        if ($null -ne $hpProps) { $rawStartVm = & $readField $hpProps 'startVMOnConnect' }
+    }
+    $startVmOnConnect = ("$rawStartVm".Trim().ToLowerInvariant() -eq 'true')
+    $startVmToken = if ($startVmOnConnect) { 'true' } else { 'false' }
+    $govCaveat = if ($Cloud -eq 'usgov') {
+        ' Azure Government caveat: AVD Hybrid and Azure Local management are preview/CLI-managed with limited Azure Portal management parity.'
+    } else { '' }
+
+    $totalHosts = @($SessionHosts).Count
+    $azureVmHosts = 0
+    $azureLocalHosts = 0
+    $hybridArcHosts = 0
+    $arcConnected = 0
+    $arcAgentDisconnected = 0
+    $cloudDevExtFailed = 0
+    $clientMultisessionOnHybrid = 0
+    $windowsServerEntraOnlyOnHybrid = 0
+
+    foreach ($sh in @($SessionHosts)) {
+        if ($null -eq $sh) { continue }
+        $resId = "$(& $readField $sh 'ResourceId')"
+        if (-not $resId) {
+            $shProps = & $readField $sh 'Properties'
+            if ($null -eq $shProps) { $shProps = & $readField $sh 'properties' }
+            if ($null -ne $shProps) { $resId = "$(& $readField $shProps 'resourceId')" }
+        }
+        $resLower = "$resId".Trim().ToLowerInvariant()
+        if (-not $resLower) { continue }
+        $isHci = ($resLower -match '/providers/microsoft\.azurestackhci/virtualmachineinstances/' -or $HciVmInstanceIds.ContainsKey($resLower))
+        $isHybridArc = (-not $isHci) -and ($resLower -match '/providers/microsoft\.hybridcompute/machines/' -or $ArcMachinesById.ContainsKey($resLower))
+        if ($isHci) {
+            $azureLocalHosts++
+            $arcConnected++
+            $mId = if ($resLower -match '^(.+/providers/microsoft\.hybridcompute/machines/[^/]+)') { $Matches[1] } else { '' }
+            if ($mId -and $ArcMachinesById.ContainsKey($mId)) {
+                $mStatus = "$(& $readField $ArcMachinesById[$mId] 'status')".Trim().ToLowerInvariant()
+                if ($mStatus -and $mStatus -ne 'connected') { $arcAgentDisconnected++ }
+                if ($ArcCloudDevExtFailedByMachine.ContainsKey($mId)) { $cloudDevExtFailed++ }
+            }
+        } elseif ($isHybridArc) {
+            $hybridArcHosts++
+            $arcConnected++
+            $am = if ($ArcMachinesById.ContainsKey($resLower)) { $ArcMachinesById[$resLower] } else { $null }
+            if ($null -ne $am) {
+                $mStatus = "$(& $readField $am 'status')".Trim().ToLowerInvariant()
+                if ($mStatus -and $mStatus -ne 'connected') { $arcAgentDisconnected++ }
+            }
+            if ($ArcCloudDevExtFailedByMachine.ContainsKey($resLower)) { $cloudDevExtFailed++ }
+
+            $osName = "$(& $readField $am 'osName')"
+            $osSku = "$(& $readField $am 'osSku')"
+            $osEdition = "$(& $readField $am 'osEdition')"
+            $shOsName = "$(& $readField $sh 'OSName')"
+            $shOsSku = "$(& $readField $sh 'OSSku')"
+            $osCombined = "$osName $osSku $osEdition $shOsName $shOsSku".Trim()
+            if ($osCombined -match '(?i)(multi-?session|serverrdsh|enterprise\s+for\s+virtual\s+desktops)' -and $osCombined -notmatch '(?i)windows\s+server') {
+                $clientMultisessionOnHybrid++
+            }
+            if ($osCombined -match '(?i)windows\s+server') {
+                $dom = "$(& $readField $am 'domainName')".Trim()
+                $jt = "$(& $readField $am 'joinType')".Trim()
+                $extInfo = if ($ArcJoinExtByMachine.ContainsKey($resLower)) { $ArcJoinExtByMachine[$resLower] } else { $null }
+                $hasAd = [bool]($dom -or ($null -ne $extInfo -and $extInfo.hasAdJoin) -or ($jt -match '(?i)(adds|active\s*directory|hybrid|serverad)'))
+                $hasEntra = [bool](($null -ne $extInfo -and $extInfo.hasAad) -or ($jt -match '(?i)^(azuread|entra|entra-?only)$'))
+                if ($hasEntra -and -not $hasAd) {
+                    $windowsServerEntraOnlyOnHybrid++
+                }
+            }
+        } elseif ($resLower -match '/providers/microsoft\.compute/virtualmachines/') {
+            $azureVmHosts++
+        }
+    }
+
+    $bucketCount = ([int]($azureVmHosts -gt 0)) + ([int]($azureLocalHosts -gt 0)) + ([int]($hybridArcHosts -gt 0))
+    $placement = if ($totalHosts -eq 0) { 'none' }
+        elseif ($bucketCount -ge 2) { 'mixed' }
+        elseif ($azureLocalHosts -gt 0) { 'azure-local' }
+        elseif ($hybridArcHosts -gt 0) { 'avd-hybrid' }
+        elseif ($azureVmHosts -gt 0) { 'azure' }
+        else { 'unknown' }
+    $allowedPlacements = @('azure', 'azure-local', 'avd-hybrid', 'mixed', 'unknown', 'none')
+    if ($placement -notin $allowedPlacements) { $placement = 'unknown' }
+
+    $checks = [System.Collections.Generic.List[object]]::new()
+
+    # 1. asm-hybrid-no-mixed-pool
+    if ($totalHosts -eq 0) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-no-mixed-pool'; Category = 'HostPool'; Check = 'Hybrid host placement (asm-hybrid-no-mixed-pool)'
+            Outcome = 'not-applicable'; Status = 'SKIP'; Scope = $poolScope
+            Detail = "Not applicable: host pool has 0 session hosts (sessionHosts=0).$govCaveat"; Recommendation = ''
+        })
+    } elseif ($placement -eq 'mixed') {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-no-mixed-pool'; Category = 'HostPool'; Check = 'Hybrid host placement (asm-hybrid-no-mixed-pool)'
+            Outcome = 'gap'; Status = 'FAIL'; Scope = $poolScope
+            Detail = "Host pool placement is mixed (azureVm=$azureVmHosts, azureLocal=$azureLocalHosts, avdHybrid=$hybridArcHosts).$govCaveat"
+            Recommendation = "Separate Azure VMs, Azure Local VM instances, and AVD Hybrid Arc servers into distinct host pools.$govCaveat"
+        })
+    } else {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-no-mixed-pool'; Category = 'HostPool'; Check = 'Hybrid host placement (asm-hybrid-no-mixed-pool)'
+            Outcome = 'pass'; Status = 'PASS'; Scope = $poolScope
+            Detail = "Host pool placement is uniform ($placement; sessionHosts=$totalHosts).$govCaveat"; Recommendation = ''
+        })
+    }
+
+    # 2. asm-hybrid-hostpool-identity-reader
+    if ($totalHosts -eq 0 -or $arcConnected -eq 0) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-hostpool-identity-reader'; Category = 'Identity'; Check = 'Host pool Arc RG Reader RBAC (asm-hybrid-hostpool-identity-reader)'
+            Outcome = 'not-applicable'; Status = 'SKIP'; Scope = $poolScope
+            Detail = "Not applicable: arcConnected=$arcConnected, sessionHosts=$totalHosts."; Recommendation = ''
+        })
+    } elseif ($ArcResourceGroupReaderAssigned -is [bool] -and $ArcResourceGroupReaderAssigned -eq $true) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-hostpool-identity-reader'; Category = 'Identity'; Check = 'Host pool Arc RG Reader RBAC (asm-hybrid-hostpool-identity-reader)'
+            Outcome = 'pass'; Status = 'PASS'; Scope = $poolScope
+            Detail = "Host pool managed identity holds Reader on Arc session host resource group(s) (arcConnected=$arcConnected, readerAssigned=true).$govCaveat"
+            Recommendation = ''
+        })
+    } elseif ($ArcResourceGroupReaderAssigned -is [bool] -and $ArcResourceGroupReaderAssigned -eq $false) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-hostpool-identity-reader'; Category = 'Identity'; Check = 'Host pool Arc RG Reader RBAC (asm-hybrid-hostpool-identity-reader)'
+            Outcome = 'gap'; Status = 'FAIL'; Scope = $poolScope
+            Detail = "Host pool managed identity lacks verified Reader RBAC on one or more Arc session host resource groups (arcConnected=$arcConnected, readerAssigned=false).$govCaveat"
+            Recommendation = "Assign a managed identity to the host pool and grant built-in Reader on every resource group hosting its Arc-enabled session hosts.$govCaveat"
+        })
+    } else {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-hostpool-identity-reader'; Category = 'Identity'; Check = 'Host pool Arc RG Reader RBAC (asm-hybrid-hostpool-identity-reader)'
+            Outcome = 'unknown'; Status = 'SKIP'; Scope = $poolScope
+            Detail = "Arc RG Reader RBAC could not be conclusively verified (arcConnected=$arcConnected, readerAssigned=unknown).$govCaveat"
+            Recommendation = "Verify manually that the host pool managed identity holds Reader on all Arc session host resource groups.$govCaveat"
+        })
+    }
+
+    # 3. asm-hybrid-arc-extension-healthy
+    if ($totalHosts -eq 0 -or $arcConnected -eq 0) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-arc-extension-healthy'; Category = 'SessionHostVM'; Check = 'Arc agent and CloudDeviceExtension health (asm-hybrid-arc-extension-healthy)'
+            Outcome = 'not-applicable'; Status = 'SKIP'; Scope = $poolScope
+            Detail = "Not applicable: arcConnected=$arcConnected, sessionHosts=$totalHosts."; Recommendation = ''
+        })
+    } elseif (-not $ArcTelemetryAvailable) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-arc-extension-healthy'; Category = 'SessionHostVM'; Check = 'Arc agent and CloudDeviceExtension health (asm-hybrid-arc-extension-healthy)'
+            Outcome = 'unknown'; Status = 'SKIP'; Scope = $poolScope
+            Detail = "Arc machine or CloudDeviceExtension telemetry unavailable (arcConnected=$arcConnected).$govCaveat"
+            Recommendation = "Ensure reader access to Microsoft.HybridCompute/machines and extensions.$govCaveat"
+        })
+    } elseif ($cloudDevExtFailed -gt 0 -or $arcAgentDisconnected -gt 0) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-arc-extension-healthy'; Category = 'SessionHostVM'; Check = 'Arc agent and CloudDeviceExtension health (asm-hybrid-arc-extension-healthy)'
+            Outcome = 'gap'; Status = 'FAIL'; Scope = $poolScope
+            Detail = "Unhealthy Arc host(s) detected (arcConnected=$arcConnected, arcAgentDisconnected=$arcAgentDisconnected, cloudDeviceExtensionFailed=$cloudDevExtFailed).$govCaveat"
+            Recommendation = "Confirm AzureConnectedMachineAgent status is Connected and Microsoft.AzureVirtualDesktop.CloudDeviceExtension provisioningState is Succeeded.$govCaveat"
+        })
+    } else {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-arc-extension-healthy'; Category = 'SessionHostVM'; Check = 'Arc agent and CloudDeviceExtension health (asm-hybrid-arc-extension-healthy)'
+            Outcome = 'pass'; Status = 'PASS'; Scope = $poolScope
+            Detail = "All $arcConnected Arc-backed host(s) report Connected agent and healthy CloudDeviceExtension.$govCaveat"
+            Recommendation = ''
+        })
+    }
+
+    # 4. asm-hybrid-no-native-autoscale
+    if ($totalHosts -eq 0 -or $placement -ne 'avd-hybrid') {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-no-native-autoscale'; Category = 'Scaling'; Check = 'AVD Hybrid native autoscale disabled (asm-hybrid-no-native-autoscale)'
+            Outcome = 'not-applicable'; Status = 'SKIP'; Scope = $poolScope
+            Detail = "Not applicable: hostPlacement=$placement, sessionHosts=$totalHosts."; Recommendation = ''
+        })
+    } elseif ($safeScaling -ne 'none' -or $startVmOnConnect) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-no-native-autoscale'; Category = 'Scaling'; Check = 'AVD Hybrid native autoscale disabled (asm-hybrid-no-native-autoscale)'
+            Outcome = 'warn'; Status = 'WARN'; Scope = $poolScope
+            Detail = "AVD Hybrid pool has native Azure lifecycle settings enabled (hostPlacement=$placement, scalingPlan=$safeScaling, startVmOnConnect=$startVmToken).$govCaveat"
+            Recommendation = "Disable native AVD scaling plans and Start VM on Connect for AVD Hybrid pools; manage host power lifecycle externally.$govCaveat"
+        })
+    } else {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-no-native-autoscale'; Category = 'Scaling'; Check = 'AVD Hybrid native autoscale disabled (asm-hybrid-no-native-autoscale)'
+            Outcome = 'pass'; Status = 'PASS'; Scope = $poolScope
+            Detail = "AVD Hybrid pool keeps scalingPlan=$safeScaling and startVmOnConnect=$startVmToken.$govCaveat"
+            Recommendation = ''
+        })
+    }
+
+    # 5. asm-hybrid-supported-os
+    if ($totalHosts -eq 0 -or $placement -notin @('avd-hybrid', 'mixed')) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-supported-os'; Category = 'SessionHostVM'; Check = 'AVD Hybrid supported OS and join posture (asm-hybrid-supported-os)'
+            Outcome = 'not-applicable'; Status = 'SKIP'; Scope = $poolScope
+            Detail = "Not applicable: hostPlacement=$placement, sessionHosts=$totalHosts."; Recommendation = ''
+        })
+    } elseif (-not $ArcTelemetryAvailable) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-supported-os'; Category = 'SessionHostVM'; Check = 'AVD Hybrid supported OS and join posture (asm-hybrid-supported-os)'
+            Outcome = 'unknown'; Status = 'SKIP'; Scope = $poolScope
+            Detail = "Arc OS and join telemetry unavailable (hostPlacement=$placement).$govCaveat"
+            Recommendation = "Verify OS SKU and AD DS / Hybrid Entra join posture on each AVD Hybrid session host.$govCaveat"
+        })
+    } elseif ($clientMultisessionOnHybrid -gt 0 -or $windowsServerEntraOnlyOnHybrid -gt 0) {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-supported-os'; Category = 'SessionHostVM'; Check = 'AVD Hybrid supported OS and join posture (asm-hybrid-supported-os)'
+            Outcome = 'gap'; Status = 'FAIL'; Scope = $poolScope
+            Detail = "Unsupported AVD Hybrid OS/join posture (hostPlacement=$placement, clientMultisessionOnHybrid=$clientMultisessionOnHybrid, windowsServerEntraOnlyOnHybrid=$windowsServerEntraOnlyOnHybrid).$govCaveat"
+            Recommendation = "Do not run Windows 10/11 Enterprise multi-session or Entra-only Windows Server on AVD Hybrid; use supported Windows Server with AD DS/Hybrid join or supported client single-session.$govCaveat"
+        })
+    } else {
+        $checks.Add([pscustomobject]@{
+            CheckId = 'asm-hybrid-supported-os'; Category = 'SessionHostVM'; Check = 'AVD Hybrid supported OS and join posture (asm-hybrid-supported-os)'
+            Outcome = 'pass'; Status = 'PASS'; Scope = $poolScope
+            Detail = "AVD Hybrid OS and join posture supported (clientMultisessionOnHybrid=0, windowsServerEntraOnlyOnHybrid=0).$govCaveat"
+            Recommendation = ''
+        })
+    }
+
+    return $checks.ToArray()
+}
+
+function Get-AvdAzureLocalClusterValidationCheck {
+    <#
+    .SYNOPSIS
+        Mirrors asm-azure-local-cluster-readiness with 23H2 EOS April 2026 / N-6 and Azure Gov caveats.
+    #>
+    param(
+        [int]$Clusters = 0,
+        [int]$ClustersRegistered23h2Plus = 0,
+        [int]$CustomLocations = 0,
+        [ValidateSet('commercial', 'usgov', '')][string]$Cloud = 'commercial',
+        [string]$Scope = 'subscription'
+    )
+    $safeClusters = [math]::Max(0, $Clusters)
+    $safeReg = [math]::Max(0, $ClustersRegistered23h2Plus)
+    $safeCustomLoc = [math]::Max(0, $CustomLocations)
+    $safeScope = ($Scope -replace '[\r\n\x00-\x1f]', ' ').Trim()
+    if (-not $safeScope) { $safeScope = 'subscription' }
+    if ($safeScope.Length -gt 200) { $safeScope = $safeScope.Substring(0, 200) }
+    $lifecycleCaveat = ' Azure Local lifecycle caveat: maintain N-6 feature/security currency; Azure Stack HCI 23H2 reaches end of support in April 2026.'
+    $govCaveat = if ($Cloud -eq 'usgov') {
+        ' Azure Government caveat: AVD Hybrid and Azure Local management are preview/CLI-managed with limited Azure Portal management parity.'
+    } else { '' }
+
+    if ($safeClusters -eq 0) {
+        return [pscustomobject]@{
+            CheckId = 'asm-azure-local-cluster-readiness'; Category = 'AzureLocal'; Check = 'Azure Local cluster readiness (asm-azure-local-cluster-readiness)'
+            Outcome = 'not-applicable'; Status = 'SKIP'; Scope = $safeScope
+            Detail = "Not applicable: clusters=0.$lifecycleCaveat$govCaveat"; Recommendation = ''
+        }
+    }
+    if ($safeReg -lt 1 -or $safeCustomLoc -lt 1) {
+        return [pscustomobject]@{
+            CheckId = 'asm-azure-local-cluster-readiness'; Category = 'AzureLocal'; Check = 'Azure Local cluster readiness (asm-azure-local-cluster-readiness)'
+            Outcome = 'gap'; Status = 'FAIL'; Scope = $safeScope
+            Detail = "Azure Local cluster readiness incomplete (clusters=$safeClusters, clustersRegistered23h2Plus=$safeReg, customLocations=$safeCustomLoc).$lifecycleCaveat$govCaveat"
+            Recommendation = "Ensure at least one Azure Local cluster is registered on 23H2+ (planning upgrades ahead of 23H2 EOS April 2026 / N-6 policy) and has a custom location configured.$govCaveat"
+        }
+    }
+    return [pscustomobject]@{
+        CheckId = 'asm-azure-local-cluster-readiness'; Category = 'AzureLocal'; Check = 'Azure Local cluster readiness (asm-azure-local-cluster-readiness)'
+        Outcome = 'pass'; Status = 'PASS'; Scope = $safeScope
+        Detail = "Azure Local cluster readiness verified (clusters=$safeClusters, clustersRegistered23h2Plus=$safeReg, customLocations=$safeCustomLoc).$lifecycleCaveat$govCaveat"
+        Recommendation = ''
+    }
+}
+
+function Get-AvdHybridPostDeploymentInventory {
+    <#
+    .SYNOPSIS
+        standing: guarded — Read-only ARM REST collector for Azure Local / Arc cluster readiness and RG RBAC.
+        Dedicated try/catch blocks never log exception bodies or response payloads.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$SubscriptionId,
+        [object[]]$HostPools = @(),
+        [hashtable]$SessionHostsByPool = @{},
+        [scriptblock]$RestInvoker = $null
+    )
+    if ($null -eq $RestInvoker) {
+        $RestInvoker = {
+            param([string]$Path)
+            $r = Invoke-AzRestMethod -Method GET -Path $Path -ErrorAction Stop
+            @{ StatusCode = [int]$r.StatusCode; Content = [string]$r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        }
+    }
+    $readProp = {
+        param($Obj, [string]$Name)
+        if ($null -eq $Obj) { return $null }
+        if ($Obj -is [System.Collections.IDictionary]) { if ($Obj.Contains($Name)) { return $Obj[$Name] }; return $null }
+        $p = $Obj.PSObject.Properties[$Name]
+        if ($null -ne $p) { return $p.Value }
+        return $null
+    }
+    $fetchList = {
+        param([string]$Path)
+        $items = [System.Collections.Generic.List[object]]::new()
+        $next = $Path
+        for ($page = 0; $page -lt 20 -and $next; $page++) {
+            $resp = $null
+            try { $resp = & $RestInvoker $next } catch { return @{ Ok = $false; Items = @() } }
+            $code = if ($resp -is [System.Collections.IDictionary] -and $resp.Contains('StatusCode')) { [int]$resp['StatusCode'] }
+                elseif ($null -ne $resp -and $null -ne $resp.PSObject.Properties['StatusCode']) { [int]$resp.StatusCode } else { 0 }
+            if ($code -eq 404 -and $page -eq 0) { return @{ Ok = $true; Items = @() } }
+            if ($code -ne 200) { return @{ Ok = $false; Items = @() } }
+            $bodyRaw = if ($resp -is [System.Collections.IDictionary] -and $resp.Contains('Content')) { [string]$resp['Content'] }
+                elseif ($null -ne $resp.PSObject.Properties['Content']) { [string]$resp.Content } else { '' }
+            if (-not $bodyRaw) { return @{ Ok = $false; Items = @() } }
+            $body = $null
+            try { $body = $bodyRaw | ConvertFrom-Json -ErrorAction Stop } catch { return @{ Ok = $false; Items = @() } }
+            $vals = & $readProp $body 'value'
+            if ($null -ne $vals) {
+                foreach ($v in @($vals | Where-Object { $null -ne $_ })) { $items.Add($v) }
+                $nl = "$(& $readProp $body '@odata.nextLink')"
+                if (-not $nl) { $nl = "$(& $readProp $body 'nextLink')" }
+                if ($nl -match '^https?://[^/]+(/.*)$') { $nl = $Matches[1] }
+                $next = if ($nl -and @($vals).Count -gt 0) { $nl } else { $null }
+            } else {
+                $items.Add($body)
+                $next = $null
+            }
+        }
+        return @{ Ok = (-not $next); Items = $items.ToArray() }
+    }
+
+    $clRes = & $fetchList "/subscriptions/$SubscriptionId/providers/Microsoft.AzureStackHCI/clusters?api-version=2024-04-01"
+    $locRes = & $fetchList "/subscriptions/$SubscriptionId/providers/Microsoft.ExtendedLocation/customLocations?api-version=2021-08-15"
+    $vmiRes = & $fetchList "/subscriptions/$SubscriptionId/providers/Microsoft.AzureStackHCI/virtualMachineInstances?api-version=2024-01-01"
+    $arcRes = & $fetchList "/subscriptions/$SubscriptionId/providers/Microsoft.HybridCompute/machines?api-version=2024-07-10"
+
+    $clusters = @($clRes.Items)
+    $clusters23h2Plus = 0
+    foreach ($cl in $clusters) {
+        $p = & $readProp $cl 'properties'
+        $st = "$(& $readProp $p 'status')".ToLowerInvariant()
+        $rep = & $readProp $p 'reportedProperties'
+        $osVer = "$(& $readProp $rep 'clusterVersion')"
+        if (-not $osVer) {
+            $sa = & $readProp $p 'softwareAssuranceProperties'
+            $osVer = "$(& $readProp $sa 'softwareAssuranceStatus')"
+        }
+        $is23h2Plus = ($osVer -match '(^|[^0-9])(2[3-9]|[3-9][0-9])H[12]' -or $osVer -match '^10\.0\.(25398|26[0-9]{3})')
+        if ($st -in @('connected', 'connectedrecently', 'succeeded') -and ($is23h2Plus -or $osVer -eq '')) { $clusters23h2Plus++ }
+    }
+
+    $vmiIds = @{}
+    foreach ($vmi in @($vmiRes.Items)) {
+        $vid = "$(& $readProp $vmi 'id')".ToLowerInvariant()
+        if ($vid) { $vmiIds[$vid] = $true }
+    }
+
+    $arcMachinesById = @{}
+    $arcCloudDevExtFailed = @{}
+    $arcJoinExt = @{}
+    foreach ($am in @($arcRes.Items)) {
+        $aid = "$(& $readProp $am 'id')".ToLowerInvariant()
+        if (-not $aid) { continue }
+        $ap = & $readProp $am 'properties'
+        $det = & $readProp $ap 'detectedProperties'
+        $osp = & $readProp $ap 'osProfile'
+        $wcfg = & $readProp $osp 'windowsConfiguration'
+        $arcMachinesById[$aid] = @{
+            status     = "$(& $readProp $ap 'status')"
+            osName     = "$(& $readProp $ap 'osName')"
+            osSku      = "$(& $readProp $ap 'osSku')"
+            osEdition  = "$(& $readProp $ap 'osEdition')"
+            domainName = "$(if ($(& $readProp $ap 'domainName')) { & $readProp $ap 'domainName' } else { & $readProp $det 'domainName' })"
+            joinType   = "$(if ($(& $readProp $wcfg 'joinType')) { & $readProp $wcfg 'joinType' } else { & $readProp $ap 'joinType' })"
+        }
+        $resList = @(& $readProp $am 'resources')
+        if ($resList.Count -gt 0) {
+            foreach ($ext in $resList) {
+                $ep = & $readProp $ext 'properties'
+                $et = "$(if ($(& $readProp $ep 'type')) { & $readProp $ep 'type' } else { & $readProp $ext 'name' })"
+                $es = "$(& $readProp $ep 'provisioningState')"
+                if ($et -match 'CloudDeviceExtension' -and $es -ne 'Succeeded') { $arcCloudDevExtFailed[$aid] = $true }
+                if (-not $arcJoinExt.ContainsKey($aid)) { $arcJoinExt[$aid] = @{ hasAad = $false; hasAdJoin = $false } }
+                if ($et -eq 'AADLoginForWindows') { $arcJoinExt[$aid].hasAad = $true }
+                elseif ($et -eq 'JsonADDomainExtension') { $arcJoinExt[$aid].hasAdJoin = $true }
+            }
+        }
+    }
+
+    # RG-scoped RBAC (standing: guarded, zero exception body logging, false > omit > true)
+    $builtInReader = @{
+        'acdd72a7-3385-48ef-bd42-f606fba81ae7' = $true
+        'b24988ac-6180-42a0-ab88-20f7382dd24c' = $true
+        '8e3af657-a8ff-443c-a75c-2fe8c4bcb635' = $true
+    }
+    $guidPat = '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'
+    $rgCache = @{}
+    $rbacByPoolId = @{}
+    foreach ($hp in @($HostPools)) {
+        $hpId = "$(& $readProp $hp 'Id')"
+        if (-not $hpId) { $hpId = "$(& $readProp $hp 'id')" }
+        $hpKey = $hpId.ToLowerInvariant()
+        if (-not $hpKey) { continue }
+        $poolHosts = if ($SessionHostsByPool.ContainsKey($hpKey)) { @($SessionHostsByPool[$hpKey]) } else { @() }
+        $arcRgs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $hasInvalidRg = $false
+        foreach ($sh in $poolHosts) {
+            $rid = "$(& $readProp $sh 'ResourceId')".ToLowerInvariant()
+            if ($rid -match '/providers/microsoft\.hybridcompute/machines/' -or $rid -match '/providers/microsoft\.azurestackhci/virtualmachineinstances/') {
+                if ($rid -match '^(/subscriptions/[^/]+/resourcegroups/[^/]+)/') { [void]$arcRgs.Add($Matches[1]) }
+                else { $hasInvalidRg = $true }
+            }
+        }
+        if ($arcRgs.Count -eq 0 -and -not $hasInvalidRg) { continue }
+        if ($hasInvalidRg) { $rbacByPoolId[$hpKey] = $null; continue }
+
+        $idObj = & $readProp $hp 'Identity'
+        if ($null -eq $idObj) { $idObj = & $readProp $hp 'identity' }
+        $miPids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        if ($null -ne $idObj) {
+            $sp = "$(& $readProp $idObj 'PrincipalId')"
+            if (-not $sp) { $sp = "$(& $readProp $idObj 'principalId')" }
+            if ($sp.Trim().ToLowerInvariant() -match $guidPat) { [void]$miPids.Add($sp.Trim().ToLowerInvariant()) }
+            $uai = & $readProp $idObj 'UserAssignedIdentities'
+            if ($null -eq $uai) { $uai = & $readProp $idObj 'userAssignedIdentities' }
+            if ($null -ne $uai) {
+                $uVals = if ($uai -is [System.Collections.IDictionary]) { $uai.Values } else { @($uai.PSObject.Properties | ForEach-Object { $_.Value }) }
+                foreach ($u in $uVals) {
+                    $up = "$(& $readProp $u 'PrincipalId')"
+                    if (-not $up) { $up = "$(& $readProp $u 'principalId')" }
+                    if ($up.Trim().ToLowerInvariant() -match $guidPat) { [void]$miPids.Add($up.Trim().ToLowerInvariant()) }
+                }
+            }
+        }
+        if ($miPids.Count -eq 0) { $rbacByPoolId[$hpKey] = $false; continue }
+
+        $rgVerdicts = @()
+        foreach ($rg in @($arcRgs | Sort-Object)) {
+            if (-not $rgCache.ContainsKey($rg)) {
+                $raList = & $fetchList "$rg/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01"
+                $daList = & $fetchList "$rg/providers/Microsoft.Authorization/denyAssignments?api-version=2022-04-01"
+                $rgCache[$rg] = @{ Ra = $raList; Da = $daList }
+            }
+            $rgData = $rgCache[$rg]
+            if (-not $rgData.Ra.Ok -or -not $rgData.Da.Ok -or @($rgData.Da.Items).Count -gt 0) {
+                $rgVerdicts += 'omit'; continue
+            }
+            $direct = $false; $ambig = $false
+            foreach ($ra in @($rgData.Ra.Items)) {
+                $rp = & $readProp $ra 'properties'
+                if ($null -eq $rp) { $rp = $ra }
+                $sc = "$(& $readProp $rp 'scope')".Trim().ToLowerInvariant()
+                if ($sc -match '/providers/') { continue }
+                $rPid = "$(& $readProp $rp 'principalId')".Trim().ToLowerInvariant()
+                $rType = "$(& $readProp $rp 'principalType')".Trim()
+                $rDef = "$(& $readProp $rp 'roleDefinitionId')".Trim()
+                $rGuid = if ($rDef -match '([0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12})$') { $Matches[1].ToLowerInvariant() } else { '' }
+                $rCond = "$(& $readProp $rp 'condition')".Trim()
+                $rAssign = "$(& $readProp $rp 'assignmentType')".Trim().ToLowerInvariant()
+                $isQual = ($rGuid -and $builtInReader.ContainsKey($rGuid))
+                if ($rType -eq 'ServicePrincipal' -and $miPids.Contains($rPid)) {
+                    if ($rAssign -eq 'eligible' -or $rCond -or -not $isQual) { $ambig = $true }
+                    else { $direct = $true; break }
+                } elseif ($rType -eq 'Group' -and $isQual) {
+                    $ambig = $true
+                }
+            }
+            $rgVerdicts += $(if ($direct) { 'true' } elseif ($ambig) { 'omit' } else { 'false' })
+        }
+        if ($rgVerdicts -contains 'false') { $rbacByPoolId[$hpKey] = $false }
+        elseif ($rgVerdicts -contains 'omit') { $rbacByPoolId[$hpKey] = $null }
+        else { $rbacByPoolId[$hpKey] = $true }
+    }
+
+    return @{
+        Clusters                   = $clusters.Count
+        ClustersRegistered23h2Plus = $clusters23h2Plus
+        CustomLocations            = @($locRes.Items).Count
+        HciVmInstanceIds           = $vmiIds
+        ArcMachinesById            = $arcMachinesById
+        ArcCloudDevExtFailed       = $arcCloudDevExtFailed
+        ArcJoinExtByMachine        = $arcJoinExt
+        ArcTelemetryAvailable      = [bool]$arcRes.Ok
+        RbacByPoolId               = $rbacByPoolId
+    }
+}
+
 function Invoke-PostDeploymentValidation {
     <#
     .SYNOPSIS
@@ -2497,6 +3052,7 @@ function Invoke-PostDeploymentValidation {
     $script:AllExtensions   = $null
     $script:ProtectedVmIds  = $null
     $script:AllScalingPlans = $null
+    $script:HybridInventory = $null
 
     Write-Section 'Host Pool Discovery'
 
@@ -2533,6 +3089,27 @@ function Invoke-PostDeploymentValidation {
     $allAppGroups  = @()
     try { $allWorkspaces = @(Get-AzWvdWorkspace -ErrorAction SilentlyContinue) } catch { $allWorkspaces = @() }
     try { $allAppGroups  = @(Get-AzWvdApplicationGroup -ErrorAction SilentlyContinue) } catch { $allAppGroups = @() }
+
+    $allSessionHostsByPool = @{}
+    foreach ($pool in $hostPools) {
+        $pName = Get-Prop $pool 'Name' ''
+        $pRg = Get-ResourceGroupFromId (Get-Prop $pool 'Id' '')
+        $pId = "$(Get-Prop $pool 'Id' '')".ToLowerInvariant()
+        if ($pName -and $pRg -and $pId) {
+            try {
+                $allSessionHostsByPool[$pId] = @(Get-AzWvdSessionHost -HostPoolName $pName -ResourceGroupName $pRg -ErrorAction SilentlyContinue)
+            } catch {
+                $allSessionHostsByPool[$pId] = @()
+            }
+        }
+    }
+    $script:HybridInventory = Get-AvdHybridPostDeploymentInventory -SubscriptionId $targetSubscription.Id -HostPools $hostPools -SessionHostsByPool $allSessionHostsByPool
+
+    $clusterCheck = Get-AvdAzureLocalClusterValidationCheck -Clusters $script:HybridInventory.Clusters `
+        -ClustersRegistered23h2Plus $script:HybridInventory.ClustersRegistered23h2Plus `
+        -CustomLocations $script:HybridInventory.CustomLocations -Cloud $Cloud -Scope $targetSubscription.Name
+    Add-Check -Category $clusterCheck.Category -Check $clusterCheck.Check -Status $clusterCheck.Status `
+        -Detail $clusterCheck.Detail -Recommendation $clusterCheck.Recommendation -Scope $clusterCheck.Scope
 
     foreach ($pool in $hostPools) {
         Test-AvdHostPool -HostPool $pool -AllWorkspaces $allWorkspaces -AllApplicationGroups $allAppGroups
@@ -3416,6 +3993,30 @@ function Test-AvdHostPool {
                 -Recommendation 'Assign Desktop Virtualization Power On Off Contributor before enabling either.' `
                 -Scope $poolName
         }
+    }
+
+    # Hybrid & Azure Local mirrored avd-assess checks (asm-hybrid-*)
+    $hybridScalingMethod = 'none'
+    if ($null -eq $script:AllScalingPlans) { $script:AllScalingPlans = @(Get-AzWvdScalingPlan -ErrorAction SilentlyContinue) }
+    foreach ($spPlan in @($script:AllScalingPlans)) {
+        $matchedRef = @(Get-Prop $spPlan 'HostPoolReference' @()) | Where-Object { (Get-Prop $_ 'HostPoolArmPath' '') -eq $poolId } | Select-Object -First 1
+        if ($null -ne $matchedRef -and "$(Get-Prop $matchedRef 'ScalingPlanEnabled' $true)" -ne 'False') {
+            $hybridScalingMethod = 'power-management'; break
+        }
+    }
+    $hi = if ($null -ne $script:HybridInventory) { $script:HybridInventory } else {
+        @{ ArcMachinesById = @{}; HciVmInstanceIds = @{}; ArcCloudDevExtFailed = @{}; ArcJoinExtByMachine = @{}; ArcTelemetryAvailable = $false; RbacByPoolId = @{} }
+    }
+    $poolKeyLower = "$poolId".ToLowerInvariant()
+    $poolRbac = if ($hi.RbacByPoolId.ContainsKey($poolKeyLower)) { $hi.RbacByPoolId[$poolKeyLower] } else { $null }
+    $hybridChecks = Get-AvdHybridHostPoolValidationCheck -HostPool $HostPool -SessionHosts $sessionHosts `
+        -ArcMachinesById $hi.ArcMachinesById -HciVmInstanceIds $hi.HciVmInstanceIds `
+        -ArcCloudDevExtFailedByMachine $hi.ArcCloudDevExtFailed -ArcJoinExtByMachine $hi.ArcJoinExtByMachine `
+        -ArcTelemetryAvailable ([bool]$hi.ArcTelemetryAvailable) -ScalingPlanMethod $hybridScalingMethod `
+        -ArcResourceGroupReaderAssigned $poolRbac -Cloud $Cloud
+    foreach ($hc in $hybridChecks) {
+        Add-Check -Category $hc.Category -Check $hc.Check -Status $hc.Status `
+            -Detail $hc.Detail -Recommendation $hc.Recommendation -Scope $hc.Scope
     }
 
     # -----------------------------------------

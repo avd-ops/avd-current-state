@@ -411,12 +411,23 @@ function Get-AvdVdiClusterSummary {
         }
     }
 
+    $hciParentMachineIds = @{}
+    if ($Rows.ContainsKey('microsoft.azurestackhci/virtualmachineinstances')) {
+        foreach ($vmi in @($Rows['microsoft.azurestackhci/virtualmachineinstances'] | Where-Object { $null -ne $_ })) {
+            $vmiId = "$(Get-RebuildValue $vmi 'id' '')".ToLowerInvariant()
+            if ($vmiId -match '^(.+/providers/microsoft\.hybridcompute/machines/[^/]+)/providers/microsoft\.azurestackhci/virtualmachineinstances') {
+                $hciParentMachineIds[$Matches[1]] = $true
+            }
+        }
+    }
+
     $clusters = @{}
     $unattributed = 0
     $computeTypes = @(
         @{ Type = 'microsoft.compute/virtualmachines'; Placement = 'azure' },
         @{ Type = 'microsoft.compute/virtualmachinescalesets'; Placement = 'azure' },
-        @{ Type = 'microsoft.azurestackhci/virtualmachineinstances'; Placement = 'azure-local' }
+        @{ Type = 'microsoft.azurestackhci/virtualmachineinstances'; Placement = 'azure-local' },
+        @{ Type = 'microsoft.hybridcompute/machines'; Placement = 'avd-hybrid' }
     )
 
     foreach ($ct in $computeTypes) {
@@ -424,11 +435,26 @@ function Get-AvdVdiClusterSummary {
         foreach ($vm in @($Rows[$ct.Type] | Where-Object { $null -ne $_ })) {
             $vmId = "$(Get-RebuildValue $vm 'id' '')".ToLowerInvariant()
             if ($vmId -and $nativeVmIds.ContainsKey($vmId)) { continue }
+            if ($ct.Type -eq 'microsoft.hybridcompute/machines' -and $vmId -and $hciParentMachineIds.ContainsKey($vmId)) { continue }
+            if ($ct.Type -eq 'microsoft.azurestackhci/virtualmachineinstances' -and $vmId -match '^(.+/providers/microsoft\.hybridcompute/machines/[^/]+)/providers/microsoft\.azurestackhci/virtualmachineinstances') {
+                $parentMachineId = $Matches[1]
+                if ($nativeVmIds.ContainsKey($parentMachineId)) { continue }
+            }
 
-            $vmExts = if ($vmId -and $extByVm.ContainsKey($vmId)) { @($extByVm[$vmId]) } else { @() }
+            $vmExts = @()
+            if ($vmId -and $extByVm.ContainsKey($vmId)) { $vmExts = @($extByVm[$vmId]) }
+            if ($ct.Type -eq 'microsoft.azurestackhci/virtualmachineinstances' -and @($vmExts).Count -eq 0 -and $vmId -match '^(.+/providers/microsoft\.hybridcompute/machines/[^/]+)/providers/microsoft\.azurestackhci/virtualmachineinstances') {
+                $parentMachineId = $Matches[1]
+                if ($extByVm.ContainsKey($parentMachineId)) { $vmExts = @($extByVm[$parentMachineId]) }
+            }
+            $unitExtKey = if ($ct.Type -in @('microsoft.hybridcompute/machines', 'microsoft.azurestackhci/virtualmachineinstances')) {
+                'microsoft.hybridcompute/machines/extensions'
+            } else {
+                'microsoft.compute/virtualmachines/extensions'
+            }
             $unitRows = @{
-                $ct.Type = @($vm)
-                'microsoft.compute/virtualmachines/extensions' = $vmExts
+                $ct.Type    = @($vm)
+                $unitExtKey = @($vmExts)
             }
             $unitPlanes = @(Get-AvdManagementPlaneClassification -Rows $unitRows -Signatures $Signatures | Where-Object {
                     $script:NonAvdBrokerVendors -contains $_.vendor
@@ -516,7 +542,10 @@ function Get-AvdAnyEstateProfile {
 
     $hostPools = @(if ($Rows.ContainsKey('microsoft.desktopvirtualization/hostpools')) { @($Rows['microsoft.desktopvirtualization/hostpools']) } else { @() })
     $sessionHosts = @(if ($Rows.ContainsKey('microsoft.desktopvirtualization/hostpools/sessionhosts')) { @($Rows['microsoft.desktopvirtualization/hostpools/sessionhosts']) } else { @() })
-    $allExts = @(if ($Rows.ContainsKey('microsoft.compute/virtualmachines/extensions')) { @($Rows['microsoft.compute/virtualmachines/extensions']) } else { @() })
+    $allExts = @(
+        if ($Rows.ContainsKey('microsoft.compute/virtualmachines/extensions')) { @($Rows['microsoft.compute/virtualmachines/extensions']) }
+        if ($Rows.ContainsKey('microsoft.hybridcompute/machines/extensions')) { @($Rows['microsoft.hybridcompute/machines/extensions']) }
+    )
     $allVms = @(if ($Rows.ContainsKey('microsoft.compute/virtualmachines')) { @($Rows['microsoft.compute/virtualmachines']) } else { @() })
     $allNics = @(if ($Rows.ContainsKey('microsoft.network/networkinterfaces')) { @($Rows['microsoft.network/networkinterfaces']) } else { @() })
     $allVnets = @(if ($Rows.ContainsKey('microsoft.network/virtualnetworks')) { @($Rows['microsoft.network/virtualnetworks']) } else { @() })

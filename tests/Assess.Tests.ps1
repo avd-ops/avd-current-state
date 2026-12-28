@@ -425,3 +425,158 @@ Describe 'Compare-AvdAssessment (H1.3 / H1.4 C21 parity)' {
     $diff.methodDiffs[0].field | Should -Be 'version'
   }
 }
+
+Describe 'Wave 2 hybrid and Azure Local C20 checks' {
+  BeforeAll {
+    $script:hybridPassSnapshot = ConvertTo-Doc @{
+      schema        = 'avd-current-state-facts/v1'
+      estate        = 'est-0a1b2c3d'
+      generatedUtc  = '2026-12-28T00:00:00Z'
+      azureLocal    = @{ clusters = 1; clustersRegistered23h2Plus = 1; customLocations = 1; vmInstances = 2; connectedMachineAgentConnected = 2 }
+      subscriptions = @(
+        @{
+          id = 'sub-1a2b3c4d'; regions = @('eastus2'); hostPools = @(
+            @{
+              id                             = 'hp-00000010'
+              region                         = 'eastus2'
+              hostPlacement                  = 'avd-hybrid'
+              arcResourceGroupReaderAssigned = $true
+              type                           = 'Pooled'
+              loadBalancer                   = 'BreadthFirst'
+              maxSessionLimit                = 10
+              startVmOnConnect               = $false
+              scalingPlan                    = @{ method = 'none' }
+              sessionHosts                   = @{
+                total                           = 2
+                azureLocalHosts                 = 0
+                arcConnected                    = 2
+                arcAgentDisconnected            = 0
+                cloudDeviceExtensionFailed      = 0
+                clientMultisessionOnHybrid      = 0
+                windowsServerEntraOnlyOnHybrid  = 0
+              }
+            }
+          )
+          storageAccounts = @(); network = @{}
+        }
+      )
+    }
+
+    $script:hybridFailSnapshot = ConvertTo-Doc @{
+      schema        = 'avd-current-state-facts/v1'
+      estate        = 'est-0a1b2c3d'
+      generatedUtc  = '2026-12-28T00:00:00Z'
+      azureLocal    = @{ clusters = 1; clustersRegistered23h2Plus = 0; customLocations = 0; vmInstances = 1; connectedMachineAgentConnected = 1 }
+      subscriptions = @(
+        @{
+          id = 'sub-1a2b3c4d'; regions = @('eastus2'); hostPools = @(
+            @{
+              id                             = 'hp-00000011'
+              region                         = 'eastus2'
+              hostPlacement                  = 'mixed'
+              arcResourceGroupReaderAssigned = $false
+              type                           = 'Pooled'
+              loadBalancer                   = 'BreadthFirst'
+              maxSessionLimit                = 10
+              startVmOnConnect               = $true
+              scalingPlan                    = @{ method = 'power-management' }
+              sessionHosts                   = @{
+                total                           = 3
+                azureLocalHosts                 = 1
+                arcConnected                    = 2
+                arcAgentDisconnected            = 1
+                cloudDeviceExtensionFailed      = 1
+                clientMultisessionOnHybrid      = 1
+                windowsServerEntraOnlyOnHybrid  = 1
+              }
+            },
+            @{
+              id               = 'hp-00000012'
+              region           = 'eastus2'
+              hostPlacement    = 'avd-hybrid'
+              type             = 'Pooled'
+              loadBalancer     = 'BreadthFirst'
+              maxSessionLimit  = 10
+              startVmOnConnect = $true
+              scalingPlan      = @{ method = 'power-management' }
+              sessionHosts     = @{
+                total                           = 1
+                azureLocalHosts                 = 0
+                arcConnected                    = 1
+                arcAgentDisconnected            = 0
+                cloudDeviceExtensionFailed      = 0
+                clientMultisessionOnHybrid      = 0
+                windowsServerEntraOnlyOnHybrid  = 0
+              }
+            }
+          )
+          storageAccounts = @(); network = @{}
+        }
+      )
+    }
+
+    $script:hybridUnknownSnapshot = ConvertTo-Doc @{
+      schema        = 'avd-current-state-facts/v1'
+      estate        = 'est-0a1b2c3d'
+      generatedUtc  = '2026-12-28T00:00:00Z'
+      subscriptions = @(
+        @{
+          id = 'sub-1a2b3c4d'; regions = @('eastus2'); hostPools = @(
+            @{
+              id           = 'hp-00000013'
+              region       = 'eastus2'
+              type         = 'Pooled'
+              loadBalancer = 'BreadthFirst'
+              sessionHosts = @{ total = 1; arcConnected = 1 }
+            }
+          )
+          storageAccounts = @(); network = @{}
+        }
+      )
+    }
+  }
+
+  It 'evaluates all 6 hybrid and Azure Local checks to pass on a compliant snapshot and validates C21 schema' {
+    $rep = New-TestReport -Snapshot $script:hybridPassSnapshot -Intake $null
+    foreach ($id in @(
+      'asm-hybrid-no-mixed-pool',
+      'asm-hybrid-hostpool-identity-reader',
+      'asm-hybrid-arc-extension-healthy',
+      'asm-hybrid-no-native-autoscale',
+      'asm-hybrid-supported-os',
+      'asm-azure-local-cluster-readiness'
+    )) {
+      (Get-Row $rep $id).outcome | Should -Be 'pass' -Because $id
+    }
+    $json = $rep | ConvertTo-Json -Depth 12
+    Test-Json -Json $json -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+  }
+
+  It 'evaluates all 6 hybrid and Azure Local checks to gap/warn on non-compliant snapshots and validates C21 schema' {
+    $rep = New-TestReport -Snapshot $script:hybridFailSnapshot -Intake $null
+    (Get-Row $rep 'asm-hybrid-no-mixed-pool').outcome | Should -Be 'gap'
+    (Get-Row $rep 'asm-hybrid-hostpool-identity-reader').outcome | Should -Be 'gap'
+    (Get-Row $rep 'asm-hybrid-arc-extension-healthy').outcome | Should -Be 'gap'
+    (Get-Row $rep 'asm-hybrid-no-native-autoscale').outcome | Should -Be 'warn'
+    (Get-Row $rep 'asm-hybrid-supported-os').outcome | Should -Be 'gap'
+    (Get-Row $rep 'asm-azure-local-cluster-readiness').outcome | Should -Be 'gap'
+    $json = $rep | ConvertTo-Json -Depth 12
+    Test-Json -Json $json -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+  }
+
+  It 'evaluates omitted arcResourceGroupReaderAssigned and absent hybrid facts to unknown, never false gap' {
+    $rep = New-TestReport -Snapshot $script:hybridUnknownSnapshot -Intake $null
+    foreach ($id in @(
+      'asm-hybrid-no-mixed-pool',
+      'asm-hybrid-hostpool-identity-reader',
+      'asm-hybrid-arc-extension-healthy',
+      'asm-hybrid-no-native-autoscale',
+      'asm-hybrid-supported-os',
+      'asm-azure-local-cluster-readiness'
+    )) {
+      (Get-Row $rep $id).outcome | Should -Be 'unknown' -Because $id
+    }
+    $json = $rep | ConvertTo-Json -Depth 12
+    Test-Json -Json $json -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+  }
+}

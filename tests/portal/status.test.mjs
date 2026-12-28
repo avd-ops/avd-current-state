@@ -100,3 +100,46 @@ test('H11: status/index.html #tab-buddy links directly to https://avd-ops.app/wo
   assert.doesNotMatch(buddySec, /\/assistant\//);
   assert.match(html, /href="\.\.\/portal\/"/);
 });
+
+test('Wave 2: buildDashboardFromContracts surfaces hostPlacement badges and c11.azureLocal estate counts cleanly', () => {
+  const hybridC11 = {
+    schema: 'avd-current-state-facts/v1',
+    estate: 'est-12345678',
+    generatedUtc: '2026-12-28T00:00:00Z',
+    azureLocal: {
+      clusters: 2,
+      clustersRegistered23h2Plus: 2,
+      customLocations: 2,
+      vmInstances: 6,
+      connectedMachineAgentConnected: 8
+    },
+    subscriptions: [{
+      id: 'sub-12345678',
+      hostPools: [
+        { id: 'hp-11111111', hostPlacement: 'avd-hybrid', type: 'Pooled', loadBalancer: 'BreadthFirst', maxSessionLimit: 10, sessionHosts: { total: 2, status: { Available: 2 }, sessions: 1 } },
+        { id: 'hp-22222222', hostPlacement: 'azure-local', type: 'Pooled', loadBalancer: 'DepthFirst', maxSessionLimit: 8, sessionHosts: { total: 3, status: { Available: 3 }, sessions: 4 } },
+        { id: 'hp-33333333', hostPlacement: 'mixed', type: 'Pooled', loadBalancer: 'BreadthFirst', maxSessionLimit: 8, sessionHosts: { total: 4, status: { Available: 4 }, sessions: 2 } },
+        { id: 'hp-44444444', hostPlacement: '<script>evil</script>', type: 'Pooled', loadBalancer: 'BreadthFirst', maxSessionLimit: 8, sessionHosts: { total: 1, status: { Available: 1 }, sessions: 0 } }
+      ]
+    }]
+  };
+
+  const dash = status.ingestJsonObject(hybridC11, 'hybrid-c11.json', { c11: null, c21: null, c25: null });
+  assert.equal(dash.pools[0].hostPlacement, 'avd-hybrid');
+  assert.equal(dash.pools[0].placementBadgeClass, 'neutral');
+  assert.equal(dash.pools[1].hostPlacement, 'azure-local');
+  assert.equal(dash.pools[1].placementBadgeClass, 'neutral');
+  assert.equal(dash.pools[2].hostPlacement, 'mixed');
+  assert.equal(dash.pools[2].placementBadgeClass, 'fail');
+  assert.equal(dash.pools[3].hostPlacement, null, 'invalid hostPlacement must be rejected by allowlist');
+  assert.deepEqual(dash.azureLocal, {
+    clusters: 2,
+    clustersRegistered23h2Plus: 2,
+    customLocations: 2,
+    vmInstances: 6,
+    connectedMachineAgentConnected: 8
+  });
+  assert.equal(dash.governanceAndIsolation.hasData, true);
+  assert.deepEqual(dash.governanceAndIsolation.azureLocal, dash.azureLocal);
+  assert.ok(dash.planes[0].rows.some((r) => r[0] === 'Azure Local' && r[1] === '2 cluster(s), 6 VMI(s)'));
+});

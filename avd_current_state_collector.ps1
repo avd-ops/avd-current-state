@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     AVD Current State Collector -- inventories Azure Commercial environments from an
     Azure Virtual Desktop perspective and produces a portable evidence package.
@@ -328,6 +328,426 @@ function Read-RebuildEvidence {
         ('*' holds the plain resource list for the arm-resources dataset).
     #>
     param([string]$SubscriptionId, [string]$SubDir)
+
+function Invoke-AvdArcRbacRestPaged {
+    <#
+    .SYNOPSIS
+        standing: guarded — Dedicated try/catch REST reader for RG-scoped RBAC checks.
+        Never uses Safe-Collect, never logs exception messages or HTTP bodies, and emits static error codes only.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][scriptblock]$RestInvoker,
+        [int]$MaxPages = 20,
+        [int]$MaxRetries = 3,
+        [int]$MaxRetryDelaySeconds = 5,
+        [scriptblock]$SleepAction = $null
+    )
+    $cap = [math]::Max(1, $MaxRetryDelaySeconds)
+    $items = [System.Collections.Generic.List[object]]::new()
+    $next = $Path
+    $truncated = $false
+    for ($page = 0; $page -lt $MaxPages -and $next; $page++) {
+        $resp = $null
+        $code = 0
+        for ($attempt = 0; $attempt -le $MaxRetries; $attempt++) {
+            try {
+                $resp = & $RestInvoker $next
+            } catch {
+                return @{ Status = 'error'; Code = 'RBAC_READ_FAILED'; Items = @(); Complete = $false }
+            }
+            $code = if ($resp -is [System.Collections.IDictionary] -and $resp.Contains('StatusCode')) {
+                [int]$resp['StatusCode']
+            } elseif ($null -ne $resp -and $null -ne $resp.PSObject.Properties['StatusCode']) {
+                [int]$resp.StatusCode
+            } else { 0 }
+            if ($code -in @(429, 503) -and $attempt -lt $MaxRetries) {
+                $retryRaw = $null
+                $hdrs = if ($resp -is [System.Collections.IDictionary] -and $resp.Contains('Headers')) {
+                    $resp['Headers']
+                } elseif ($null -ne $resp.PSObject.Properties['Headers']) {
+                    $resp.Headers
+                } else { $null }
+                if ($null -ne $hdrs) {
+                    if ($hdrs -is [System.Collections.IDictionary]) {
+                        foreach ($hk in $hdrs.Keys) {
+                            if ("$hk" -ieq 'Retry-After') { $retryRaw = $hdrs[$hk]; break }
+                        }
+                    } elseif ($hdrs -is [System.Net.Http.Headers.HttpHeaders]) {
+                        $vals = $null
+                        if ($hdrs.TryGetValues('Retry-After', [ref]$vals)) { $retryRaw = @($vals) | Select-Object -First 1 }
+                    } elseif ($null -ne $hdrs.PSObject) {
+                        foreach ($hp in $hdrs.PSObject.Properties) {
+                            if ($hp.Name -ieq 'Retry-After') { $retryRaw = $hp.Value; break }
+                        }
+                    }
+                }
+                if ($retryRaw -is [System.Collections.IEnumerable] -and $retryRaw -isnot [string]) {
+                    $retryRaw = @($retryRaw) | Select-Object -First 1
+                }
+                $delay = [math]::Min($cap, [int][math]::Pow(2, $attempt))
+                $retryText = if ($null -ne $retryRaw) { "$retryRaw".Trim() } else { '' }
+                if ($retryText) {
+                    $parsedSec = 0
+                    $parsedDt = [datetimeoffset]::MinValue
+                    if ([int]::TryParse($retryText, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedSec) -and $parsedSec -gt 0) {
+                        $delay = [math]::Min($cap, $parsedSec)
+                    } elseif ([datetimeoffset]::TryParse($retryText, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDt)) {
+                        $delta = [int][math]::Ceiling(($parsedDt - [datetimeoffset]::UtcNow).TotalSeconds)
+                        if ($delta -gt 0) { $delay = [math]::Min($cap, $delta) }
+                    }
+                }
+                if ($null -ne $SleepAction) { & $SleepAction $delay } else { Start-Sleep -Seconds $delay }
+                continue
+            }
+            break
+        }
+        if ($code -eq 429 -or $code -eq 503) {
+            return @{ Status = 'throttled'; Code = 'RBAC_THROTTLED'; Items = @(); Complete = $false }
+        }
+        if ($code -in @(401, 403)) {
+            return @{ Status = 'forbidden'; Code = 'RBAC_READ_FORBIDDEN'; Items = @(); Complete = $false }
+        }
+        if ($code -eq 404 -and $page -eq 0) {
+            return @{ Status = 'none'; Code = 'RBAC_NOT_FOUND'; Items = @(); Complete = $true }
+        }
+        if ($code -ne 200) {
+            return @{ Status = 'error'; Code = 'RBAC_HTTP_ERROR'; Items = @(); Complete = $false }
+        }
+        $content = if ($resp -is [System.Collections.IDictionary] -and $resp.Contains('Content')) {
+            [string]$resp['Content']
+        } elseif ($null -ne $resp.PSObject.Properties['Content']) {
+            [string]$resp.Content
+        } else { '' }
+        if ([string]::IsNullOrWhiteSpace($content)) {
+            return @{ Status = 'error'; Code = 'RBAC_PARSE_ERROR'; Items = @(); Complete = $false }
+        }
+        $body = $null
+        try {
+            $body = $content | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            return @{ Status = 'error'; Code = 'RBAC_PARSE_ERROR'; Items = @(); Complete = $false }
+        }
+        if ($null -eq $body) {
+            return @{ Status = 'error'; Code = 'RBAC_PARSE_ERROR'; Items = @(); Complete = $false }
+        }
+        $valProp = $body.PSObject.Properties['value']
+        if ($null -ne $valProp) {
+            $pageItems = @($valProp.Value | Where-Object { $null -ne $_ })
+            foreach ($item in $pageItems) { $items.Add($item) }
+            $nlProp = $body.PSObject.Properties['@odata.nextLink']
+            if ($null -eq $nlProp -or [string]::IsNullOrWhiteSpace("$($nlProp.Value)")) {
+                $nlProp = $body.PSObject.Properties['nextLink']
+            }
+            $nextRaw = if ($null -ne $nlProp -and $null -ne $nlProp.Value) { "$($nlProp.Value)".Trim() } else { '' }
+            if ($nextRaw -match '^https?://[^/]+(/.*)$') { $nextRaw = $Matches[1] }
+            if ($pageItems.Count -eq 0) {
+                if ($nextRaw) { $truncated = $true }
+                $next = $null
+            } else {
+                $next = if ($nextRaw) { $nextRaw } else { $null }
+            }
+        } else {
+            $items.Add($body)
+            $next = $null
+        }
+    }
+    if ($next) { $truncated = $true }
+    if ($truncated) {
+        return @{ Status = 'truncated'; Code = 'RBAC_PAGINATION_TRUNCATED'; Items = @(); Complete = $false }
+    }
+    return @{ Status = 'ok'; Code = 'RBAC_OK'; Items = $items.ToArray(); Complete = $true }
+}
+
+function Get-AvdArcHostPoolRbacSummary {
+    <#
+    .SYNOPSIS
+        standing: guarded — Evaluates RG-scoped Reader RBAC for host pool managed identities on Arc-backed session hosts.
+        Never uses Safe-Collect, never passes raw RBAC rows to Export-Dataset, never logs exception messages or raw IDs.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Rows,
+        [Parameter(Mandatory)][scriptblock]$RestInvoker,
+        [string]$SubscriptionId = '',
+        [int]$MaxResourceGroups = 50,
+        [int]$MaxPages = 20,
+        [int]$MaxRetries = 3,
+        [int]$MaxRetryDelaySeconds = 5,
+        [scriptblock]$SleepAction = $null,
+        [scriptblock]$LogAction = $null
+    )
+    $null = $SubscriptionId
+    $logFn = if ($null -ne $LogAction) { $LogAction } else { { param($Message, $Level) Write-Log $Message -Level $Level } }
+    $readField = {
+        param($Obj, [string]$Name)
+        if ($null -eq $Obj) { return $null }
+        if ($Obj -is [System.Collections.IDictionary]) {
+            if ($Obj.Contains($Name)) { return $Obj[$Name] }
+            return $null
+        }
+        $p = $Obj.PSObject.Properties[$Name]
+        if ($null -ne $p) { return $p.Value }
+        return $null
+    }
+
+    $builtInReaderGuids = @{
+        'acdd72a7-3385-48ef-bd42-f606fba81ae7' = $true  # Reader
+        'b24988ac-6180-42a0-ab88-20f7382dd24c' = $true  # Contributor
+        '8e3af657-a8ff-443c-a75c-2fe8c4bcb635' = $true  # Owner
+    }
+    $guidPattern = '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'
+
+    $arcRgsByPool = @{}
+    $hpOriginalIdByLower = @{}
+    $poolInvalidScope = @{}
+
+    $hpRows = if ($Rows.ContainsKey('microsoft.desktopvirtualization/hostpools')) {
+        @($Rows['microsoft.desktopvirtualization/hostpools'] | Where-Object { $null -ne $_ })
+    } else { @() }
+    $hpByLowerId = @{}
+    foreach ($hp in $hpRows) {
+        $rawId = "$(& $readField $hp 'id')".Trim()
+        if ($rawId) {
+            $low = $rawId.ToLowerInvariant()
+            $hpByLowerId[$low] = $hp
+            $hpOriginalIdByLower[$low] = $rawId
+        }
+    }
+
+    $shRows = if ($Rows.ContainsKey('microsoft.desktopvirtualization/hostpools/sessionhosts')) {
+        @($Rows['microsoft.desktopvirtualization/hostpools/sessionhosts'] | Where-Object { $null -ne $_ })
+    } else { @() }
+    foreach ($sh in $shRows) {
+        $shId = "$(& $readField $sh 'id')".Trim()
+        if (-not $shId) { continue }
+        $hpIdFromSh = $shId -replace '/sessionhosts/[^/]+$', ''
+        $hpLower = $hpIdFromSh.ToLowerInvariant()
+        if (-not $hpOriginalIdByLower.ContainsKey($hpLower)) {
+            $hpOriginalIdByLower[$hpLower] = $hpIdFromSh
+        }
+        $shProps = & $readField $sh 'properties'
+        $resId = "$(if ($null -ne $shProps) { & $readField $shProps 'resourceId' } else { & $readField $sh 'ResourceId' })".Trim().ToLowerInvariant()
+        if (-not $resId) { continue }
+        $isArcBacked = ($resId -match '/providers/microsoft\.hybridcompute/machines/' -or $resId -match '/providers/microsoft\.azurestackhci/virtualmachineinstances/')
+        if (-not $isArcBacked) { continue }
+        if (-not $arcRgsByPool.ContainsKey($hpLower)) {
+            $arcRgsByPool[$hpLower] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        }
+        if ($resId -match '^(/subscriptions/[^/]+/resourcegroups/[^/]+)/') {
+            [void]$arcRgsByPool[$hpLower].Add($Matches[1])
+        } else {
+            $poolInvalidScope[$hpLower] = $true
+        }
+    }
+
+    $records = [System.Collections.Generic.List[object]]::new()
+    $insufficientScope = $false
+    $rgCache = @{}
+    $roleDefCache = @{}
+    $queriedRgCount = 0
+
+    $evalCustomRole = {
+        param([string]$RoleDefId)
+        $rdLower = $RoleDefId.Trim().ToLowerInvariant()
+        if (-not $rdLower) { return @{ Outcome = 'omit'; Code = 'RBAC_CUSTOM_UNRESOLVED'; Insufficient = $false } }
+        if ($roleDefCache.ContainsKey($rdLower)) { return $roleDefCache[$rdLower] }
+        $rdPath = if ($rdLower -match '^/') { "${RoleDefId}?api-version=2022-04-01" } else { "/providers/Microsoft.Authorization/roleDefinitions/${RoleDefId}?api-version=2022-04-01" }
+        $rdRes = Invoke-AvdArcRbacRestPaged -Path $rdPath -RestInvoker $RestInvoker -MaxPages 1 -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction
+        if ($rdRes.Status -ne 'ok' -or @($rdRes.Items).Count -eq 0) {
+            $ins = ($rdRes.Status -in @('forbidden', 'error', 'throttled'))
+            $res = @{ Outcome = 'omit'; Code = $(if ($rdRes.Code -eq 'RBAC_READ_FORBIDDEN') { 'RBAC_READ_FORBIDDEN' } else { 'RBAC_CUSTOM_UNRESOLVED' }); Insufficient = $ins }
+            $roleDefCache[$rdLower] = $res
+            return $res
+        }
+        $rdObj = $rdRes.Items[0]
+        $rdProps = & $readField $rdObj 'properties'
+        if ($null -eq $rdProps) { $rdProps = $rdObj }
+        $perms = @(& $readField $rdProps 'permissions' | Where-Object { $null -ne $_ })
+        if ($perms.Count -eq 0) {
+            $res = @{ Outcome = 'omit'; Code = 'RBAC_CUSTOM_UNRESOLVED'; Insufficient = $false }
+            $roleDefCache[$rdLower] = $res
+            return $res
+        }
+        $grantsRead = $false
+        $hasNotActions = $false
+        foreach ($perm in $perms) {
+            $notAct = @(& $readField $perm 'notActions' | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+            $notData = @(& $readField $perm 'notDataActions' | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+            if ($notAct.Count -gt 0 -or $notData.Count -gt 0) { $hasNotActions = $true }
+            $acts = @(& $readField $perm 'actions' | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+            foreach ($a in $acts) {
+                $al = "$a".Trim().ToLowerInvariant()
+                if ($al -in @('*', '*/read', 'microsoft.hybridcompute/*', 'microsoft.hybridcompute/machines/*', 'microsoft.hybridcompute/machines/read')) {
+                    $grantsRead = $true
+                }
+            }
+        }
+        $out = if ($hasNotActions) {
+            @{ Outcome = 'omit'; Code = 'RBAC_CUSTOM_NOT_ACTIONS'; Insufficient = $false }
+        } elseif ($grantsRead) {
+            @{ Outcome = 'qualifies'; Code = 'RBAC_OK'; Insufficient = $false }
+        } else {
+            @{ Outcome = 'nonqualifying'; Code = 'RBAC_OK'; Insufficient = $false }
+        }
+        $roleDefCache[$rdLower] = $out
+        return $out
+    }
+
+    foreach ($hpLower in @($arcRgsByPool.Keys | Sort-Object)) {
+        $hpOriginalId = $hpOriginalIdByLower[$hpLower]
+        if ($poolInvalidScope.ContainsKey($hpLower)) {
+            $records.Add([ordered]@{ parentId = $hpOriginalId; status = 'omit'; errorCode = 'RBAC_INVALID_RG_ID'; assigned = $null })
+            continue
+        }
+
+        $hpObj = if ($hpByLowerId.ContainsKey($hpLower)) { $hpByLowerId[$hpLower] } else { $null }
+        $identityObj = if ($null -ne $hpObj) { & $readField $hpObj 'identity' } else { $null }
+        if ($null -eq $identityObj) {
+            $hpRestRes = Invoke-AvdArcRbacRestPaged -Path "${hpOriginalId}?api-version=2024-04-03" -RestInvoker $RestInvoker -MaxPages 1 -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction
+            if ($hpRestRes.Status -eq 'ok' -and @($hpRestRes.Items).Count -gt 0) {
+                $identityObj = & $readField $hpRestRes.Items[0] 'identity'
+            } elseif ($hpRestRes.Status -ne 'ok' -and $hpRestRes.Status -ne 'none') {
+                if ($hpRestRes.Status -in @('forbidden', 'error', 'throttled', 'truncated')) { $insufficientScope = $true }
+                & $logFn "  Arc RG RBAC check incomplete (code: RBAC_HOSTPOOL_READ_FAILED); omitting arcResourceGroupReaderAssigned." 'WARN'
+                $records.Add([ordered]@{ parentId = $hpOriginalId; status = 'omit'; errorCode = 'RBAC_HOSTPOOL_READ_FAILED'; assigned = $null })
+                continue
+            }
+        }
+
+        $miPids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        if ($null -ne $identityObj) {
+            $sysPid = "$(& $readField $identityObj 'principalId')".Trim().ToLowerInvariant()
+            if ($sysPid -match $guidPattern) { [void]$miPids.Add($sysPid) }
+            $uaiObj = & $readField $identityObj 'userAssignedIdentities'
+            if ($null -ne $uaiObj) {
+                $uaiEntries = if ($uaiObj -is [System.Collections.IDictionary]) { $uaiObj.Values } else { @($uaiObj.PSObject.Properties | ForEach-Object { $_.Value }) }
+                foreach ($u in $uaiEntries) {
+                    $upid = "$(& $readField $u 'principalId')".Trim().ToLowerInvariant()
+                    if ($upid -match $guidPattern) { [void]$miPids.Add($upid) }
+                }
+            }
+        }
+
+        if ($miPids.Count -eq 0) {
+            $records.Add([ordered]@{ parentId = $hpOriginalId; status = 'no-identity'; errorCode = 'RBAC_NO_IDENTITY'; assigned = $false })
+            continue
+        }
+
+        $rgVerdicts = [System.Collections.Generic.List[object]]::new()
+        foreach ($rgId in @($arcRgsByPool[$hpLower] | Sort-Object)) {
+            if (-not $rgCache.ContainsKey($rgId)) {
+                if ($queriedRgCount -ge $MaxResourceGroups) {
+                    $rgCache[$rgId] = @{ RoleStatus = 'capped'; RoleCode = 'RBAC_RG_CAP_EXCEEDED'; RoleItems = @(); DenyStatus = 'capped'; DenyCode = 'RBAC_RG_CAP_EXCEEDED'; DenyItems = @() }
+                } else {
+                    $queriedRgCount++
+                    $raRes = Invoke-AvdArcRbacRestPaged -Path "$rgId/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01" -RestInvoker $RestInvoker -MaxPages $MaxPages -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction
+                    $daRes = Invoke-AvdArcRbacRestPaged -Path "$rgId/providers/Microsoft.Authorization/denyAssignments?api-version=2022-04-01" -RestInvoker $RestInvoker -MaxPages $MaxPages -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction
+                    $denyStatus = if ($daRes.Status -eq 'none') { 'ok' } else { $daRes.Status }
+                    $denyCode = if ($daRes.Status -eq 'none') { 'RBAC_OK' } elseif ($daRes.Code -eq 'RBAC_READ_FORBIDDEN') { 'RBAC_DENY_READ_FORBIDDEN' } else { $daRes.Code }
+                    $rgCache[$rgId] = @{
+                        RoleStatus = $raRes.Status
+                        RoleCode   = $raRes.Code
+                        RoleItems  = @($raRes.Items)
+                        DenyStatus = $denyStatus
+                        DenyCode   = $denyCode
+                        DenyItems  = @($daRes.Items)
+                    }
+                }
+            }
+            $rgData = $rgCache[$rgId]
+            if ($rgData.RoleStatus -ne 'ok') {
+                if ($rgData.RoleStatus -ne 'capped') { $insufficientScope = $true }
+                $rgVerdicts.Add(@{ Verdict = 'omit'; Code = $rgData.RoleCode })
+                continue
+            }
+            if ($rgData.DenyStatus -ne 'ok') {
+                if ($rgData.DenyStatus -ne 'capped') { $insufficientScope = $true }
+                $rgVerdicts.Add(@{ Verdict = 'omit'; Code = $rgData.DenyCode })
+                continue
+            }
+            if (@($rgData.DenyItems).Count -gt 0) {
+                $rgVerdicts.Add(@{ Verdict = 'omit'; Code = 'RBAC_DENY_ASSIGNMENT_PRESENT' })
+                continue
+            }
+
+            $directReader = $false
+            $omitCode = ''
+            foreach ($ra in @($rgData.RoleItems)) {
+                $raProps = & $readField $ra 'properties'
+                if ($null -eq $raProps) { $raProps = $ra }
+                $raScope = "$(& $readField $raProps 'scope')".Trim().ToLowerInvariant()
+                if ($raScope -match '/providers/') { continue }
+                $raPid = "$(& $readField $raProps 'principalId')".Trim().ToLowerInvariant()
+                $raPType = "$(& $readField $raProps 'principalType')".Trim()
+                $raRoleDefId = "$(& $readField $raProps 'roleDefinitionId')".Trim()
+                $raRoleGuid = if ($raRoleDefId -match '([0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12})$') { $Matches[1].ToLowerInvariant() } else { '' }
+                $raCond = "$(& $readField $raProps 'condition')".Trim()
+                $raAssignType = "$(& $readField $raProps 'assignmentType')".Trim().ToLowerInvariant()
+                if (-not $raAssignType) { $raAssignType = "$(& $readField $raProps 'status')".Trim().ToLowerInvariant() }
+                $isBuiltInQualifying = ($raRoleGuid -and $builtInReaderGuids.ContainsKey($raRoleGuid))
+
+                if ($raPType -eq 'ServicePrincipal' -and $miPids.Contains($raPid)) {
+                    if ($raAssignType -eq 'eligible') {
+                        if (-not $omitCode) { $omitCode = 'RBAC_PIM_ELIGIBLE_ONLY' }
+                        continue
+                    }
+                    if ($raCond) {
+                        if (-not $omitCode) { $omitCode = 'RBAC_ABAC_CONDITION' }
+                        continue
+                    }
+                    if ($isBuiltInQualifying) {
+                        $directReader = $true
+                        break
+                    }
+                    $customEval = & $evalCustomRole $raRoleDefId
+                    if ($customEval.Insufficient) { $insufficientScope = $true }
+                    if ($customEval.Outcome -eq 'qualifies') {
+                        $directReader = $true
+                        break
+                    } elseif ($customEval.Outcome -eq 'omit') {
+                        if (-not $omitCode) { $omitCode = $customEval.Code }
+                    }
+                } elseif ($raPType -eq 'Group') {
+                    if ($isBuiltInQualifying) {
+                        if (-not $omitCode) { $omitCode = 'RBAC_GROUP_ASSIGNMENT' }
+                    } elseif ($raRoleDefId) {
+                        $customEval = & $evalCustomRole $raRoleDefId
+                        if ($customEval.Insufficient) { $insufficientScope = $true }
+                        if ($customEval.Outcome -in @('qualifies', 'omit')) {
+                            if (-not $omitCode) { $omitCode = 'RBAC_GROUP_ASSIGNMENT' }
+                        }
+                    }
+                }
+            }
+            if ($directReader) {
+                $rgVerdicts.Add(@{ Verdict = 'true'; Code = 'RBAC_OK' })
+            } elseif ($omitCode) {
+                $rgVerdicts.Add(@{ Verdict = 'omit'; Code = $omitCode })
+            } else {
+                $rgVerdicts.Add(@{ Verdict = 'false'; Code = 'RBAC_MISSING_READER' })
+            }
+        }
+
+        # Multi-RG aggregation precedence: false > omit > true
+        $hasFalse = @($rgVerdicts | Where-Object { $_.Verdict -eq 'false' }).Count -gt 0
+        $omitList = @($rgVerdicts | Where-Object { $_.Verdict -eq 'omit' })
+        if ($hasFalse) {
+            $records.Add([ordered]@{ parentId = $hpOriginalId; status = 'ok'; errorCode = 'RBAC_MISSING_READER'; assigned = $false })
+        } elseif ($omitList.Count -gt 0) {
+            $firstCode = $omitList[0].Code
+            & $logFn "  Arc RG RBAC check incomplete (code: $firstCode); omitting arcResourceGroupReaderAssigned." 'WARN'
+            $records.Add([ordered]@{ parentId = $hpOriginalId; status = 'omit'; errorCode = $firstCode; assigned = $null })
+        } else {
+            $records.Add([ordered]@{ parentId = $hpOriginalId; status = 'ok'; errorCode = 'RBAC_OK'; assigned = $true })
+        }
+    }
+
+    return @{
+        Records           = $records.ToArray()
+        InsufficientScope = [bool]$insufficientScope
+    }
+}
+
     $graph = {
         param($body)
         $r = Invoke-AzRestMethod -Method POST -Path '/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01' -Payload ($body | ConvertTo-Json -Depth 5 -Compress)
@@ -442,6 +862,15 @@ function Read-RebuildEvidence {
     }
     $writtenTr = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'tenant-root-role-assignments.json')) -Data $tenantRootRaRecord -Label 'tenant-root-role-assignments'
     $script:RebuildRest['tenant-root-role-assignments'] = if ($null -ne $writtenTr) { $writtenTr } else { $tenantRootRaRecord }
+
+    $arcRbacSummary = Get-AvdArcHostPoolRbacSummary -Rows $rows -RestInvoker $rest -SubscriptionId $SubscriptionId
+    if ($arcRbacSummary.InsufficientScope) {
+        $script:AzureRbacInsufficientScope = $true
+    }
+    if (@($arcRbacSummary.Records).Count -gt 0) {
+        $writtenArcRbac = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'arc-rbac.json')) -Data @($arcRbacSummary.Records) -Label 'arc-rbac'
+        $script:RebuildRest['arc-rbac'] = if ($null -ne $writtenArcRbac) { @($writtenArcRbac) } else { @() }
+    }
     return $rows
 }
 
@@ -532,6 +961,7 @@ if ($script:IsSummaryMode) {
     $script:LzParameters    = Get-Content -Raw -Path (Join-Path $PSScriptRoot 'rebuild/lz-parameters.json') | ConvertFrom-Json
     $script:SelectedPlanes  = Resolve-AvdPlanes -Planes $Planes
     $script:PlanesCollected = [ordered]@{}
+    $script:AzureRbacInsufficientScope = $false
     Write-Log "Planes target : $($script:SelectedPlanes -join ', ')"
     Write-Log "Rebuild scope : $(@($script:RebuildScope.resourceGraph).Count) Resource Graph types, $(@($script:RebuildScope.rest).Count) REST reads (landing zone $($script:RebuildScope.landingZoneCommit.Substring(0, 7)))."
 }
@@ -993,10 +1423,12 @@ $skippedSubs   = @($script:SubscriptionResults | Where-Object { $_.Status -ne 'C
 
 if ($script:SelectedPlanes -notcontains 'azure') {
     $script:PlanesCollected['azure'] = [ordered]@{ status = 'skipped'; reason = 'not-selected' }
-} elseif ($collectedSubs.Count -gt 0 -and $skippedSubs.Count -eq 0) {
+} elseif ($collectedSubs.Count -gt 0 -and $skippedSubs.Count -eq 0 -and -not $script:AzureRbacInsufficientScope) {
     $script:PlanesCollected['azure'] = [ordered]@{ status = 'collected' }
 } elseif ($collectedSubs.Count -gt 0) {
     $script:PlanesCollected['azure'] = [ordered]@{ status = 'partial'; reason = 'insufficient-scope' }
+} elseif ($script:AzureRbacInsufficientScope) {
+    $script:PlanesCollected['azure'] = [ordered]@{ status = 'skipped'; reason = 'insufficient-scope' }
 } else {
     $script:PlanesCollected['azure'] = [ordered]@{ status = 'unconsented'; reason = 'insufficient-scope' }
 }

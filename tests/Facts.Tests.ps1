@@ -1114,3 +1114,129 @@ Describe 'Entra Kerberos storage principal readiness' {
     $defRow.inputProvenance | Should -Be 'declared-confirmed'
   }
 }
+
+Describe 'Wave 2 Arc RBAC facts and validator hybrid checks + HTML escaping' {
+  BeforeAll {
+    Import-Module (Join-Path $script:root 'lib/AvdReport.psm1') -Force
+    $tokens = $null
+    $errors = $null
+    $valAst = [System.Management.Automation.Language.Parser]::ParseFile(
+      (Join-Path $script:root 'avd_deployment_validator.ps1'),
+      [ref]$tokens,
+      [ref]$errors
+    )
+    foreach ($fnName in @('Resolve-AvdHybridCheckOutcome', 'ConvertTo-AvdHybridValidatorStatus', 'Get-AvdHybridHostPoolValidationCheck', 'Get-AvdAzureLocalClusterValidationCheck', 'Get-AvdHybridPostDeploymentInventory')) {
+      $fnAst = $valAst.Find({
+        param($n)
+        $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName
+      }, $true)
+      if ($null -ne $fnAst) {
+        Invoke-Expression $fnAst.Extent.Text
+      }
+    }
+    $script:asset = Get-AvdcsReportAsset -Root $script:root
+  }
+
+  It 'propagates PlanesCollected partial/insufficient-scope and arcResourceGroupReaderAssigned true/false/omitted in C11 facts' {
+    $dir = Join-Path $TestDrive 'arc-rbac-facts'
+    $pkg = New-TestCollector $dir
+    $sub = Join-Path $pkg 'Contoso_Production'
+    $manifestPath = Join-Path $pkg 'manifest.json'
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $manifest | Add-Member -NotePropertyName PlanesCollected -NotePropertyValue @{
+      azure            = @{ status = 'partial'; reason = 'insufficient-scope' }
+      entra            = @{ status = 'skipped'; reason = 'not-selected' }
+      intune           = @{ status = 'skipped'; reason = 'not-selected' }
+      m365             = @{ status = 'skipped'; reason = 'not-selected' }
+      'power-platform' = @{ status = 'skipped'; reason = 'not-selected' }
+    } -Force
+    $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+
+    $m0 = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.HybridCompute/machines/archost-0"
+    Write-TestJson "$sub/avd-session-hosts.json" @(
+      @{ HostPool = 'hp-contoso-finance'; Name = 'hp-contoso-finance/archost-0.contoso.com'; ResourceId = $m0; Status = 'Available'; AllowNewSession = $true; Sessions = 1; LastHeartBeat = '2026-10-01T09:00:00Z' }
+    )
+    Write-TestJson "$sub/rebuild/resources/microsoft.hybridcompute-machines.json" @(
+      @{ id = $m0; name = 'archost-0'; properties = @{ status = 'Connected'; osName = 'Windows Server 2022 Datacenter'; domainName = 'corp.contoso.local' } }
+    )
+    Write-TestJson "$sub/rebuild/rest/arc-rbac.json" @(
+      @{ parentId = $script:hpId; status = 'omit'; errorCode = 'RBAC_READ_FORBIDDEN'; assigned = $null }
+    )
+
+    $rOmit = Invoke-Facts -Packages $dir -Key (Join-Path $TestDrive 'arc-rbac.key') -NewKey -Out (Join-Path $TestDrive 'out-arc-omit')
+    $rOmit.Data.planesCollected.azure.status | Should -Be 'partial'
+    $rOmit.Data.planesCollected.azure.reason | Should -Be 'insufficient-scope'
+    $hpOmit = $rOmit.Data.subscriptions[0].hostPools[0]
+    $hpOmit.hostPlacement | Should -Be 'avd-hybrid'
+    $hpOmit.PSObject.Properties.Name | Should -Not -Contain 'arcResourceGroupReaderAssigned'
+    $errs = $null
+    Test-Json -Json $rOmit.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+
+    Write-TestJson "$sub/rebuild/rest/arc-rbac.json" @(
+      @{ parentId = $script:hpId; status = 'ok'; errorCode = 'RBAC_MISSING_READER'; assigned = $false }
+    )
+    $rFalse = Invoke-Facts -Packages $dir -Key (Join-Path $TestDrive 'arc-rbac.key') -Out (Join-Path $TestDrive 'out-arc-false')
+    $rFalse.Data.subscriptions[0].hostPools[0].arcResourceGroupReaderAssigned | Should -BeFalse
+  }
+
+  It 'mirrors all 6 hybrid checks in avd_deployment_validator.ps1 with gap>warn>unknown>pass, empty pools N/A, and Gov/23H2 caveats' {
+    (Resolve-AvdHybridCheckOutcome @('pass', 'unknown', 'warn', 'gap')) | Should -Be 'gap'
+    (Resolve-AvdHybridCheckOutcome @('pass', 'unknown', 'warn')) | Should -Be 'warn'
+    (Resolve-AvdHybridCheckOutcome @('pass', 'unknown')) | Should -Be 'unknown'
+    (Resolve-AvdHybridCheckOutcome @('pass', 'not-applicable')) | Should -Be 'pass'
+    (Resolve-AvdHybridCheckOutcome @('not-applicable')) | Should -Be 'not-applicable'
+
+    $emptyHp = [pscustomobject]@{ Id = $script:hpId; Name = 'hp-empty'; StartVMOnConnect = $false }
+    $emptyChecks = @(Get-AvdHybridHostPoolValidationCheck -HostPool $emptyHp -SessionHosts @())
+    $emptyChecks.Count | Should -Be 5
+    foreach ($ec in $emptyChecks) {
+      $ec.Outcome | Should -Be 'not-applicable'
+      $ec.Status | Should -Be 'SKIP'
+    }
+
+    $m0 = "/subscriptions/$($script:subId)/resourceGroups/rg-hyb/providers/Microsoft.HybridCompute/machines/hyb-0"
+    $hybHp = [pscustomobject]@{ Id = $script:hpId; Name = 'hp-hybrid'; StartVMOnConnect = $true }
+    $shHyb = @([pscustomobject]@{ ResourceId = $m0 })
+    $arcMap = @{ $m0.ToLowerInvariant() = @{ status = 'Connected'; osName = 'Windows 11 Enterprise multi-session'; osSku = 'ServerRdsh'; domainName = ''; joinType = '' } }
+    $failedExt = @{ $m0.ToLowerInvariant() = $true }
+
+    $govChecks = @(Get-AvdHybridHostPoolValidationCheck -HostPool $hybHp -SessionHosts $shHyb -ArcMachinesById $arcMap `
+      -ArcCloudDevExtFailedByMachine $failedExt -ArcTelemetryAvailable $true -ScalingPlanMethod 'power-management' `
+      -ArcResourceGroupReaderAssigned $null -Cloud 'usgov')
+
+    ($govChecks | Where-Object CheckId -eq 'asm-hybrid-no-mixed-pool').Status | Should -Be 'PASS'
+    ($govChecks | Where-Object CheckId -eq 'asm-hybrid-hostpool-identity-reader').Outcome | Should -Be 'unknown'
+    ($govChecks | Where-Object CheckId -eq 'asm-hybrid-hostpool-identity-reader').Status | Should -Be 'SKIP'
+    ($govChecks | Where-Object CheckId -eq 'asm-hybrid-arc-extension-healthy').Status | Should -Be 'FAIL'
+    ($govChecks | Where-Object CheckId -eq 'asm-hybrid-no-native-autoscale').Status | Should -Be 'WARN'
+    ($govChecks | Where-Object CheckId -eq 'asm-hybrid-supported-os').Status | Should -Be 'FAIL'
+    ($govChecks | Where-Object CheckId -eq 'asm-hybrid-no-mixed-pool').Detail | Should -Match 'Azure Government caveat'
+
+    $clFail = Get-AvdAzureLocalClusterValidationCheck -Clusters 1 -ClustersRegistered23h2Plus 0 -CustomLocations 0 -Cloud 'usgov' -Scope 'sub-gov'
+    $clFail.Status | Should -Be 'FAIL'
+    $clFail.Detail | Should -Match '23H2 reaches end of support in April 2026'
+    $clFail.Detail | Should -Match 'N-6'
+    $clFail.Recommendation | Should -Match 'Azure Government caveat'
+  }
+
+  It 'escapes script/tag payloads in validator checks via ConvertTo-AvdcsEscaped in validation-report.html' {
+    $evilName = 'hp-<script>alert(1)</script>-<img src=x onerror=alert(1)>'
+    $evilHp = [pscustomobject]@{ Id = $script:hpId; Name = $evilName; StartVMOnConnect = $false }
+    $checks = @(Get-AvdHybridHostPoolValidationCheck -HostPool $evilHp -SessionHosts @())
+    $md = @(
+      '# AVD Deployment Validation Report'
+      ''
+      '| Status | Check | Scope | Detail |'
+      '|---|---|---|---|'
+    )
+    foreach ($c in $checks) {
+      $d = ($c.Detail -replace '\|', '\|')
+      $s = ($c.Scope -replace '\|', '\|')
+      $md += "| $($c.Status) | $($c.Check) | $s | $d |"
+    }
+    $html = ConvertTo-AvdcsReportHtml -Markdown $md -Asset $script:asset -Kind 'Deployment validator'
+    $html | Should -Not -Match '<script>alert'
+    $html | Should -Not -Match '<img src=x'
+    $html | Should -Match '&lt;script&gt;alert\(1\)&lt;/script&gt;'
+  }
+}
