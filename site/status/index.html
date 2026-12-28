@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="../assets/avd-ops.css" integrity="sha384-+UAdvbRtvst91Drml0O5DZw9T+/Qo6U/iZlrZKG0qUucYcdwhPDB0cyR/EwF/WAK" crossorigin="anonymous">
 <link rel="stylesheet" href="../assets/avd-ops-portal.css" integrity="sha384-g1YppSrdNzVSceJUwRMhW4oZB85hzNV/vYhXptwkedIsF+tYbTUJbuLnUYYmQ/NU" crossorigin="anonymous">
 <link rel="stylesheet" href="../assets/avd-ops-shell.css" integrity="sha384-Jhqk+2MNcvN1FkOCjmYnBw3AYYkAOc6mbwrzifnsEz8l3VW+NILdw4Dyalc11o/4" crossorigin="anonymous">
-<link rel="stylesheet" href="status.css" integrity="sha384-EKcBlGtSYgmxHhiEKFVdiFFTbb0GfbMJeS1ZNNiYu5uWt97NCEvvrNHBEaeX9pC6" crossorigin="anonymous">
+<link rel="stylesheet" href="status.css" integrity="sha384-V5d7Y2Lyt/5h3R+Oz6OwKj4NIcH/0U6cVeIXlfw33HDxIoGvL/IGy0zW9waMcXR1" crossorigin="anonymous">
 <script src="../assets/portal-theme.js" integrity="sha384-kA2WTq7T80rdjdz/Zo90YEc7hK7zFP11biU5dtGWaVHoTtFvh6p9YFO0mVB/xWRd" crossorigin="anonymous"></script>
 </head>
 <body class="portal shell">
@@ -68,6 +68,7 @@
         <div class="segmented" role="radiogroup" aria-label="Sample estate preset" id="preset-group">
           <label><input type="radio" name="preset" value="healthy" checked><span>Healthy Prod</span></label>
           <label><input type="radio" name="preset" value="sandbox"><span>Lab bundle<span class="dev-id"> (C11+C21)</span></span></label>
+          <label><input type="radio" name="preset" value="mixed"><span>Mixed Estate<span class="dev-id"> (ADR 0061)</span></span></label>
           <label><input type="radio" name="preset" value="drift"><span>Config Drift</span></label>
           <label><input type="radio" name="preset" value="meter"><span>Meter Alert</span></label>
         </div>
@@ -91,6 +92,51 @@
         <span>avd-azure &middot; avd-entra &middot; avd-intune &middot; avd-m365 &middot; avd-power-platform</span>
       </div>
       <div class="planes" id="plane-grid"></div>
+
+      <section class="design-section hidden" id="design-section" aria-labelledby="design-title">
+        <div class="sec-head">
+          <h3 id="design-title">Scoped Design Analysis &amp; Constraints<span class="dev-id"> (ADR 0061)</span></h3>
+          <span>Estate, subscription, and host pool scopes</span>
+        </div>
+        <div class="chips" id="design-chips"></div>
+        <div class="scope-grid" id="scope-grid"></div>
+        <div class="card hidden" id="constraints-wrap">
+          <div class="sec-head">
+            <h3>Constraint Table Results</h3>
+            <span>Flat rule evaluation</span>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Constraint table results">
+            <table>
+              <thead>
+                <tr><th scope="col">Rule</th><th scope="col">Scope</th><th scope="col">Outcome</th><th scope="col">Class / resolutions</th></tr>
+              </thead>
+              <tbody id="constraints-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="gov-section hidden" id="governance-section" aria-labelledby="gov-title">
+        <div class="sec-head">
+          <h3 id="gov-title">Governance, Isolation Boundaries &amp; Collector Signals<span class="dev-id"> (ADR 0067 / ADR 0061)</span></h3>
+          <span>Presence-only counts and cross-scope surfaces</span>
+        </div>
+        <div class="grid-3">
+          <div class="card" id="governance-card"></div>
+          <div class="card">
+            <h3>Cross-Scope Isolation Edges</h3>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Cross-scope isolation edges">
+              <table>
+                <thead>
+                  <tr><th scope="col">Scope</th><th scope="col">Shared With</th><th scope="col">Surface</th></tr>
+                </thead>
+                <tbody id="isolation-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card" id="signals-card"></div>
+        </div>
+      </section>
 
       <div class="grid-2">
         <div class="card">
@@ -256,6 +302,6 @@ $pkg = Get-ChildItem (Join-Path $out "pkg") -Directory | Sort-Object LastWriteTi
   </footer>
   <p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p>
 </div>
-<script defer src="status.js" integrity="sha384-MXwDwpok0pP3vCm7k69EBoLJsVgOrY1qMBW1sx7RtfOdJiFqMUY0Q0VgGXwfzvQA" crossorigin="anonymous"></script>
+<script defer src="status.js" integrity="sha384-jUql86UZ0VZUguSHD1Q2Gis5GtrBySJknMoKpIFOlBJ5ArWrlzR7Cwf4aCrF49lv" crossorigin="anonymous"></script>
 </body>
 </html>
