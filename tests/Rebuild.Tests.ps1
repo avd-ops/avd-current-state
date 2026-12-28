@@ -190,6 +190,99 @@ Describe 'Resource Graph and REST helpers' {
     $r.Status | Should -Be 'ok'
     $r.Complete | Should -BeFalse
   }
+
+  It 'pages @odata.nextLink across multiple pages on commercial and usgov Graph endpoints' {
+    foreach ($graphHost in @('graph.microsoft.com', 'graph.microsoft.us')) {
+      $seenUris = [System.Collections.Generic.List[string]]::new()
+      $invoker = {
+        param($uri)
+        $seenUris.Add($uri)
+        if ($uri -notmatch 'skiptoken=p2') {
+          return @{
+            StatusCode = 200
+            Content    = (@{
+              value             = @(@{ id = 'cpc-1'; status = 'provisioned' })
+              '@odata.nextLink' = "https://$graphHost/v1.0/deviceManagement/virtualEndpoint/cloudPCs?`$skiptoken=p2"
+            } | ConvertTo-Json -Depth 6)
+          }
+        }
+        return @{
+          StatusCode = 200
+          Content    = '{"value":[{"id":"cpc-2","status":"provisioned"}]}'
+        }
+      }.GetNewClosure()
+
+      $res = Invoke-RebuildRestRead -Path "https://$graphHost/v1.0/deviceManagement/virtualEndpoint/cloudPCs" -Invoker $invoker
+      $res.Status | Should -Be 'ok'
+      $res.Complete | Should -BeTrue
+      @($res.Items | ForEach-Object id) | Should -Be @('cpc-1', 'cpc-2')
+      $seenUris.Count | Should -Be 2
+      $seenUris[1] | Should -Be "https://$graphHost/v1.0/deviceManagement/virtualEndpoint/cloudPCs?`$skiptoken=p2"
+    }
+  }
+
+  It 'rejects untrusted, non-HTTPS, protocol-relative, userinfo, and non-default-port nextLink URLs fail-closed' {
+    $badLinks = @(
+      'https://evil.example/v1.0/deviceManagement/virtualEndpoint/cloudPCs?page=2',
+      'https://graph.microsoft.us/v1.0/deviceManagement/virtualEndpoint/cloudPCs?page=2',
+      'http://graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs?page=2',
+      '//evil.example/v1.0/deviceManagement/virtualEndpoint/cloudPCs?page=2',
+      '/\evil.example/v1.0/deviceManagement/virtualEndpoint/cloudPCs?page=2',
+      'https://user:pass@graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs?page=2',
+      'https://graph.microsoft.com:8443/v1.0/deviceManagement/virtualEndpoint/cloudPCs?page=2'
+    )
+    foreach ($bad in $badLinks) {
+      $state = @{ Calls = 0 }
+      $invoker = {
+        param($uri)
+        $null = $uri
+        $state.Calls++
+        if ($state.Calls -eq 1) {
+          return @{
+            StatusCode = 200
+            Content    = (@{
+              value             = @(@{ id = 'cpc-1' })
+              '@odata.nextLink' = $bad
+            } | ConvertTo-Json -Depth 5)
+          }
+        }
+        throw 'Invoker must not follow an untrusted nextLink URL.'
+      }.GetNewClosure()
+
+      $res = Invoke-RebuildRestRead -Path 'https://graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs' -Invoker $invoker
+      $res.Status | Should -Be 'failed' -Because $bad
+      $res.Complete | Should -BeFalse -Because $bad
+      $res.Error | Should -Match 'Rejected untrusted nextLink URL' -Because $bad
+      $state.Calls | Should -Be 1 -Because $bad
+    }
+
+    $relativeCrossOrigin = Invoke-RebuildRestRead -Path '/x' -Invoker (Get-SessionResponse @(
+      @{ StatusCode = 200; Content = '{"value":[{"id":"1"}],"nextLink":"https://graph.microsoft.com/x?page=2"}' }
+    )).Invoker
+    $relativeCrossOrigin.Status | Should -Be 'failed'
+    $relativeCrossOrigin.Complete | Should -BeFalse
+  }
+
+  It 'handles Graph 429 Retry-After headers in Invoke-RebuildRestRead with bounded SleepAction' {
+    $delays = [System.Collections.Generic.List[int]]::new()
+    $state = @{ Calls = 0 }
+    $invoker = {
+      param($uri)
+      $null = $uri
+      $state.Calls++
+      if ($state.Calls -eq 1) {
+        return @{ StatusCode = 429; Content = '{"error":{"code":"TooManyRequests"}}'; Headers = @{ 'Retry-After' = '3' } }
+      }
+      return @{ StatusCode = 200; Content = '{"value":[{"id":"cpc-1"}]}' }
+    }
+    $res = Invoke-RebuildRestRead -Path 'https://graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs' `
+      -Invoker $invoker -SleepAction { param($sec) $delays.Add([int]$sec) }
+    $res.Status | Should -Be 'ok'
+    $res.Complete | Should -BeTrue
+    @($res.Items).Count | Should -Be 1
+    $state.Calls | Should -Be 2
+    @($delays) | Should -Be @(3)
+  }
 }
 
 Describe 'never-collect scrubber and final scan' {
@@ -495,6 +588,29 @@ Describe 'Multi-plane rebuild blueprint completeness' {
     $res.Data['configurationPolicySettings'][0].policyId | Should -Be 'pol-1'
     @($res.Data['configurationPolicyAssignments']).Count | Should -Be 1
     $res.Data['configurationPolicyAssignments'][0].policyId | Should -Be 'pol-1'
+  }
+
+  It 'handles nullable and missing virtualEndpoint fields cleanly in Get-AvdStateIntune' {
+    $seenUris = [System.Collections.Generic.List[string]]::new()
+    $invoker = {
+      param($uri)
+      $seenUris.Add($uri)
+      switch -Regex ($uri) {
+        '/virtualEndpoint/cloudPCs$'              { return @{ StatusCode = 200; Content = '{"value":null}' } }
+        '/virtualEndpoint/provisioningPolicies$'  { return @{ StatusCode = 200; Content = '{"value":[{"id":"pp-1","domainJoinConfigurations":null}]}' } }
+        '/virtualEndpoint/userSettings$'          { return @{ StatusCode = 404; Content = '' } }
+        '/virtualEndpoint/onPremisesConnections$' { return @{ StatusCode = 403; Content = '{"error":{"code":"Authorization_RequestDenied"}}' } }
+        default                                   { return @{ StatusCode = 200; Content = '{"value":[{"id":"item-1"}]}' } }
+      }
+    }
+    $res = Get-AvdStateIntune -Invoker $invoker -Cloud 'usgov'
+    $res.Status | Should -Be 'collected'
+    @($seenUris | Where-Object { $_ -like 'https://graph.microsoft.us/*' }).Count | Should -Be $seenUris.Count
+    @($res.Data['cloudPcs']).Count | Should -Be 0
+    @($res.Data['provisioningPolicies']).Count | Should -Be 1
+    $res.Data['provisioningPolicies'][0].id | Should -Be 'pp-1'
+    @($res.Data['userSettings']).Count | Should -Be 0
+    @($res.Data['onPremisesConnections']).Count | Should -Be 0
   }
 
   It 'collects M365 organization profile alongside SharePoint settings' {
