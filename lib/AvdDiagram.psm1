@@ -1521,8 +1521,9 @@ function Build-AvdTopologyModel {
                 remoteId      = $remoteId
                 remoteName    = $remoteName
                 peeringState  = "$(Get-AvdAsBuiltProp $peer 'properties.peeringState' 'Unknown')"
-                allowFwd      = [bool](Get-AvdAsBuiltProp $peer 'properties.allowForwardedTraffic' $false)
-                useRemoteGw   = [bool](Get-AvdAsBuiltProp $peer 'properties.useRemoteGateways' $false)
+                allowFwd       = [bool](Get-AvdAsBuiltProp $peer 'properties.allowForwardedTraffic' $false)
+                useRemoteGw    = [bool](Get-AvdAsBuiltProp $peer 'properties.useRemoteGateways' $false)
+                allowGwTransit = [bool](Get-AvdAsBuiltProp $peer 'properties.allowGatewayTransit' $false)
             })
         }
     }
@@ -1548,6 +1549,7 @@ function Build-AvdTopologyModel {
         $rev = if ($peerByPair.ContainsKey($revKey)) { $peerByPair[$revKey] } else { $null }
 
         $state = 'Reciprocal'
+        $gwTransitActive = $false
         $asymNotes = New-Object 'System.Collections.Generic.List[string]'
         if (-not $remoteCollected) {
             if ($rp.peeringState -ine 'Connected') {
@@ -1575,7 +1577,9 @@ function Build-AvdTopologyModel {
                 $state = 'Reciprocal'
             }
             if ($rp.allowFwd -ne $rev.allowFwd) { $asymNotes.Add('AllowFwd mismatch') }
-            if ($rp.useRemoteGw -ne $rev.useRemoteGw) { $asymNotes.Add('UseRemoteGw mismatch') }
+            $gwTransitMismatch = ($rp.useRemoteGw -and -not $rev.allowGwTransit) -or ($rev.useRemoteGw -and -not $rp.allowGwTransit)
+            $gwTransitActive = ($rp.useRemoteGw -and $rev.allowGwTransit) -or ($rev.useRemoteGw -and $rp.allowGwTransit)
+            if ($gwTransitMismatch) { $asymNotes.Add('UseRemoteGw mismatch') }
         }
 
         $peerings.Add([pscustomobject]@{
@@ -1586,6 +1590,7 @@ function Build-AvdTopologyModel {
             remoteCollected = $remoteCollected
             state           = $state
             bidirectional   = ($null -ne $rev)
+            gatewayTransit  = [bool]$gwTransitActive
             asymmetryNote   = ($asymNotes -join '; ')
         })
     }
@@ -2045,6 +2050,7 @@ function ConvertTo-AvdRedactedTopologyModel {
             remoteCollected = $pr.remoteCollected
             state           = $pr.state
             bidirectional   = $pr.bidirectional
+            gatewayTransit  = [bool](Get-AvdAsBuiltProp $pr 'gatewayTransit' $false)
             asymmetryNote   = $pr.asymmetryNote
         })
     }
@@ -2711,7 +2717,16 @@ function New-AvdDiagramViewGraph {
                     }
                 } else {
                     $eStyle = if ($pr.state -in @('NonConnected', 'MissingReciprocal')) { 'broken' } elseif ($pr.state -eq 'RemoteNotCollected') { 'remote' } else { 'normal' }
-                    $lbl = if ($pr.asymmetryNote) { "$($pr.state) ($($pr.asymmetryNote))" } else { $pr.state }
+                    $gwTransit = [bool](Get-AvdAsBuiltProp $pr 'gatewayTransit' $false)
+                    $lbl = if ($pr.asymmetryNote) {
+                        "$($pr.state) ($($pr.asymmetryNote))"
+                    } elseif ($pr.state -eq 'Reciprocal' -and $gwTransit) {
+                        'Peered (GW Transit)'
+                    } elseif ($pr.state -eq 'Reciprocal') {
+                        'Peered'
+                    } else {
+                        $pr.state
+                    }
                     & $addEdge $srcNid $dstNid $lbl $eStyle
                 }
             }
@@ -2760,6 +2775,7 @@ function New-AvdDiagramViewGraph {
 
             $anyChain = @($keptSubs | Where-Object { @($_.mgChain).Count -gt 0 }).Count -gt 0
             $mgNodes = @{}
+            $seenMgEdges = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
             $unknownMgAdded = $false
             if (-not $anyChain) {
                 & $addNode 'mg_collected' 'Collected Scope' 'No MG chain collected' 'mg' 'mg' 0 '' 'mg'
@@ -2782,8 +2798,11 @@ function New-AvdDiagramViewGraph {
                     }
                     & $addEdge 'mg_unknown' $sNid 'Partial RBAC' 'remote'
                 } else {
+                    # Azure Resource Graph orders managementGroupAncestorsChain nearest-parent-first to root-last.
+                    $orderedChain = @($sub.mgChain)
+                    [Array]::Reverse($orderedChain)
                     $prevMgNid = ''
-                    foreach ($mg in @($sub.mgChain)) {
+                    foreach ($mg in $orderedChain) {
                         if (-not $mgNodes.ContainsKey($mg.id)) {
                             $mNid = "mg_$($mgNodes.Count)"
                             $mgNodes[$mg.id] = $mNid
@@ -2791,7 +2810,10 @@ function New-AvdDiagramViewGraph {
                         }
                         $curMgNid = $mgNodes[$mg.id]
                         if ($prevMgNid -and $prevMgNid -ne $curMgNid) {
-                            & $addEdge $prevMgNid $curMgNid '' 'normal'
+                            $mgEdgeKey = "$prevMgNid->$curMgNid"
+                            if ($seenMgEdges.Add($mgEdgeKey)) {
+                                & $addEdge $prevMgNid $curMgNid '' 'normal'
+                            }
                         }
                         $prevMgNid = $curMgNid
                     }
@@ -2831,7 +2853,10 @@ function New-AvdDiagramViewGraph {
 
     # Deterministic grid coordinates per column/group
     $colXStart = 36
-    $colSpacing = 276
+    $nodeW = 244
+    $groupW = $nodeW + 28
+    $colGap = 156
+    $colSpacing = $groupW + $colGap
     $headerH = 74
     $footerH = 76
     $maxCol = 0
@@ -2847,12 +2872,12 @@ function New-AvdDiagramViewGraph {
         if ($gNodes.Count -eq 0) { continue }
         $gx = $colXStart + ($g.col * $colSpacing)
         $gy = $colMaxY[$g.col]
-        $gw = 244
+        $gw = $groupW
         $curY = $gy + 34
         foreach ($gn in $gNodes) {
             $gn.x = $gx + 14
             $gn.y = $curY
-            $gn.w = $gw - 28
+            $gn.w = $nodeW
             $gn.h = 46
             $curY += 56
         }
@@ -2878,22 +2903,27 @@ function New-AvdDiagramViewGraph {
         $ny = $colMaxY[$n.col]
         $n.x = $nx
         $n.y = $ny
-        $n.w = if ($n.kind -in @('empty', 'overflow')) { 360 } else { 216 }
+        $n.w = if ($n.kind -in @('empty', 'overflow')) { 360 } else { $nodeW }
         $n.h = 54
-        $colMaxY[$n.col] = $ny + 72
+        $colMaxY[$n.col] = $ny + 84
     }
 
     $maxY = $headerH + 140
     foreach ($c in $colMaxY.Keys) {
         if ($colMaxY[$c] -gt $maxY) { $maxY = $colMaxY[$c] }
     }
-    $canvasW = [Math]::Max(920, $colXStart + (($maxCol + 1) * $colSpacing) + 36)
+    $maxRight = $colXStart + ($maxCol * $colSpacing) + $groupW
+    foreach ($n in $nodes) {
+        if (($n.x + $n.w) -gt $maxRight) { $maxRight = $n.x + $n.w }
+    }
+    $canvasW = [Math]::Max(960, $maxRight + 36)
     $canvasH = [Math]::Max(360, $maxY + $footerH)
 
     return [pscustomobject]@{
         id             = $ViewId
         title          = $title
         laneTitles     = $laneTitles
+        colSpacing     = [int]$colSpacing
         width          = [int]$canvasW
         height         = [int]$canvasH
         mode           = $Model.mode
@@ -3054,8 +3084,9 @@ function ConvertTo-AvdDiagramSvg {
         $xw.WriteEndElement()
 
         # Swimlane column titles
+        $colStep = if ($null -ne $View.PSObject.Properties['colSpacing'] -and [int]$View.colSpacing -gt 0) { [int]$View.colSpacing } else { 428 }
         for ($c = 0; $c -lt @($View.laneTitles).Count; $c++) {
-            $lx = 36 + ($c * 276)
+            $lx = 36 + ($c * $colStep)
             $xw.WriteStartElement('text')
             $xw.WriteAttributeString('x', "$lx")
             $xw.WriteAttributeString('y', '84')
@@ -3083,7 +3114,7 @@ function ConvertTo-AvdDiagramSvg {
             $xw.WriteEndElement()
 
             $gTitle = $g.title
-            if ($gTitle.Length -gt 38) { $gTitle = $gTitle.Substring(0, 35) + '...' }
+            if ($gTitle.Length -gt 42) { $gTitle = $gTitle.Substring(0, 39) + '...' }
             $xw.WriteStartElement('text')
             $xw.WriteAttributeString('x', "$($g.x + 10)")
             $xw.WriteAttributeString('y', "$($g.y + 20)")
@@ -3095,57 +3126,7 @@ function ConvertTo-AvdDiagramSvg {
             $xw.WriteEndElement()
         }
 
-        # Edges
-        foreach ($e in @($View.edges)) {
-            if (-not $nodeById.ContainsKey($e.source) -or -not $nodeById.ContainsKey($e.target)) { continue }
-            $sNode = $nodeById[$e.source]
-            $tNode = $nodeById[$e.target]
-            $x1 = $sNode.x + $sNode.w
-            $y1 = $sNode.y + [int]($sNode.h / 2)
-            $x2 = $tNode.x
-            $y2 = $tNode.y + [int]($tNode.h / 2)
-            if ($sNode.col -eq $tNode.col) {
-                $x1 = $sNode.x + [int]($sNode.w / 2)
-                $y1 = $sNode.y + $sNode.h
-                $x2 = $tNode.x + [int]($tNode.w / 2)
-                $y2 = $tNode.y
-            } elseif ($sNode.col -gt $tNode.col) {
-                $x1 = $sNode.x
-                $x2 = $tNode.x + $tNode.w
-            }
-            $eColor = if ($e.style -eq 'broken') { $tokens['bad'] } elseif ($e.style -eq 'remote') { $tokens['muted'] } else { $tokens['muted'] }
-            $eDash = if ($e.style -eq 'broken') { '5 3' } elseif ($e.style -eq 'remote') { '2 3' } else { '' }
-            $eMarker = if ($e.style -eq 'broken') { 'url(#arrow-broken)' } elseif ($e.style -eq 'remote') { 'url(#arrow-remote)' } else { 'url(#arrow-normal)' }
-
-            $xw.WriteStartElement('line')
-            $xw.WriteAttributeString('x1', "$x1")
-            $xw.WriteAttributeString('y1', "$y1")
-            $xw.WriteAttributeString('x2', "$x2")
-            $xw.WriteAttributeString('y2', "$y2")
-            $xw.WriteAttributeString('stroke', $eColor)
-            $xw.WriteAttributeString('stroke-width', '1.5')
-            if ($eDash) { $xw.WriteAttributeString('stroke-dasharray', $eDash) }
-            $xw.WriteAttributeString('marker-end', $eMarker)
-            $xw.WriteEndElement()
-
-            if ($e.label) {
-                $mx = [int](($x1 + $x2) / 2)
-                $my = [int](($y1 + $y2) / 2) - 4
-                $eLbl = $e.label
-                if ($eLbl.Length -gt 28) { $eLbl = $eLbl.Substring(0, 25) + '...' }
-                $xw.WriteStartElement('text')
-                $xw.WriteAttributeString('x', "$mx")
-                $xw.WriteAttributeString('y', "$my")
-                $xw.WriteAttributeString('font-family', $fontStack)
-                $xw.WriteAttributeString('font-size', '11')
-                $xw.WriteAttributeString('text-anchor', 'middle')
-                $xw.WriteAttributeString('fill', $eColor)
-                $xw.WriteString((ConvertTo-XmlSafeText $eLbl))
-                $xw.WriteEndElement()
-            }
-        }
-
-        # Nodes
+        # Nodes (rendered beneath edge lines and pill labels so labels are never occluded)
         foreach ($n in @($View.nodes)) {
             $nFill = $tokens['surface']
             $nStroke = $tokens['line-strong']
@@ -3181,7 +3162,7 @@ function ConvertTo-AvdDiagramSvg {
             }
 
             $lbl = $n.label
-            $maxLblLen = if ($n.kind -in @('empty', 'overflow')) { 52 } else { 26 }
+            $maxLblLen = if ($n.kind -in @('empty', 'overflow')) { 52 } else { 29 }
             if ($lbl.Length -gt $maxLblLen) { $lbl = $lbl.Substring(0, $maxLblLen - 3) + '...' }
             $xw.WriteStartElement('text')
             $xw.WriteAttributeString('x', '30')
@@ -3195,7 +3176,7 @@ function ConvertTo-AvdDiagramSvg {
 
             if ($n.subLabel) {
                 $sLbl = $n.subLabel
-                $maxSubLen = if ($n.kind -in @('empty', 'overflow')) { 56 } else { 31 }
+                $maxSubLen = if ($n.kind -in @('empty', 'overflow')) { 56 } else { 34 }
                 if ($sLbl.Length -gt $maxSubLen) { $sLbl = $sLbl.Substring(0, $maxSubLen - 3) + '...' }
                 $xw.WriteStartElement('text')
                 $xw.WriteAttributeString('x', '30')
@@ -3207,6 +3188,152 @@ function ConvertTo-AvdDiagramSvg {
                 $xw.WriteEndElement()
             }
             $xw.WriteEndElement() # g node
+        }
+
+        # Edge lines/paths (collect pill labels for dedicated top layer)
+        $edgePills = New-Object 'System.Collections.Generic.List[object]'
+        $placedPills = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($e in @($View.edges)) {
+            if (-not $nodeById.ContainsKey($e.source) -or -not $nodeById.ContainsKey($e.target)) { continue }
+            $sNode = $nodeById[$e.source]
+            $tNode = $nodeById[$e.target]
+            $eColor = if ($e.style -eq 'broken') { $tokens['bad'] } elseif ($e.style -eq 'remote') { $tokens['muted'] } else { $tokens['muted'] }
+            $eDash = if ($e.style -eq 'broken') { '5 3' } elseif ($e.style -eq 'remote') { '2 3' } else { '' }
+            $eMarker = if ($e.style -eq 'broken') { 'url(#arrow-broken)' } elseif ($e.style -eq 'remote') { 'url(#arrow-remote)' } else { 'url(#arrow-normal)' }
+
+            $labelX = 0
+            $labelY = 0
+            if ($sNode.col -eq $tNode.col) {
+                $minY = [Math]::Min($sNode.y, $tNode.y)
+                $maxSpanY = [Math]::Max($sNode.y, $tNode.y)
+                $hasIntermediate = $false
+                foreach ($other in @($View.nodes)) {
+                    if ($other.id -eq $sNode.id -or $other.id -eq $tNode.id) { continue }
+                    if ($other.col -eq $sNode.col -and $other.y -gt $minY -and $other.y -lt $maxSpanY) {
+                        $hasIntermediate = $true
+                        break
+                    }
+                }
+                if ($hasIntermediate) {
+                    $sx = $sNode.x + $sNode.w
+                    $sy = $sNode.y + [int]($sNode.h / 2)
+                    $tx = $tNode.x + $tNode.w
+                    $ty = $tNode.y + [int]($tNode.h / 2)
+                    $gx = [Math]::Max($sx, $tx) + 20
+                    $xw.WriteStartElement('path')
+                    $xw.WriteAttributeString('d', "M $sx $sy L $gx $sy L $gx $ty L $tx $ty")
+                    $xw.WriteAttributeString('fill', 'none')
+                    $xw.WriteAttributeString('stroke', $eColor)
+                    $xw.WriteAttributeString('stroke-width', '1.5')
+                    if ($eDash) { $xw.WriteAttributeString('stroke-dasharray', $eDash) }
+                    $xw.WriteAttributeString('marker-end', $eMarker)
+                    $xw.WriteEndElement()
+                    $labelX = $gx
+                    $labelY = [int](($sy + $ty) / 2)
+                } else {
+                    $x1 = $sNode.x + [int]($sNode.w / 2)
+                    $x2 = $tNode.x + [int]($tNode.w / 2)
+                    if ($sNode.y -lt $tNode.y) {
+                        $y1 = $sNode.y + $sNode.h
+                        $y2 = $tNode.y
+                    } else {
+                        $y1 = $sNode.y
+                        $y2 = $tNode.y + $tNode.h
+                    }
+                    $xw.WriteStartElement('line')
+                    $xw.WriteAttributeString('x1', "$x1")
+                    $xw.WriteAttributeString('y1', "$y1")
+                    $xw.WriteAttributeString('x2', "$x2")
+                    $xw.WriteAttributeString('y2', "$y2")
+                    $xw.WriteAttributeString('stroke', $eColor)
+                    $xw.WriteAttributeString('stroke-width', '1.5')
+                    if ($eDash) { $xw.WriteAttributeString('stroke-dasharray', $eDash) }
+                    $xw.WriteAttributeString('marker-end', $eMarker)
+                    $xw.WriteEndElement()
+                    $labelX = $x1
+                    $labelY = [int](($y1 + $y2) / 2)
+                }
+            } else {
+                $x1 = $sNode.x + $sNode.w
+                $y1 = $sNode.y + [int]($sNode.h / 2)
+                $x2 = $tNode.x
+                $y2 = $tNode.y + [int]($tNode.h / 2)
+                if ($sNode.col -gt $tNode.col) {
+                    $x1 = $sNode.x
+                    $x2 = $tNode.x + $tNode.w
+                }
+                $xw.WriteStartElement('line')
+                $xw.WriteAttributeString('x1', "$x1")
+                $xw.WriteAttributeString('y1', "$y1")
+                $xw.WriteAttributeString('x2', "$x2")
+                $xw.WriteAttributeString('y2', "$y2")
+                $xw.WriteAttributeString('stroke', $eColor)
+                $xw.WriteAttributeString('stroke-width', '1.5')
+                if ($eDash) { $xw.WriteAttributeString('stroke-dasharray', $eDash) }
+                $xw.WriteAttributeString('marker-end', $eMarker)
+                $xw.WriteEndElement()
+                $labelX = [int](($x1 + $x2) / 2)
+                $labelY = [int](($y1 + $y2) / 2)
+            }
+
+            if ($e.label) {
+                $eLbl = $e.label
+                if ($eLbl.Length -gt 34) { $eLbl = $eLbl.Substring(0, 31) + '...' }
+                $lx = $labelX
+                $ly = $labelY
+                for ($shiftTry = 0; $shiftTry -lt 4; $shiftTry++) {
+                    $collides = $false
+                    foreach ($pp in $placedPills) {
+                        if ([Math]::Abs($pp.x - $lx) -lt 80 -and [Math]::Abs($pp.y - $ly) -lt 20) {
+                            $collides = $true
+                            break
+                        }
+                    }
+                    if (-not $collides) { break }
+                    $ly += 22
+                }
+                $pillFill = if ($e.style -eq 'broken') { $tokens['bad-soft'] } else { $tokens['surface'] }
+                $pillStroke = if ($e.style -eq 'broken') { $tokens['bad'] } else { $tokens['line'] }
+                $pillEntry = [pscustomobject]@{
+                    x      = $lx
+                    y      = $ly
+                    text   = $eLbl
+                    color  = $eColor
+                    bg     = $pillFill
+                    stroke = $pillStroke
+                }
+                $placedPills.Add($pillEntry)
+                $edgePills.Add($pillEntry)
+            }
+        }
+
+        # Edge label pills (dedicated top layer, after all nodes and edge lines)
+        foreach ($pill in $edgePills) {
+            $pillW = [Math]::Max(44, [int]([Math]::Ceiling($pill.text.Length * 6.0)) + 14)
+            $pillH = 18
+            $pillX = [int]($pill.x - ($pillW / 2))
+            $pillY = [int]($pill.y - ($pillH / 2))
+            $xw.WriteStartElement('rect')
+            $xw.WriteAttributeString('x', "$pillX")
+            $xw.WriteAttributeString('y', "$pillY")
+            $xw.WriteAttributeString('width', "$pillW")
+            $xw.WriteAttributeString('height', "$pillH")
+            $xw.WriteAttributeString('rx', '9')
+            $xw.WriteAttributeString('fill', $pill.bg)
+            $xw.WriteAttributeString('stroke', $pill.stroke)
+            $xw.WriteAttributeString('stroke-width', '1')
+            $xw.WriteEndElement()
+
+            $xw.WriteStartElement('text')
+            $xw.WriteAttributeString('x', "$($pill.x)")
+            $xw.WriteAttributeString('y', "$($pill.y + 4)")
+            $xw.WriteAttributeString('font-family', $fontStack)
+            $xw.WriteAttributeString('font-size', '10')
+            $xw.WriteAttributeString('font-weight', '600')
+            $xw.WriteAttributeString('text-anchor', 'middle')
+            $xw.WriteAttributeString('fill', $pill.color)
+            $xw.WriteString((ConvertTo-XmlSafeText $pill.text))
+            $xw.WriteEndElement()
         }
 
         # Footer legend + readonly disclaimer notice + UTC timestamp

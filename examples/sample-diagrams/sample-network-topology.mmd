@@ -7,7 +7,7 @@ flowchart LR
   vnet_1["vnet-contoso-avd - Spoke /16"]:::spoke
   vnet_1_sn_0["snet-avd-hosts - /24 NSG UDR- FW AVD hp-contoso-pooled"]:::resource
   vnet_1_sn_1["snet-private-endpoints - /24 PE"]:::resource
-  vnet_0 -->|"Reciprocal (UseRemoteGw mismatch)"| vnet_1
+  vnet_0 -->|"Peered (GW Transit)"| vnet_1
   lgw_0 -->|"IPsec (Connected)"| vnet_0
   classDef resource fill:#ffffff,stroke:#b8c3c5,color:#0f1c1e,stroke-width:1px
   classDef hub fill:#e1f2ef,stroke:#0b7a6e,color:#0f1c1e,stroke-width:1.5px
