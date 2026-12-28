@@ -4,10 +4,28 @@ All notable changes, in the format of [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## [1.7.0] - 2026-12-28
+
 ### Added
 
-- Offline AVD As-Built documentation report engine (`Export-AvdAsBuiltReport.ps1`, `lib/AvdAsBuilt.psm1`, `lib/AvdDocx.psm1`, `lib/report/as-built.css`) generating Markdown (`as-built.md`), strict zero-JS offline HTML (`as-built.html`), and pure-PowerShell OOXML Word (`as-built.docx`) with fail-closed secret scrubbing, streaming ZIP/SVG containment, and zero external modules (`docs/as-built-report-spec.md`).
-- Collector integration (`avd_current_state_collector.ps1 -AsBuilt` invoked after `manifest.json` and ZIP creation with single non-duplicate output placement and fail-loud exit, plus `$script:CollectorVersion` provenance), unified front-door dispatch (`avd_current_state.ps1 -Routine asbuilt`), deterministic synthetic sample preview (`examples/sample-as-built.html` with automated leak scan), reference doc (`docs/reference/Export-AvdAsBuiltReport.md`), and threat-model coverage (`docs/threat-model.md`).
+- Offline AVD As-Built documentation report engine (`Export-AvdAsBuiltReport.ps1`, `lib/AvdAsBuilt.psm1`, `lib/AvdDocx.psm1`, `lib/report/as-built.css`) generating Markdown (`as-built.md`), strict zero-JS offline HTML (`as-built.html`), and pure-PowerShell OOXML Word (`as-built.docx`) with fail-closed secret scrubbing, streaming ZIP/SVG containment, and zero external modules (`docs/as-built-report-spec.md`) (#210, #213).
+- Collector integration (`avd_current_state_collector.ps1 -AsBuilt` invoked after `manifest.json` and ZIP creation with single non-duplicate output placement and fail-loud exit, plus `$script:CollectorVersion` provenance), unified front-door dispatch (`avd_current_state.ps1 -Routine asbuilt`), deterministic synthetic sample preview (`examples/sample-as-built.html` with automated leak scan), reference doc (`docs/reference/Export-AvdAsBuiltReport.md`), and threat-model coverage (`docs/threat-model.md`) (#210, #213).
+- Phase 2 offline multi-view architecture diagrams (`Export-AvdDiagram.ps1`, `lib/AvdDiagram.psm1`, shared C11 pseudonymization in `lib/AvdPseudonym.psm1`), Word DrawingML `asvg:svgBlip` with pure-PowerShell PNG fallback (`lib/AvdDocx.psm1`), auto-diagram embedding in `Export-AvdAsBuiltReport.ps1`, and deterministic diagram samples (`examples/sample-diagrams/`) (#217, #218).
+- Wave 2A Azure Local and AVD Hybrid support (ADR 0069): 4-way `hostPlacement` in C11/C20 facts (`avd_current_state_facts.ps1`), `standing: guarded` RBAC collector helper (`avd_current_state_collector.ps1`), six hybrid validator checks (`avd_deployment_validator.ps1`), Arc compute classification (`lib/AvdAnyEstate.psm1`), and hybrid status surface (`site/status/status.js`) (#220).
+- Built-in AVD Azure Policy name capture in collector/facts and coverage checks in `avd_deployment_validator.ps1` (`tests/AvdPolicyBuiltIns.Tests.ps1`) (#222).
+- Portal and status UI coverage for ADR 0061 design scopes and ADR 0067 governance surfaces (`site/portal/`, `site/status/`, `tests/portal/adr0061-ui.test.mjs`) (#212).
+- Guidance triad, `changeImpact` badge, and `disables` callouts in the interrogation UI (`site/interrogate/`) (#215).
+
+### Changed
+
+- Re-pinned vendored `assess/` and `contracts/` bundles to `avd-assess@v5.8.0` (commit `10ac7885`, interrogation pack v1.1.0) (#215, #216).
+- Adopted vendored `site/assets/disclaimer.json` `readonly` notice profile across static pages, reports, docs, and samples with `scripts/sync-disclaimer.mjs` and `hygiene.yml` enforcement (#214).
+- Documented `Invoke-ScriptAnalyzer` single-string `-Path` usage in `AGENTS.md` (#219) and added retry/advisory handling to `lz-parameters` checks in `.github/workflows/test.yml` (#221).
+
+### Fixed
+
+- Packaged `Export-AvdAsBuiltReport.ps1` in `scripts/Build-AvdToolkitRelease.ps1` and fixed a Windows PowerShell 5.1 single-subnet `StrictMode` edge case in `lib/AvdAnyEstate.psm1` (#213).
+- Widened diagram channels, rendered edge labels as top-layer pills, and fixed gateway transit and management group ordering in `lib/AvdDiagram.psm1` (#218).
 
 ## [1.4.0] - 2026-12-23
 
