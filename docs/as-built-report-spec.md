@@ -2,7 +2,7 @@
 
 > Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.
 
-Status: Phase 1 implemented, 2026-12-27. Phase 2 integration pending (PR 2). No Azure, no spend.
+Status: v1 implemented and merged (#210, #211), 2026-12-27. Phase 2 diagram engine tracked in docs/diagram-spec.md. No Azure, no spend.
 
 `avd-current-state` already collects five control planes (`azure`, `entra`, `intune`, `m365`, `power-platform`), 80 Azure Resource Graph resource types, 15 REST sub-reads, brownfield overlay signatures, and rebuild evidence (`rebuild/resources/`, `rebuild/rest/`, `rebuild/rebuild-map.json`, `rebuild/blueprint.json`). Today, however, `summary.md` and `summary.html` print only top-level counts and generic bullets, directing operators back to raw CSV and JSON files.
 

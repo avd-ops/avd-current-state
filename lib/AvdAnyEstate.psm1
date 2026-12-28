@@ -189,7 +189,8 @@ function Get-AvdConnectivityTopology {
     $prefixes = @(Get-RebuildValue $Vnet 'properties.addressSpace.addressPrefixes' @() | Where-Object { $_ })
     $dnsServers = @(Get-RebuildValue $Vnet 'properties.dhcpOptions.dnsServers' @() | Where-Object { $_ })
     $peerings = @(Get-RebuildValue $Vnet 'properties.virtualNetworkPeerings' @())
-    $subnets = if (@($HostSubnets).Count -gt 0) { @($HostSubnets) } else { @(Get-RebuildValue $Vnet 'properties.subnets' @()) }
+    $rawSubnets = if (@($HostSubnets).Count -gt 0) { $HostSubnets } else { Get-RebuildValue $Vnet 'properties.subnets' @() }
+    $subnets = @($rawSubnets | Where-Object { $null -ne $_ })
 
     $natCount = @($subnets | Where-Object { $null -ne (Get-RebuildValue $_ 'properties.natGateway.id') }).Count
     $rtIds = @($subnets | ForEach-Object { "$(Get-RebuildValue $_ 'properties.routeTable.id' '')".ToLowerInvariant() } | Where-Object { $_ })

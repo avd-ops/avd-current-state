@@ -440,8 +440,12 @@ Describe 'Synthetic profile tree, junction/reparse guard and bundle zip generati
     $staged.SignedCandidates | Should -BeGreaterThan 10
     Test-Path -LiteralPath (Join-Path $stageDir 'avd_current_state_collector.ps1') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'avd_current_state_local.ps1') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'Export-AvdAsBuiltReport.ps1') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'lib/AvdAsBuilt.psm1') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'lib/AvdDocx.psm1') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'lib/AvdReport.psm1') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'examples/sample-summary.html') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'examples/sample-as-built.html') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'site/assets/avd-ops.css') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'LICENSE') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'tests') | Should -BeFalse
