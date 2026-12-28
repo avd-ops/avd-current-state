@@ -37,6 +37,51 @@
     Linux, with Az.Accounts. Uses ARM and Graph REST through Invoke-AzRestMethod, so the one Az sign-in
     covers both.
 
+.PARAMETER Mode
+    Operation mode: Initialize, Test (default), or Remove.
+
+.PARAMETER Repo
+    Private repositories (owner/name) whose workflows may sign in as the reader.
+
+.PARAMETER Environment
+    GitHub Environment name the workflow runs in (default: avd-reader).
+
+.PARAMETER RepoId
+    GitHub numeric repository ID when a private repo cannot be queried without sign-in (single -Repo only).
+
+.PARAMETER OwnerId
+    GitHub numeric owner ID paired with -RepoId (single -Repo only).
+
+.PARAMETER Subscription
+    Subscription names or IDs for Reader scope. With -ResourceGroup, the single subscription containing those groups.
+
+.PARAMETER ResourceGroup
+    Resource group names for Reader scope instead of the full subscription (requires exactly one -Subscription).
+
+.PARAMETER LogAnalyticsWorkspace
+    Optional Log Analytics workspace resource IDs for Log Analytics Reader.
+
+.PARAMETER Cost
+    Opt-in switch to grant Cost Management Reader on the target subscriptions.
+
+.PARAMETER DesktopVirtualizationReader
+    Opt-in switch to grant Desktop Virtualization Reader on the target subscriptions or resource groups.
+
+.PARAMETER EmitMcpConfig
+    Optional path to write a read-only, zero-secret .mcp.json configuration for local operator MCP investigation.
+
+.PARAMETER IncludeAzCliMcp
+    When used with -EmitMcpConfig, also include Azure/azure-api-mcp (--readonly) alongside microsoft/mcp.
+
+.PARAMETER OutputContainer
+    Optional blob container resource ID for run output (Storage Blob Data Contributor scoped to that container only).
+
+.PARAMETER AppName
+    Entra ID application display name (default: avd-ops-reader).
+
+.PARAMETER ClientId
+    Reader application client ID. Defaults to $env:AVD_READER_CLIENT_ID; used to look up the app deterministically.
+
 .EXAMPLE
     ./avd_ops_reader.ps1 -Mode Initialize -Repo contoso/avd-runs -Subscription 'AVD Production'
 

@@ -1,5 +1,6 @@
 #requires -Version 5.1
 # Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft.
+
 <#
 .SYNOPSIS
     Read-only AVD Insights / Log Analytics KQL exporter that emits a pseudonymous Contract C27
@@ -12,6 +13,37 @@
     contracts/measured-usage.schema.json, and writes the Contract C27 JSON document.
     Strictly read-only; never writes or modifies any Azure resource and never exports user, machine,
     domain, IP, or subscription names or IDs.
+
+.PARAMETER OutputPath
+    Optional output path to write the Contract C27 JSON document.
+.PARAMETER InputPath
+    Optional directory containing exported AVD Insights telemetry JSON files (aliases: PackagePath, Directory).
+.PARAMETER Connections
+    Optional in-memory WVDConnections row array.
+.PARAMETER NetworkData
+    Optional in-memory WVDConnectionNetworkData row array.
+.PARAMETER Perf
+    Optional in-memory Perf row array.
+.PARAMETER Checkpoints
+    Optional in-memory WVDCheckpoints row array.
+.PARAMETER EstateId
+    Pseudonymous estate identifier matching ^est-[0-9a-f]{8}$ (default: est-3fa2c1d0).
+.PARAMETER SourcePoolId
+    Pseudonymous source host pool identifier matching ^(hp|src)-[0-9a-f]{8}$ (default: hp-89ab12cd).
+.PARAMETER Region
+    Lowercase Azure region name (default: eastus2).
+.PARAMETER LookbackDays
+    Telemetry lookback window in days (7-90, default: 21).
+.PARAMETER WorkspaceId
+    Optional Log Analytics workspace ID when querying live Azure Monitor telemetry.
+.PARAMETER SyntheticMode
+    Generate synthetic offline telemetry instead of reading files or querying Azure.
+.PARAMETER GpuRequired
+    Flag indicating the measured workload group requires GPU-capable session hosts.
+.PARAMETER VmSizes
+    Optional array of observed or candidate VM sizes.
+.PARAMETER PassThru
+    Return the generated Contract C27 document object in addition to writing -OutputPath.
 #>
 [CmdletBinding()]
 param(

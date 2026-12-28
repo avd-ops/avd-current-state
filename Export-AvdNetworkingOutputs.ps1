@@ -1,5 +1,6 @@
 # Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft.
 #requires -Version 5.1
+
 <#
 .SYNOPSIS
 Exports C31 (avd-networking-outputs/v1) from an avd-current-state collector package or Resource Graph rows.
@@ -7,6 +8,27 @@ Exports C31 (avd-networking-outputs/v1) from an avd-current-state collector pack
 .DESCRIPTION
 Reads rebuild/resources/*.json from a collector package (or -Rows directly for offline tests) and emits
 a redacted C31 avd-networking-outputs/v1 document for Azure Firewall, 3rd-party NVA, VPN, and ExpressRoute hubs.
+
+.PARAMETER PackagePath
+Path to an existing collector package directory containing rebuild/resources/*.json.
+
+.PARAMETER Rows
+In-memory Resource Graph resource row array for offline evaluation.
+
+.PARAMETER HubVnetResourceId
+Optional hub VNet resource ID used to scope networking output extraction.
+
+.PARAMETER Cloud
+Target Azure cloud: commercial (default) or usgov.
+
+.PARAMETER Environment
+Environment label: dev, test, or prod (default).
+
+.PARAMETER Profile
+Deployment profile label: lab or enterprise (default).
+
+.PARAMETER OutputPath
+Optional output path where the redacted C31 JSON document is written.
 #>
 [CmdletBinding()]
 param(

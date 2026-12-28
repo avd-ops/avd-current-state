@@ -37,6 +37,36 @@
 
     Read-only community tool, provided as is without warranty (MIT License, see LICENSE); not affiliated with the author's employer or Microsoft.
 
+.PARAMETER Location
+    Target Azure region for the resource group and, with -Hosting Storage, the storage account.
+
+.PARAMETER Hosting
+    Hosting target: StaticWebApp (default, Free plan) or Storage (static website).
+
+.PARAMETER StaticWebAppLocation
+    Optional Static Web Apps region (centralus, eastus2, westus2, westeurope, or eastasia).
+
+.PARAMETER ResourceGroupName
+    Resource group name to create or remove (default: rg-avd-assessment-portal).
+
+.PARAMETER RequireSignIn
+    StaticWebApp only: restricts access to users invited to the operator role and invites the signed-in caller.
+
+.PARAMETER RepoUrl
+    Git repository URL embedded in portal-config.js for generated commands. Defaults to this checkout's origin.
+
+.PARAMETER Ref
+    Git tag or commit SHA embedded in portal-config.js for generated commands. Defaults to this checkout's commit.
+
+.PARAMETER Subscription
+    Optional subscription name or ID. Defaults to the current Az context subscription.
+
+.PARAMETER OutZip
+    Optional path to write a sanitized offline/self-host ZIP archive with default portal-config.js and matching SRI.
+
+.PARAMETER Remove
+    Removes the resource group created by this script (verified by the purpose=avd-assessment-portal tag).
+
 .EXAMPLE
     ./avd_portal_publish.ps1 -Location eastus2
 
