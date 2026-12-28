@@ -348,3 +348,21 @@ Describe 'Committed synthetic sample reports (Phase 1.4)' {
   }
 }
 
+Describe 'As-Built shell helpers and legacy CSS isolation' {
+  It 'exports ConvertTo-AvdcsEscaped with opt-in -EscapeSingleQuote preserving default 4-char behavior' {
+    ConvertTo-AvdcsEscaped -Text "a<b>c&d`"e'f" | Should -Be "a&lt;b&gt;c&amp;d&quot;e'f"
+    ConvertTo-AvdcsEscaped -Text "a<b>c&d`"e'f" -EscapeSingleQuote | Should -Be 'a&lt;b&gt;c&amp;d&quot;e&#39;f'
+  }
+
+  It 'keeps legacy Asset.Css free of As-Built selectors so existing HTML stays byte-identical' {
+    $script:asset.Css | Should -Not -Match '\.ab-layout|\.ab-toc|details\.ab-sec'
+    $abCss = Get-AvdcsAsBuiltCss -Root $script:root
+    $abCss | Should -Match '\.ab-layout'
+    $abCss | Should -Match '\.ab-toc'
+    $shell = ConvertTo-AvdcsAsBuiltShellHtml -Title 'Test As-Built' -Kind 'As-Built' -Asset $script:asset -TocHtml '<nav class="ab-toc"></nav>' -BodyHtml '<p>ok</p>' -ExtraCss $abCss
+    $shell | Should -Not -Match '<script'
+    $shell | Should -Match ([regex]::Escape("content=""default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"""))
+    $shell | Should -Match '\.ab-layout'
+  }
+}
+

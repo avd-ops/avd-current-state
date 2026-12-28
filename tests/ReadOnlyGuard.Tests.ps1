@@ -23,6 +23,7 @@ Describe 'PowerShell AST read-only guard' {
       'avd_current_state_drift.ps1',
       'avd_deployment_validator.ps1',
       'Compare-AvdAssessment.ps1',
+      'Export-AvdAsBuiltReport.ps1',
       'Export-AvdBenchmarkEvidence.ps1',
       'Export-AvdInsightsUsage.ps1',
       'Test-AvdPlantedDrift.ps1'
@@ -120,6 +121,35 @@ Describe 'PowerShell AST read-only guard' {
     $found.Count | Should -Be 12
     ($found -join "`n") | Should -Match 'line 1: write cmdlet Remove-AzResourceGroup'
     ($found -join "`n") | Should -Match 'line 6: .*method the test can.t read'
+  }
+}
+
+Describe 'Offline execution and no-network AST guards on As-Built files' {
+  It 'bans dynamic execution, process spawning, and network APIs across Export-AvdAsBuiltReport.ps1, lib/AvdAsBuilt.psm1, and lib/AvdDocx.psm1' {
+    $asBuiltFiles = @(
+      (Join-Path $script:root 'Export-AvdAsBuiltReport.ps1'),
+      (Join-Path $script:root 'lib/AvdAsBuilt.psm1'),
+      (Join-Path $script:root 'lib/AvdDocx.psm1')
+    )
+    $bannedCmds = @('Invoke-Expression', 'iex', 'Start-Process', 'Start-BitsTransfer', 'Invoke-WebRequest', 'Invoke-RestMethod', 'Invoke-AzRestMethod', 'iwr', 'curl', 'wget')
+    foreach ($fp in $asBuiltFiles) {
+      $tokens = $null
+      $errors = $null
+      $ast = [System.Management.Automation.Language.Parser]::ParseFile($fp, [ref]$tokens, [ref]$errors)
+      @($errors).Count | Should -Be 0 -Because (Split-Path $fp -Leaf)
+      foreach ($cmd in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+        $name = $cmd.GetCommandName()
+        if ($name) {
+          ($bannedCmds -contains $name) | Should -BeFalse -Because "$(Split-Path $fp -Leaf) line $($cmd.Extent.StartLineNumber): $name"
+        }
+      }
+      foreach ($im in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
+        if ($im.Member.Extent.Text -eq 'Create' -and $im.Expression.Extent.Text -match '(?i)scriptblock') {
+          throw "$(Split-Path $fp -Leaf) line $($im.Extent.StartLineNumber): forbidden [scriptblock]::Create"
+        }
+      }
+      $ast.Extent.Text | Should -Not -Match '(?i)\b(System\.Net|HttpClient|WebClient)\b' -Because (Split-Path $fp -Leaf)
+    }
   }
 }
 
