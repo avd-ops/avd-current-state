@@ -9,8 +9,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   return {
-    "method": 12,
-    "assessCommit": "6dfdd6e1961bdd484f3fb4a279f1581468ff5150",
+    "method": 13,
+    "assessCommit": "d3b8f4d09233202ae6581c5f47e31b4f138db6ef",
     "landingZoneCommit": "ae6e80b574cccde570d0053d4c62b519d31052a8",
     "checks": {
       "asm-personal-start-vm-on-connect": {
@@ -1162,6 +1162,95 @@
           "kind": "manual",
           "plane": "azure",
           "code": "process"
+        }
+      },
+      "asm-hybrid-no-mixed-pool": {
+        "title": "Host pools do not mix Azure, Azure Local, and AVD Hybrid session hosts",
+        "plane": "azure",
+        "pillar": "operations",
+        "severity": "high",
+        "claims": [
+          "ref:avd-azure-local#no-mixed-pools",
+          "ref:avd-hybrid-overview#arc-enabled-hosts"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
+        }
+      },
+      "asm-hybrid-hostpool-identity-reader": {
+        "title": "Host pool managed identity holds Reader on Arc session host resource groups",
+        "plane": "azure",
+        "pillar": "security",
+        "severity": "high",
+        "claims": [
+          "ref:avd-hybrid-deploy#hostpool-identity-reader"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
+        }
+      },
+      "asm-hybrid-arc-extension-healthy": {
+        "title": "Arc-backed session hosts have connected agents and healthy AVD CloudDeviceExtension",
+        "plane": "azure",
+        "pillar": "operations",
+        "severity": "high",
+        "claims": [
+          "ref:avd-hybrid-deploy#cloud-device-extension",
+          "ref:arc-servers-overview#azure-resource-projection"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
+        }
+      },
+      "asm-hybrid-no-native-autoscale": {
+        "title": "AVD Hybrid host pools keep Azure autoscale and Start VM on Connect disabled",
+        "plane": "azure",
+        "pillar": "operations",
+        "severity": "medium",
+        "claims": [
+          "ref:avd-hybrid-overview#no-platform-lifecycle"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
+        }
+      },
+      "asm-hybrid-supported-os": {
+        "title": "AVD Hybrid host pools run supported OS and directory join combinations",
+        "plane": "azure",
+        "pillar": "operations",
+        "severity": "high",
+        "claims": [
+          "ref:avd-hybrid-overview#supported-os",
+          "ref:avd-hybrid-overview#no-client-multisession",
+          "ref:avd-hybrid-deploy#join-types-by-os"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "rebuild-hosts"
+        }
+      },
+      "asm-azure-local-cluster-readiness": {
+        "title": "Azure Local clusters are registered at 23H2+ with custom locations configured",
+        "plane": "azure",
+        "pillar": "reliability",
+        "severity": "high",
+        "claims": [
+          "ref:avd-azure-local#multisession-and-shortpath",
+          "ref:azure-local-releases#23h2-eos-april-2026"
+        ],
+        "remediation": {
+          "kind": "manual",
+          "plane": "azure",
+          "code": "outside-landing-zone"
         }
       }
     }

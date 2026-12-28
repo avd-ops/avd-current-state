@@ -1,7 +1,7 @@
 {
   "description": "Python-generated golden conformance transcripts for cross-runtime Python-to-JS drift protection (SPEC.md section 2.9).",
   "generatorScript": "tools/interrogate.py",
-  "packSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
+  "packSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
   "transcripts": [
     {
       "id": "t1-clean-sat-c11-preload",
@@ -80,8 +80,8 @@
       "expectedBundle": {
         "schema": "avd-interrogation-bundle/v2",
         "status": "aligned",
-        "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
-        "designFingerprint": "sha256:63d89d9ac1d44da981a5b294dbf1b8e7bfc97bdecaad13c1640a6a7b26a4848f",
+        "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
+        "designFingerprint": "sha256:f1b5ddafc3af016dd6efbc8ea85d794ffb5e5557e98f9df5e302e30cd0ba2d80",
         "hasSuppressedSmallCohorts": false,
         "cohorts": [
           {
@@ -105,6 +105,14 @@
             "field": "est.availabilityClass",
             "value": "standard-business",
             "source": "human",
+            "confirmed": true,
+            "citedRules": []
+          },
+          {
+            "cohortId": "hp-0a1b2c3d",
+            "field": "est.cloud",
+            "value": "commercial",
+            "source": "observed-c11",
             "confirmed": true,
             "citedRules": []
           },
@@ -285,8 +293,8 @@
         "sampleBand": "100+",
         "hasSuppressedSmallCohorts": false,
         "interrogation": {
-          "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
-          "designFingerprint": "sha256:63d89d9ac1d44da981a5b294dbf1b8e7bfc97bdecaad13c1640a6a7b26a4848f",
+          "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
+          "designFingerprint": "sha256:f1b5ddafc3af016dd6efbc8ea85d794ffb5e5557e98f9df5e302e30cd0ba2d80",
           "status": "aligned",
           "costGuardOutcome": "non-positive"
         }
@@ -379,8 +387,8 @@
       "expectedBundle": {
         "schema": "avd-interrogation-bundle/v2",
         "status": "aligned",
-        "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
-        "designFingerprint": "sha256:87492239d4c28e9656b45e0804d3170572e6f77fa79bfd31cd52a9750b984fbd",
+        "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
+        "designFingerprint": "sha256:fd01c25f13a94bff12790a205670b99824faa0be0ddb999fd84594894ec52747",
         "hasSuppressedSmallCohorts": false,
         "cohorts": [
           {
@@ -403,14 +411,6 @@
             "cohortId": "hp-0a1b2c3d",
             "field": "est.availabilityClass",
             "value": "standard-business",
-            "source": "human",
-            "confirmed": true,
-            "citedRules": []
-          },
-          {
-            "cohortId": "hp-0a1b2c3d",
-            "field": "hp.connectivity",
-            "value": "connected",
             "source": "human",
             "confirmed": true,
             "citedRules": []
@@ -589,8 +589,8 @@
       "expectedBundle": {
         "schema": "avd-interrogation-bundle/v2",
         "status": "aligned-with-blockers",
-        "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
-        "designFingerprint": "sha256:f5561bb610df32ffc30d290f706abc97d10030019f1e552a0e60335d7d288c99",
+        "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
+        "designFingerprint": "sha256:8e0b650ed7d0e34f58d960ee8598f9e016e50e7ff5c27f6c25b709c9b0c8b312",
         "hasSuppressedSmallCohorts": false,
         "cohorts": [
           {
@@ -613,14 +613,6 @@
             "cohortId": "hp-0a1b2c3d",
             "field": "est.availabilityClass",
             "value": "standard-business",
-            "source": "human",
-            "confirmed": true,
-            "citedRules": []
-          },
-          {
-            "cohortId": "hp-0a1b2c3d",
-            "field": "hp.connectivity",
-            "value": "connected",
             "source": "human",
             "confirmed": true,
             "citedRules": []
@@ -723,6 +715,7 @@
             "field": "est.identityLane",
             "epistemicState": "undecided",
             "citedRules": [
+              "avd-hybrid-server-entra-only",
               "entra-only-legacy-ad-auth"
             ]
           },
@@ -776,7 +769,7 @@
       "expectedBundle": {
         "schema": "avd-interrogation-bundle/v2",
         "status": "aligned",
-        "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
+        "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
         "designFingerprint": "sha256:3cd5aada1197f1855f1d13efe57f1a6e2345b3bef7bf0887e90c415a53ce1c2e",
         "hasSuppressedSmallCohorts": true,
         "cohorts": [],
@@ -811,7 +804,7 @@
         "cloud": "commercial",
         "hasSuppressedSmallCohorts": true,
         "interrogation": {
-          "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
+          "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
           "designFingerprint": "sha256:3cd5aada1197f1855f1d13efe57f1a6e2345b3bef7bf0887e90c415a53ce1c2e",
           "status": "aligned",
           "costGuardOutcome": "positive"
@@ -871,7 +864,7 @@
       "expectedMultiCohortBundle": {
         "schema": "avd-interrogation-bundle/v2",
         "status": "aligned",
-        "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
+        "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
         "designFingerprint": "sha256:6c13e1a92f7c856a53767f76ac059b05c4ad351cf3801931379b977a0c3417c7",
         "hasSuppressedSmallCohorts": true,
         "cohorts": [
@@ -1120,7 +1113,7 @@
       "expectedBundle": {
         "schema": "avd-interrogation-bundle/v2",
         "status": "aligned",
-        "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
+        "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
         "designFingerprint": "sha256:4671726a78a3821868ba1ed0f2ff03de2d17035535c251baa309eb41cde67e36",
         "hasSuppressedSmallCohorts": true,
         "cohorts": [
@@ -1211,7 +1204,7 @@
         "sampleBand": "100+",
         "hasSuppressedSmallCohorts": true,
         "interrogation": {
-          "ruleSetSha256": "sha256:1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
+          "ruleSetSha256": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
           "designFingerprint": "sha256:4671726a78a3821868ba1ed0f2ff03de2d17035535c251baa309eb41cde67e36",
           "status": "aligned",
           "costGuardOutcome": "non-positive"

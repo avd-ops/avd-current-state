@@ -6185,11 +6185,18 @@
         "facts": [
           "c11.hostPool.hostPlacement",
           "c11.hostPool.sessionHosts.azureLocalHosts",
-          "c11.hostPool.sessionHosts.arcConnected"
+          "c11.hostPool.sessionHosts.arcConnected",
+          "c11.azureLocal.clusters",
+          "c11.azureLocal.clustersRegistered23h2Plus",
+          "c11.azureLocal.customLocations"
         ],
         "intake": [
           "intake.residency",
           "intake.hostPlacement"
+        ],
+        "checks": [
+          "asm-hybrid-no-mixed-pool",
+          "asm-azure-local-cluster-readiness"
         ]
       },
       "baseline": {
@@ -6198,9 +6205,12 @@
           "ref:avd-hybrid-overview#arc-enabled-hosts",
           "ref:avd-azure-local#no-mixed-pools",
           "ref:avd-azure-local#multisession-and-shortpath",
+          "ref:avd-azure-local#usgov-preview-no-portal",
+          "ref:azure-local-releases#23h2-eos-april-2026",
+          "ref:arc-servers-overview#privatelinkscope-800-per-rg",
           "gap:hybrid-scope"
         ],
-        "says": "Keep Azure, AVD Hybrid and Azure Local session hosts in separate host pools; pick Azure Local when on-premises pools need Windows 10 or 11 Enterprise multi-session or Azure-managed host lifecycle, and AVD Hybrid when keeping existing hypervisors or dedicated physical servers."
+        "says": "Keep Azure, AVD Hybrid and Azure Local session hosts in separate host pools; pick Azure Local 23H2+ (preferring supported N-6 releases over 23H2 EOS April 2026) with custom locations when on-premises pools need Windows 10 or 11 Enterprise multi-session or Azure-managed host lifecycle, and AVD Hybrid when keeping existing hypervisors or dedicated physical servers."
       },
       "measure": "intake",
       "landingZone": []
@@ -6216,7 +6226,12 @@
         "facts": [
           "c11.hostPool.type",
           "c11.hostPool.sessionHosts.arcConnected",
-          "c11.hostPool.sessionHosts.azureLocalHosts"
+          "c11.hostPool.sessionHosts.azureLocalHosts",
+          "c11.hostPool.sessionHosts.clientMultisessionOnHybrid",
+          "c11.hostPool.sessionHosts.windowsServerEntraOnlyOnHybrid"
+        ],
+        "checks": [
+          "asm-hybrid-supported-os"
         ]
       },
       "baseline": {
@@ -6274,7 +6289,11 @@
           "c11.hostPool.sessionHosts.arcConnected",
           "c11.hostPool.sessionHosts.arcAgentDisconnected",
           "c11.hostPool.sessionHosts.cloudDeviceExtensionFailed",
-          "proposed:c11.hostPool.arcResourceGroupReaderAssigned"
+          "c11.hostPool.arcResourceGroupReaderAssigned"
+        ],
+        "checks": [
+          "asm-hybrid-hostpool-identity-reader",
+          "asm-hybrid-arc-extension-healthy"
         ]
       },
       "baseline": {
@@ -6305,6 +6324,9 @@
         ],
         "intake": [
           "intake.hostServicing"
+        ],
+        "checks": [
+          "asm-hybrid-no-native-autoscale"
         ]
       },
       "baseline": {
@@ -6338,9 +6360,15 @@
         "standing": "published",
         "claims": [
           "ref:avd-hybrid-overview#hybrid-licensing",
-          "ref:avd-azure-local#three-part-pricing"
+          "ref:avd-azure-local#three-part-pricing",
+          "ref:azure-local-billing#60-day-free-trial",
+          "ref:azure-local-billing#l1-l2-l3-tiers",
+          "ref:azure-local-billing#residual-billing-31-days",
+          "ref:azure-local-oem-license#oem-hardware-lifetime",
+          "ref:azure-local-baseline#oem-external-storage-terms",
+          "ref:azure-local-disconnected#supported-services-omit-avd"
         ],
-        "says": "Pair each user's OS entitlement (RDS CAL with Software Assurance or user subscription for Windows Server; eligible Microsoft 365, Windows Enterprise or VDA license for Windows client) with the AVD Hybrid user license on AVD Hybrid, or budget for user access rights plus the Azure Local per-core fee and the per-active-vCPU fee on Azure Local."
+        "says": "Pair each user's OS entitlement (RDS CAL with Software Assurance or user subscription for Windows Server; eligible Microsoft 365, Windows Enterprise or VDA license for Windows client) with the AVD Hybrid user license on AVD Hybrid, or budget for user access rights plus Azure Local L1/L2 fees (with 60-day trial, OEM external-storage pricing terms, and L3 disconnected exclusions) and the per-active-vCPU fee on Azure Local."
       },
       "measure": "intake",
       "landingZone": []
@@ -8805,6 +8833,125 @@
         }
       },
       {
+        "id": "avd-hybrid-client-multisession",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "hostPlacement",
+            "op": "eq",
+            "value": "avd-hybrid"
+          },
+          {
+            "field": "poolType",
+            "op": "eq",
+            "value": "pooled"
+          },
+          {
+            "field": "osFamily",
+            "op": "eq",
+            "value": "windows-client"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "migrate-off-multisession",
+          "enable-alternate-control"
+        ],
+        "claims": [
+          "ref:avd-hybrid-overview#no-client-multisession",
+          "ref:avd-hybrid-overview#supported-os"
+        ],
+        "summary": "Windows 10 and 11 Enterprise multi-session are unsupported on AVD Hybrid; pooled multi-session requires Windows Server or Azure Local.",
+        "positiveFixture": {
+          "hostPlacement": "avd-hybrid",
+          "poolType": "pooled",
+          "osFamily": "windows-client"
+        },
+        "negativeFixture": {
+          "hostPlacement": "avd-hybrid",
+          "poolType": "pooled",
+          "osFamily": "windows-server"
+        }
+      },
+      {
+        "id": "avd-hybrid-session-host-config",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "hostPlacement",
+            "op": "eq",
+            "value": "avd-hybrid"
+          },
+          {
+            "field": "sessionHostConfigEnabled",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "enable-alternate-control"
+        ],
+        "claims": [
+          "ref:avd-hybrid-overview#no-platform-lifecycle",
+          "ref:avd-hybrid-deploy#cloud-device-extension"
+        ],
+        "summary": "AVD Hybrid hosts must join a standard host pool created without session host configuration or native lifecycle management.",
+        "positiveFixture": {
+          "hostPlacement": "avd-hybrid",
+          "sessionHostConfigEnabled": true
+        },
+        "negativeFixture": {
+          "hostPlacement": "avd-hybrid",
+          "sessionHostConfigEnabled": false
+        }
+      },
+      {
+        "id": "avd-hybrid-server-entra-only",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "hostPlacement",
+            "op": "eq",
+            "value": "avd-hybrid"
+          },
+          {
+            "field": "osFamily",
+            "op": "eq",
+            "value": "windows-server"
+          },
+          {
+            "field": "identityLane",
+            "op": "eq",
+            "value": "entra-only"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "switch-identity-lane"
+        ],
+        "claims": [
+          "ref:avd-hybrid-deploy#join-types-by-os"
+        ],
+        "summary": "Windows Server session hosts on AVD Hybrid require AD DS or hybrid join for RDS licensing and cannot run Entra-only.",
+        "positiveFixture": {
+          "hostPlacement": "avd-hybrid",
+          "osFamily": "windows-server",
+          "identityLane": "entra-only"
+        },
+        "negativeFixture": {
+          "hostPlacement": "avd-hybrid",
+          "osFamily": "windows-server",
+          "identityLane": "hybrid-ad"
+        }
+      },
+      {
         "id": "sovereign-enclave-portal-gate",
         "scope": "sub",
         "when": [
@@ -9202,6 +9349,198 @@
         "negativeFixture": {
           "infraPosture": "near-zero",
           "availabilityClass": "standard-business"
+        }
+      },
+      {
+        "id": "avd-metadata-region-commercial-geo-unsupported",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "cloud",
+            "op": "eq",
+            "value": "commercial"
+          },
+          {
+            "field": "metadataScope",
+            "op": "eq",
+            "value": "geographical"
+          },
+          {
+            "field": "metadataLocation",
+            "op": "in",
+            "value": [
+              "australiasoutheast",
+              "koreasouth",
+              "southindia",
+              "brazilsouth",
+              "francecentral",
+              "germanywestcentral",
+              "norwayeast",
+              "swedencentral",
+              "switzerlandnorth",
+              "uaenorth",
+              "usgovvirginia",
+              "usgovarizona",
+              "usgovtexas"
+            ]
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:avd-data-locations#geographical-supported-regions",
+          "ref:avd-data-locations#regional-only-regions"
+        ],
+        "summary": "Selected Azure region does not support AVD geographical host-pool metadata storage in Commercial cloud.",
+        "positiveFixture": {
+          "cloud": "commercial",
+          "metadataScope": "geographical",
+          "metadataLocation": "australiasoutheast"
+        },
+        "negativeFixture": {
+          "cloud": "commercial",
+          "metadataScope": "geographical",
+          "metadataLocation": "eastus2"
+        }
+      },
+      {
+        "id": "avd-metadata-region-commercial-regional-unsupported",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "cloud",
+            "op": "eq",
+            "value": "commercial"
+          },
+          {
+            "field": "metadataScope",
+            "op": "eq",
+            "value": "regional"
+          },
+          {
+            "field": "metadataLocation",
+            "op": "in",
+            "value": [
+              "uksouth",
+              "ukwest",
+              "westus3",
+              "brazilsouth",
+              "francecentral",
+              "germanywestcentral",
+              "norwayeast",
+              "swedencentral",
+              "switzerlandnorth",
+              "uaenorth",
+              "usgovvirginia",
+              "usgovarizona",
+              "usgovtexas"
+            ]
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:avd-data-locations#regional-supported-regions",
+          "ref:avd-data-locations#geographical-only-regions"
+        ],
+        "summary": "Selected Azure region does not support AVD regional host-pool metadata storage in Commercial cloud.",
+        "positiveFixture": {
+          "cloud": "commercial",
+          "metadataScope": "regional",
+          "metadataLocation": "uksouth"
+        },
+        "negativeFixture": {
+          "cloud": "commercial",
+          "metadataScope": "regional",
+          "metadataLocation": "eastus2"
+        }
+      },
+      {
+        "id": "avd-metadata-region-usgov-unsupported",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "cloud",
+            "op": "eq",
+            "value": "usgov"
+          },
+          {
+            "field": "metadataLocation",
+            "op": "in",
+            "value": [
+              "eastus",
+              "eastus2",
+              "centralus",
+              "northcentralus",
+              "southcentralus",
+              "westus",
+              "westus2",
+              "westus3",
+              "canadacentral",
+              "northeurope",
+              "westeurope",
+              "uksouth",
+              "australiaeast",
+              "japaneast",
+              "southeastasia"
+            ]
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:azure-government-avd#usgov-regions",
+          "ref:avd-data-locations#usgov-metadata-regions"
+        ],
+        "summary": "Azure US Government AVD host-pool metadata storage is supported only in usgovvirginia, usgovarizona, and usgovtexas.",
+        "positiveFixture": {
+          "cloud": "usgov",
+          "metadataLocation": "eastus2"
+        },
+        "negativeFixture": {
+          "cloud": "usgov",
+          "metadataLocation": "usgovvirginia"
+        }
+      },
+      {
+        "id": "azure-hdd-os-disk-retirement",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "diskSku",
+            "op": "eq",
+            "value": "Standard_LRS"
+          }
+        ],
+        "class": "tension",
+        "defaultOutcome": "conditional",
+        "waivable": true,
+        "resolutions": [
+          "enable-alternate-control",
+          "attest-waiver"
+        ],
+        "claims": [
+          "ref:azure-hdd-os-disk-retirement#retirement-date",
+          "ref:azure-hdd-os-disk-retirement#recommended-target"
+        ],
+        "summary": "Standard HDD OS disks (Standard_LRS) retire on September 8, 2028 and auto-convert to equivalent-size Standard SSD, increasing recurring monthly OS disk spend; use StandardSSD_LRS (E10_LRS) or Premium_LRS (P10_LRS).",
+        "positiveFixture": {
+          "diskSku": "Standard_LRS"
+        },
+        "negativeFixture": {
+          "diskSku": "StandardSSD_LRS"
         }
       }
     ]

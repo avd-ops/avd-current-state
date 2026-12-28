@@ -784,7 +784,7 @@
       "title": "What is Azure Arc-enabled servers?",
       "url": "https://learn.microsoft.com/azure/azure-arc/servers/overview",
       "pin": "Learn git_commit_id fff57502de0ce17a36606368322f03c2823ac046, updated_at 2026-07-27",
-      "read": "2026-11-09",
+      "read": "2026-12-28",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "collection",
@@ -802,6 +802,11 @@
         {
           "id": "ama-and-extensions",
           "says": "Arc-enabled servers support VM extensions, Azure Update Manager, and the Azure Monitor Agent for log collection and change tracking and inventory into Log Analytics.",
+          "kind": "published"
+        },
+        {
+          "id": "privatelinkscope-800-per-rg",
+          "says": "Arc-enabled servers and their VM extensions have no resource group instance cap, whereas Azure Arc PrivateLinkScope resources keep the standard 800-per-resource-group limit.",
           "kind": "published"
         }
       ]
@@ -1667,7 +1672,7 @@
       "title": "Data locations for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/data-locations",
       "pin": "Learn git_commit_id 303ca71ed97ac6384f915faee8011e024d595289, updated_at 2026-12-23",
-      "read": "2026-12-26",
+      "read": "2026-12-27",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -1676,7 +1681,7 @@
         "capacity",
         "governance"
       ],
-      "notes": "The checklist's link for C03.02.",
+      "notes": "The checklist's link for C03.02. Commercial matrix pinned from Data locations for Azure Virtual Desktop; US Government regions cross-referenced with azure-government-avd.",
       "claims": [
         {
           "id": "geographical-default",
@@ -1687,6 +1692,34 @@
           "id": "regional-scope",
           "says": "A regional deployment scope keeps the metadata of the host pool and its service objects in one region, where the region offers it; elsewhere host pools are geographical.",
           "kind": "published"
+        },
+        {
+          "id": "geographical-supported-regions",
+          "says": "Commercial geographical metadata is supported in 23 regions (Australia East, Canada Central, Canada East, Central India, Central US, East Asia, East US, East US 2, Japan East, Japan West, Korea Central, North Central US, North Europe, South Africa North, South Central US, Southeast Asia, UK South, UK West, West Central US, West Europe, West US, West US 2, West US 3).",
+          "kind": "published"
+        },
+        {
+          "id": "regional-supported-regions",
+          "says": "Commercial regional metadata is supported in 23 regions (Australia East, Australia Southeast, Canada Central, Canada East, Central India, Central US, East Asia, East US, East US 2, Japan East, Japan West, Korea Central, Korea South, North Central US, North Europe, South Africa North, South Central US, Southeast Asia, South India, West Central US, West Europe, West US, West US 2).",
+          "kind": "published"
+        },
+        {
+          "id": "regional-only-regions",
+          "says": "Australia Southeast, Korea South, and South India support only regional AVD metadata scope, not geographical scope.",
+          "kind": "published"
+        },
+        {
+          "id": "geographical-only-regions",
+          "says": "UK South, UK West, and West US 3 support only geographical AVD metadata scope, not regional scope.",
+          "kind": "published"
+        },
+        {
+          "id": "usgov-metadata-regions",
+          "says": "Azure US Government AVD metadata is confined to US Gov Virginia, US Gov Arizona, and US Gov Texas.",
+          "kind": "published",
+          "clouds": [
+            "usgov"
+          ]
         },
         {
           "id": "arm-paths-outside",
@@ -2155,7 +2188,7 @@
       "title": "Deploy Azure Virtual Desktop Hybrid",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/deploy-azure-virtual-desktop-hybrid",
       "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
-      "read": "2026-12-22",
+      "read": "2026-12-27",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -2171,7 +2204,7 @@
         },
         {
           "id": "hostpool-identity-reader",
-          "says": "The host pool requires a managed identity granted the Reader role on the resource group that holds the Arc-enabled servers.",
+          "says": "The host pool requires a managed identity granted the Reader role on the resource group holding the Arc-enabled servers, and missing that assignment will prevent session hosts from becoming available in a future release.",
           "kind": "published"
         },
         {
@@ -2924,6 +2957,34 @@
       ]
     },
     {
+      "id": "avd-operator",
+      "title": "AVD Operator",
+      "url": "https://github.com/Azure/avd-operator",
+      "pin": "https://github.com/Azure/avd-operator/tree/8b2d12bcb91b1ac99072ba19a2a9a8109297435a",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "images",
+        "scaling"
+      ],
+      "notes": "Prior art only for automated AVD session-host lifecycle operations; requires Function Apps, App Configuration, Storage Queues, and a Key Vault service principal secret.",
+      "claims": [
+        {
+          "id": "session-host-lifecycle-scope",
+          "says": "Automates ongoing AVD session-host lifecycle maintenance (patching, image refreshes, and app updates) rather than core AVD landing-zone deployment, using Function Apps, App Configuration, Storage Queues, Key Vault, and Storage Accounts.",
+          "kind": "prior"
+        },
+        {
+          "id": "sp-secret-prerequisites",
+          "says": "Requires a Service Principal client ID and secret stored in Key Vault, Contributor and User Access Administrator permissions, Entra Cloud Device Administrator, and a Disk Encryption Set.",
+          "kind": "prior"
+        }
+      ]
+    },
+    {
       "id": "avd-personal-assignment",
       "title": "Configure personal desktop assignment",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/configure-host-pool-personal-desktop-assignment-type",
@@ -3265,10 +3326,10 @@
     },
     {
       "id": "avd-rest-api",
-      "title": "Azure Virtual Desktop REST API specification, stable 2025-10-10",
+      "title": "Azure Virtual Desktop REST API specification, stable 2026-04-16",
       "url": "https://github.com/Azure/azure-rest-api-specs/tree/main/specification/desktopvirtualization",
-      "pin": "https://github.com/Azure/azure-rest-api-specs/blob/1355fe2fc33e3e3d4b69b026392f887239c87fe9/specification/desktopvirtualization/resource-manager/Microsoft.DesktopVirtualization/DesktopVirtualization/stable/2025-10-10/desktopvirtualization.json",
-      "read": "2026-10-20",
+      "pin": "https://github.com/Azure/azure-rest-api-specs/blob/576567681111c3faa71473c4c912a33f05093457/specification/desktopvirtualization/resource-manager/Microsoft.DesktopVirtualization/DesktopVirtualization/stable/2026-04-16/desktopvirtualization.json",
+      "read": "2026-12-27",
       "license": "MIT",
       "areas": [
         "collection"
@@ -3293,6 +3354,16 @@
         {
           "id": "scalingplan-hostpool-references",
           "says": "A scaling plan lists the host pools it applies to in hostPoolReferences, with a schedule and a time zone.",
+          "kind": "published"
+        },
+        {
+          "id": "hostpool-shortpath-properties",
+          "says": "Stable 2026-04-16 adds host pool UDP and Private Link transport properties directUDP, managedPrivateUDP, publicUDP, relayUDP, and allowRDPShortPathWithPrivateLink.",
+          "kind": "published"
+        },
+        {
+          "id": "hostpool-enums",
+          "says": "HostpoolPublicNetworkAccess allows Enabled, Disabled, EnabledForSessionHostsOnly, or EnabledForClientsOnly, and SessionHostComponentUpdateType allows Default or Scheduled.",
           "kind": "published"
         }
       ]
@@ -3894,6 +3965,89 @@
       ]
     },
     {
+      "id": "azgovviz",
+      "title": "Azure Governance Visualizer (AzGovViz)",
+      "url": "https://github.com/Azure/Azure-Governance-Visualizer",
+      "pin": "https://github.com/Azure/Azure-Governance-Visualizer/tree/f7159f27a9851235da23ae2ca88028e575b7e247",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "governance"
+      ],
+      "notes": "Prior art and interop target for tenant-wide Management Group, Azure Policy, and RBAC hierarchy mapping so AVD collectors avoid reinventing tenant governance graphs.",
+      "claims": [
+        {
+          "id": "tenant-governance-hierarchy",
+          "says": "Iterates from the root or target Management Group through subscriptions, resource groups, and resources via ARM and Microsoft Graph to export HTML, CSV, Markdown, and JSON reports of Azure Policy and RBAC assignments.",
+          "kind": "prior"
+        }
+      ]
+    },
+    {
+      "id": "azqr",
+      "title": "Azure Quick Review (azqr)",
+      "url": "https://github.com/Azure/azqr",
+      "pin": "https://github.com/Azure/azqr/tree/5e096d0e95da9dd58d6d437801957e7821c364d2",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "reliability",
+        "security-posture",
+        "governance"
+      ],
+      "notes": "Active CLI scanner evaluating Azure Resource Graph recommendations alongside vendored APRL queries; prior art and interop target alongside ARI and WARA.",
+      "claims": [
+        {
+          "id": "avd-scanner-registration",
+          "says": "Registers vdpool (host pools, scaling plans, workspaces) and avd (Specialized.Workload/AVD) resource scanners in its scanner registry.",
+          "kind": "published"
+        },
+        {
+          "id": "vendored-aprl-and-graph-scanner",
+          "says": "Vendors APRL Resource Graph recommendations locally under internal/graph/aprl and executes native azqr Resource Graph queries alongside them.",
+          "kind": "published"
+        },
+        {
+          "id": "arg-subscription-batching",
+          "says": "Batches Azure Resource Graph queries across subscription maps in fixed chunks of 300 subscriptions, so single-query cross-subscription checks are not globally atomic above 300 subscriptions.",
+          "kind": "prior"
+        }
+      ]
+    },
+    {
+      "id": "azure-agentops",
+      "title": "AgentOps Accelerator (Azure/agentops)",
+      "url": "https://github.com/Azure/agentops",
+      "pin": "https://github.com/Azure/agentops/tree/91b49bbee46eb4440dabae5974d564eb5e459a21",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "assessment",
+        "benchmarks"
+      ],
+      "notes": "Prior art for agent CI evaluation gates, baseline regression diffs, and release readiness evidence packs.",
+      "claims": [
+        {
+          "id": "baseline-eval-regression",
+          "says": "Evaluates agents against saved baseline JSON snapshots (agentops eval run --baseline) and emits machine-readable results plus Markdown PR reports.",
+          "kind": "prior"
+        },
+        {
+          "id": "doctor-evidence-pack",
+          "says": "Generates versioned production-readiness evidence packs (agentops doctor --evidence-pack) and supports trace-to-regression promotion and MCP serving.",
+          "kind": "prior"
+        }
+      ]
+    },
+    {
       "id": "azure-catalyst-overview",
       "title": "About Azure Catalyst (formerly Azure Migrate)",
       "url": "https://learn.microsoft.com/azure/migrate/migrate-services-overview?view=migrate",
@@ -4173,11 +4327,96 @@
       ]
     },
     {
+      "id": "azure-hdd-os-disk-retirement",
+      "title": "Migrate your Standard HDD OS disks by September 08, 2028",
+      "url": "https://learn.microsoft.com/azure/virtual-machines/disks-hdd-os-retirement",
+      "pin": "Learn git_commit_id 59b79ab9d306aaa18546120b32ad2c82b05ed15f, updated_at 2026-11-20",
+      "read": "2026-12-27",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "capacity",
+        "governance"
+      ],
+      "notes": "Retirement notice for Standard HDD (Standard_LRS) managed OS disks; applies to Windows and Linux VMs.",
+      "claims": [
+        {
+          "id": "retirement-date",
+          "says": "On September 8, 2028, Standard HDD OS disk support retires and remaining Standard HDD OS disks are automatically converted to equivalent-size Standard SSD, increasing recurring monthly OS disk spend and risking service disruption.",
+          "kind": "published"
+        },
+        {
+          "id": "recommended-target",
+          "says": "New and migrated VM OS disks should use Standard SSD (StandardSSD_LRS) for closest price-to-performance or Premium SSD (Premium_LRS) for higher performance.",
+          "kind": "published"
+        },
+        {
+          "id": "scope-exclusions",
+          "says": "Ephemeral OS disks, Standard HDD disk snapshots, and Azure Site Recovery Standard HDD OS disks are unaffected by the September 8, 2028 retirement.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "azure-local-baseline",
+      "title": "Azure Local hyperconverged baseline reference architecture",
+      "url": "https://learn.microsoft.com/azure/architecture/hybrid/azure-local-baseline",
+      "pin": "Learn git_commit_id e25e9f37541461eace85c8a7158e35ee2f8e85fc, updated_at 2026-11-03",
+      "read": "2026-12-28",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "hybrid"
+      ],
+      "claims": [
+        {
+          "id": "oem-external-storage-terms",
+          "says": "OEM-licensed Azure Local deployments using external storage follow separate pricing terms and L2 rates that Azure Hybrid Benefit does not waive.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "azure-local-billing",
+      "title": "Azure Local billing and payment",
+      "url": "https://learn.microsoft.com/azure/azure-local/concepts/billing",
+      "pin": "Learn git_commit_id 54a1119fbd66a53157e4960d744d1d91df80bf94, updated_at 2026-11-23",
+      "read": "2026-12-28",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "hybrid"
+      ],
+      "claims": [
+        {
+          "id": "60-day-free-trial",
+          "says": "New Azure Local deployments receive a 60-day free trial after registration, while adding external storage to an existing hyperconverged L1 instance starts a 30-day external-storage trial.",
+          "kind": "published"
+        },
+        {
+          "id": "l1-l2-l3-tiers",
+          "says": "Azure Local billing tiers cover hyperconverged local storage under L1, disaggregated or external SAN storage and multi-rack under L2, and disconnected operations under L3.",
+          "kind": "published"
+        },
+        {
+          "id": "residual-billing-31-days",
+          "says": "Deployments on solution version 2504 (12.2504) and newer bill from the Azure Local ARM resource until the Azure resource is deleted or stays disconnected for more than 31 days.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "azure-local-disconnected",
       "title": "Disconnected operations for Azure Local",
       "url": "https://learn.microsoft.com/azure/azure-local/manage/disconnected-operations-overview",
       "pin": "Learn git_commit_id 0ea320fc9892f255325e2151664dcc41f0379cd1, updated_at 2026-11-30",
-      "read": "2026-12-22",
+      "read": "2026-12-28",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -4196,6 +4435,48 @@
         {
           "id": "dedicated-management-cluster",
           "says": "Disconnected operations require premier Azure Local hardware, an eligible agreement, approval, and a dedicated management cluster.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "azure-local-oem-license",
+      "title": "OEM license for Azure Local overview",
+      "url": "https://learn.microsoft.com/azure/azure-local/oem-license",
+      "pin": "Learn git_commit_id 84bcb126dfcc862dd9abb6d3ad7cfa6c5c8002eb, updated_at 2026-11-23",
+      "read": "2026-12-28",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "hybrid"
+      ],
+      "claims": [
+        {
+          "id": "oem-hardware-lifetime",
+          "says": "Prepaid Azure Local OEM licenses cover the Azure Local OS and Windows Server Datacenter 2025 or earlier guest VMs for hardware lifetime using 16-core bases plus 2- or 4-core add-ons on uniform nodes.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "azure-local-releases",
+      "title": "Azure Local release information",
+      "url": "https://learn.microsoft.com/azure/azure-local/release-information-23h2",
+      "pin": "Learn git_commit_id 8455b95788dbf1a6737bba8606115263edfce177, updated_at 2026-12-21",
+      "read": "2026-12-28",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "hybrid"
+      ],
+      "claims": [
+        {
+          "id": "23h2-eos-april-2026",
+          "says": "Azure Stack HCI 23H2 OS (build 25398) reached end of support in April 2026, with support restricted to updating to a supported build within the N-6 release window.",
           "kind": "published"
         }
       ]
@@ -4274,6 +4555,72 @@
           "id": "msrc-stop-and-report",
           "says": "Discovering a vulnerability in Microsoft online services requires stopping post-exploit activity immediately and reporting through MSRC.",
           "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "azure-policy-avd",
+      "title": "Azure Policy built-in definitions repository (Desktop Virtualization and Mission)",
+      "url": "https://github.com/Azure/azure-policy",
+      "pin": "https://github.com/Azure/azure-policy/tree/f00a11fea9d0ed9db48f9eed7d1fa04ff7a9810e/built-in-policies",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "governance",
+        "security-posture",
+        "monitoring"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "notes": "Complements policy-built-ins with pinned JSON source paths for 40 Desktop Virtualization built-in definitions and initiatives (cited by name, never by GUID).",
+      "claims": [
+        {
+          "id": "desktop-virtualization-definitions",
+          "says": "Eleven built-in definitions under policyDefinitions/Desktop Virtualization cover host pool and workspace Private Link, Private Endpoints, Private DNS zones, and publicNetworkAccess Audit, Deny, Modify, and DINE effects.",
+          "kind": "published"
+        },
+        {
+          "id": "monitoring-dine-definitions",
+          "says": "Fifteen Monitoring and three Azure Government Monitoring DINE definitions configure diagnostic settings to Log Analytics, Event Hub, and Storage for host pools, workspaces, application groups, and scaling plans.",
+          "kind": "published"
+        },
+        {
+          "id": "sovereign-mission-definitions",
+          "says": "Three Mission and three Azure Government Mission definitions audit RDP properties (AVDConfigRDPProps_Audit) and restrict external private endpoints on host pools and workspaces, alongside five Monitoring, Sovereignty, and Regulatory Compliance initiatives.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "azure-resiliency-agent",
+      "title": "Azure Resiliency Agent",
+      "url": "https://github.com/Azure/azure-resiliency-agent",
+      "pin": "https://github.com/Azure/azure-resiliency-agent/tree/b6290b4886fc0adaa55526cbb80d1572b5631012",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "reliability"
+      ],
+      "notes": "Agent Plugins 1.0 reference pairing GitHub Copilot skills with Azure MCP tools for resiliency assessment and IaC review.",
+      "claims": [
+        {
+          "id": "agent-plugins-v1-pattern",
+          "says": "Packages a GitHub Copilot plugin in Agent Plugins 1.0 format connecting repository context and Copilot CLI or VS Code workflows to hosted Azure Resiliency tools via Azure MCP.",
+          "kind": "prior"
+        },
+        {
+          "id": "public-cloud-scope",
+          "says": "Supports Azure public cloud on the read date for zonal posture inspection, IaC review, backup readiness, and zone-down drill workflows.",
+          "kind": "prior"
         }
       ]
     },
@@ -5945,6 +6292,28 @@
           "id": "block-consumer-msa",
           "says": "Blocking the consumer Microsoft Account tenant in cross-tenant access policies prevents consumer Copilot sign-in while keeping work-account Copilot Chat available; non-Edge browsers require separate app control.",
           "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "epac",
+      "title": "Enterprise Azure Policy as Code (EPAC)",
+      "url": "https://github.com/Azure/enterprise-azure-policy-as-code",
+      "pin": "https://github.com/Azure/enterprise-azure-policy-as-code/tree/ee90ac263af9e41868ccc73d977b81c7fc099be4",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "governance"
+      ],
+      "notes": "Prior art and integration pointer for managing Azure Policy definitions, initiatives, assignments, and exemptions as code in Git.",
+      "claims": [
+        {
+          "id": "policy-as-code-lifecycle",
+          "says": "Provides an enterprise Git-based workflow for authoring, deploying, and managing Azure Policy definitions, initiatives, and assignments across Management Groups and subscriptions.",
+          "kind": "prior"
         }
       ]
     },
@@ -9929,6 +10298,30 @@
       ]
     },
     {
+      "id": "sre-agent-plugins",
+      "title": "Azure SRE Agent Plugins",
+      "url": "https://github.com/Azure/sre-agent-plugins",
+      "pin": "https://github.com/Azure/sre-agent-plugins/tree/647dc2f4af5b36d5cd25717ac6a251871a456102",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "assessment"
+      ],
+      "notes": "Reference plugin layout and marketplace manifest (.github/plugin/marketplace.json) for Azure SRE Agent instruction-based and MCP plugins.",
+      "claims": [
+        {
+          "id": "plugin-marketplace-layout",
+          "says": "Organizes plugins under plugins/<name> and indexes them in .github/plugin/marketplace.json (11 plugins on the read date, including azure-proactive-operations, azure-service-health, and azure-finops, with no AVD plugin yet).",
+          "kind": "prior"
+        },
+        {
+          "id": "instruction-based-readonly-packs",
+          "says": "Ships instruction-only read-only operational packs (such as azure-proactive-operations and azure-finops) that run structured Azure assessments and keep mutations as human-reviewed scripts.",
+          "kind": "prior"
+        }
+      ]
+    },
+    {
       "id": "start-vm-on-connect-faq",
       "title": "Azure Virtual Desktop Start VM on Connect FAQ",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/start-virtual-machine-connect-faq",
@@ -11453,6 +11846,45 @@
           "id": "no-personal-account",
           "says": "Users sign in with their work account for AVD; a personal Microsoft account can't sign in to Windows App for AVD.",
           "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "windows-app-kiosk",
+      "title": "Azure Virtual Desktop and Windows 365 Client Kiosk Solutions (WindowsAppKiosk)",
+      "url": "https://github.com/Azure/WindowsAppKiosk",
+      "pin": "https://github.com/Azure/WindowsAppKiosk/tree/965ae7a88ebc76145728fe69e09ab7f0a7e8b7fb",
+      "read": "2026-12-27",
+      "license": "MIT",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "endpoints"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "notes": "Official Microsoft kiosk configuration scripts for Windows App; legacy RemoteDesktopClient path is restricted to air-gapped government clouds.",
+      "claims": [
+        {
+          "id": "windows-app-kiosk-modes",
+          "says": "Configures Windows client devices as single-app or multi-app AVD and Windows 365 kiosks using Windows App with autologon, native auto-logoff reset modes, and smart card support.",
+          "kind": "published"
+        },
+        {
+          "id": "edition-prerequisites",
+          "says": "Shell Launcher requires Windows Education, Enterprise, Enterprise LTSC, IoT Enterprise, or IoT Enterprise LTSC; Multi-App Kiosk also supports Pro and Pro Education, installed with SYSTEM privileges.",
+          "kind": "published"
+        },
+        {
+          "id": "air-gapped-gov-fallback",
+          "says": "Includes a legacy Remote Desktop Client kiosk path explicitly limited to air-gapped government cloud environments until Windows App adds support there.",
+          "kind": "published",
+          "clouds": [
+            "usgov"
+          ]
         }
       ]
     },

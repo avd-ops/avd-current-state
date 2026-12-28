@@ -3684,10 +3684,23 @@
       "grain": "hostPool",
       "unit": "enum",
       "privacy": "public",
-      "status": "specified",
+      "status": "built",
       "evidences": [
         "region",
         "network"
+      ]
+    },
+    {
+      "id": "c11.hostPool.arcResourceGroupReaderAssigned",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/arcResourceGroupReaderAssigned",
+      "grain": "hostPool",
+      "unit": "bool",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": [
+        "identity"
       ]
     },
     {
@@ -3698,7 +3711,7 @@
       "grain": "hostPool",
       "unit": "hosts",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": [
         "region"
       ]
@@ -3711,7 +3724,7 @@
       "grain": "hostPool",
       "unit": "hosts",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": [
         "region"
       ]
@@ -3724,7 +3737,7 @@
       "grain": "hostPool",
       "unit": "hosts",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -3735,18 +3748,44 @@
       "grain": "hostPool",
       "unit": "hosts",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": []
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.clientMultisessionOnHybrid",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/clientMultisessionOnHybrid",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "hostPool.type"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.windowsServerEntraOnlyOnHybrid",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/windowsServerEntraOnlyOnHybrid",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "identity"
+      ]
     },
     {
       "id": "c11.azureLocal.clusters",
       "tier": "azure",
       "contract": "C11",
-      "path": "/subscriptions/*/azureLocal/clusters",
-      "grain": "subscription",
+      "path": "/azureLocal/clusters",
+      "grain": "estate",
       "unit": "clusters",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": [
         "region"
       ]
@@ -3755,11 +3794,24 @@
       "id": "c11.azureLocal.clustersRegistered23h2Plus",
       "tier": "azure",
       "contract": "C11",
-      "path": "/subscriptions/*/azureLocal/clustersRegistered23h2Plus",
-      "grain": "subscription",
+      "path": "/azureLocal/clustersRegistered23h2Plus",
+      "grain": "estate",
       "unit": "clusters",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "c11.azureLocal.customLocations",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/azureLocal/customLocations",
+      "grain": "estate",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
       "evidences": [
         "region"
       ]

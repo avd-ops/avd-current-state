@@ -1,6 +1,6 @@
 {
   "schema": "avd-assess-method/v1",
-  "version": 12,
+  "version": 13,
   "factRegister": 1,
   "landingZoneCommit": "ae6e80b574cccde570d0053d4c62b519d31052a8",
   "collection": [
@@ -1738,6 +1738,130 @@
       "claims": [
         "ref:mcsb-avd-baseline#PA-7",
         "gap:aof-defensible-architecture"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.hostPlacement",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.desktopvirtualization/hostpools",
+      "property": "id",
+      "claims": [
+        "ref:avd-azure-local#no-mixed-pools",
+        "ref:avd-hybrid-overview#arc-enabled-hosts",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.sessionHosts.azureLocalHosts",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.azurestackhci/virtualmachineinstances",
+      "property": "id",
+      "claims": [
+        "ref:avd-azure-local#no-mixed-pools",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.sessionHosts.arcConnected",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.hybridcompute/machines",
+      "property": "id",
+      "claims": [
+        "ref:arc-servers-overview#azure-resource-projection",
+        "ref:avd-hybrid-overview#arc-enabled-hosts",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.sessionHosts.arcAgentDisconnected",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.hybridcompute/machines",
+      "property": "properties.status",
+      "claims": [
+        "ref:arc-servers-overview#azure-resource-projection",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.sessionHosts.cloudDeviceExtensionFailed",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.hybridcompute/machines/extensions",
+      "property": "properties.provisioningState",
+      "claims": [
+        "ref:avd-hybrid-deploy#cloud-device-extension",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.arcResourceGroupReaderAssigned",
+      "from": "arm-rest",
+      "type": "microsoft.authorization/roleassignments",
+      "property": "properties.roleDefinitionId",
+      "claims": [
+        "ref:avd-hybrid-deploy#hostpool-identity-reader",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.sessionHosts.clientMultisessionOnHybrid",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.hybridcompute/machines",
+      "property": "properties.osSku",
+      "claims": [
+        "ref:avd-hybrid-overview#no-client-multisession",
+        "ref:avd-hybrid-overview#supported-os",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.hostPool.sessionHosts.windowsServerEntraOnlyOnHybrid",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.hybridcompute/machines",
+      "property": "properties.osName",
+      "claims": [
+        "ref:avd-hybrid-deploy#join-types-by-os",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.azureLocal.clusters",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.azurestackhci/clusters",
+      "property": "id",
+      "claims": [
+        "ref:avd-azure-local#multisession-and-shortpath",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.azureLocal.clustersRegistered23h2Plus",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.azurestackhci/clusters",
+      "property": "properties.reportedProperties.clusterVersion",
+      "claims": [
+        "ref:avd-azure-local#multisession-and-shortpath",
+        "ref:azure-local-releases#23h2-eos-april-2026",
+        "gap:hybrid-scope"
+      ]
+    },
+    {
+      "fact": "c11.azureLocal.customLocations",
+      "from": "resource-graph",
+      "table": "Resources",
+      "type": "microsoft.extendedlocation/customlocations",
+      "property": "id",
+      "claims": [
+        "ref:avd-azure-local#multisession-and-shortpath",
+        "gap:hybrid-scope"
       ]
     }
   ],
@@ -4260,6 +4384,259 @@
         "kind": "manual",
         "plane": "azure",
         "code": "process"
+      }
+    },
+    {
+      "id": "asm-hybrid-no-mixed-pool",
+      "plane": "azure",
+      "title": "Host pools do not mix Azure, Azure Local, and AVD Hybrid session hosts",
+      "pillar": "operations",
+      "severity": "high",
+      "claims": [
+        "ref:avd-azure-local#no-mixed-pools",
+        "ref:avd-hybrid-overview#arc-enabled-hosts"
+      ],
+      "facts": [
+        "c11.hostPool.sessionHosts.total",
+        "c11.hostPool.hostPlacement"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/hostPools/*",
+        "where": {
+          "sessionHosts/total": {
+            "min": 1
+          }
+        },
+        "expect": {
+          "hostPlacement": {
+            "ne": "mixed"
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [
+        "region",
+        "network"
+      ],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
+      }
+    },
+    {
+      "id": "asm-hybrid-hostpool-identity-reader",
+      "plane": "azure",
+      "title": "Host pool managed identity holds Reader on Arc session host resource groups",
+      "pillar": "security",
+      "severity": "high",
+      "claims": [
+        "ref:avd-hybrid-deploy#hostpool-identity-reader"
+      ],
+      "facts": [
+        "c11.hostPool.sessionHosts.total",
+        "c11.hostPool.sessionHosts.arcConnected",
+        "c11.hostPool.arcResourceGroupReaderAssigned"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/hostPools/*",
+        "where": {
+          "sessionHosts/total": {
+            "min": 1
+          },
+          "sessionHosts/arcConnected": {
+            "min": 1
+          }
+        },
+        "expect": {
+          "arcResourceGroupReaderAssigned": {
+            "eq": true
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [
+        "identity"
+      ],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
+      }
+    },
+    {
+      "id": "asm-hybrid-arc-extension-healthy",
+      "plane": "azure",
+      "title": "Arc-backed session hosts have connected agents and healthy AVD CloudDeviceExtension",
+      "pillar": "operations",
+      "severity": "high",
+      "claims": [
+        "ref:avd-hybrid-deploy#cloud-device-extension",
+        "ref:arc-servers-overview#azure-resource-projection"
+      ],
+      "facts": [
+        "c11.hostPool.sessionHosts.total",
+        "c11.hostPool.sessionHosts.arcConnected",
+        "c11.hostPool.sessionHosts.cloudDeviceExtensionFailed",
+        "c11.hostPool.sessionHosts.arcAgentDisconnected"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/hostPools/*",
+        "where": {
+          "sessionHosts/total": {
+            "min": 1
+          },
+          "sessionHosts/arcConnected": {
+            "min": 1
+          }
+        },
+        "expect": {
+          "sessionHosts/cloudDeviceExtensionFailed": {
+            "max": 0
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
+      }
+    },
+    {
+      "id": "asm-hybrid-no-native-autoscale",
+      "plane": "azure",
+      "title": "AVD Hybrid host pools keep Azure autoscale and Start VM on Connect disabled",
+      "pillar": "operations",
+      "severity": "medium",
+      "claims": [
+        "ref:avd-hybrid-overview#no-platform-lifecycle"
+      ],
+      "facts": [
+        "c11.hostPool.sessionHosts.total",
+        "c11.hostPool.hostPlacement",
+        "c11.hostPool.scalingPlan.method",
+        "c11.hostPool.startVmOnConnect"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/hostPools/*",
+        "where": {
+          "sessionHosts/total": {
+            "min": 1
+          },
+          "hostPlacement": {
+            "eq": "avd-hybrid"
+          }
+        },
+        "expect": {
+          "scalingPlan/method": {
+            "eq": "none"
+          },
+          "startVmOnConnect": {
+            "eq": false
+          }
+        },
+        "onFail": "warn"
+      },
+      "informs": [
+        "hostPool.power"
+      ],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
+      }
+    },
+    {
+      "id": "asm-hybrid-supported-os",
+      "plane": "azure",
+      "title": "AVD Hybrid host pools run supported OS and directory join combinations",
+      "pillar": "operations",
+      "severity": "high",
+      "claims": [
+        "ref:avd-hybrid-overview#supported-os",
+        "ref:avd-hybrid-overview#no-client-multisession",
+        "ref:avd-hybrid-deploy#join-types-by-os"
+      ],
+      "facts": [
+        "c11.hostPool.sessionHosts.total",
+        "c11.hostPool.hostPlacement",
+        "c11.hostPool.sessionHosts.clientMultisessionOnHybrid",
+        "c11.hostPool.sessionHosts.windowsServerEntraOnlyOnHybrid"
+      ],
+      "rule": {
+        "each": "/subscriptions/*/hostPools/*",
+        "where": {
+          "sessionHosts/total": {
+            "min": 1
+          },
+          "hostPlacement": {
+            "in": [
+              "avd-hybrid",
+              "mixed"
+            ]
+          }
+        },
+        "expect": {
+          "sessionHosts/clientMultisessionOnHybrid": {
+            "max": 0
+          },
+          "sessionHosts/windowsServerEntraOnlyOnHybrid": {
+            "max": 0
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [
+        "hostPool.type",
+        "identity"
+      ],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "rebuild-hosts"
+      }
+    },
+    {
+      "id": "asm-azure-local-cluster-readiness",
+      "plane": "azure",
+      "title": "Azure Local clusters are registered at 23H2+ with custom locations configured",
+      "pillar": "reliability",
+      "severity": "high",
+      "claims": [
+        "ref:avd-azure-local#multisession-and-shortpath",
+        "ref:azure-local-releases#23h2-eos-april-2026"
+      ],
+      "facts": [
+        "c11.azureLocal.clusters",
+        "c11.azureLocal.clustersRegistered23h2Plus",
+        "c11.azureLocal.customLocations"
+      ],
+      "rule": {
+        "each": "/azureLocal",
+        "where": {
+          "clusters": {
+            "min": 1
+          }
+        },
+        "expect": {
+          "clustersRegistered23h2Plus": {
+            "min": 1
+          },
+          "customLocations": {
+            "min": 1
+          }
+        },
+        "onFail": "gap"
+      },
+      "informs": [
+        "region"
+      ],
+      "remediation": {
+        "kind": "manual",
+        "plane": "azure",
+        "code": "outside-landing-zone"
       }
     }
   ],

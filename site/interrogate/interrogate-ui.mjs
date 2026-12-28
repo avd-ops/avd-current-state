@@ -314,6 +314,41 @@ function renderConflicts(solveRes) {
   host.appendChild(box);
 }
 
+const CHANGE_IMPACT_LABELS = Object.freeze({
+  immutable: 'One-way door (immutable)',
+  disruptive: 'Disruptive to change',
+  mutable: 'Mutable'
+});
+
+export function normalizeChangeImpact(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const level = String(raw.level || '');
+  if (!Object.prototype.hasOwnProperty.call(CHANGE_IMPACT_LABELS, level)) return null;
+  const note = typeof raw.note === 'string' ? raw.note.trim() : '';
+  if (!note) return null;
+  return { level, label: CHANGE_IMPACT_LABELS[level], note };
+}
+
+export function normalizeGuidance(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const minimum = typeof raw.minimum === 'string' ? raw.minimum.trim() : '';
+  const microsoft = typeof raw.microsoft === 'string' ? raw.microsoft.trim() : '';
+  const recommended = typeof raw.recommended === 'string' ? raw.recommended.trim() : '';
+  const whyDiffers = typeof raw.whyDiffers === 'string' ? raw.whyDiffers.trim() : '';
+  if (!minimum || !microsoft || !recommended || !whyDiffers) return null;
+  return { minimum, microsoft, recommended, whyDiffers };
+}
+
+export function normalizeOptionDisables(opt) {
+  if (!opt || typeof opt !== 'object') return { postureImpact: null, disables: [] };
+  const rawPi = typeof opt.postureImpact === 'string' ? opt.postureImpact : null;
+  const postureImpact = (rawPi === 'baseline' || rawPi === 'reduced' || rawPi === 'enhanced') ? rawPi : null;
+  const disables = Array.isArray(opt.disables)
+    ? opt.disables.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean)
+    : [];
+  return { postureImpact, disables };
+}
+
 function renderQuestion(solveRes) {
   const host = $('question-host');
   clearEl(host);
@@ -344,7 +379,34 @@ function renderQuestion(solveRes) {
   const cohort = state.cohorts[state.activeCohortIdx];
   const card = el('article', { class: 'q-card' });
   card.appendChild(el('h3', null, `[${cohort.cohortId}] ${nextQ.prompt}`));
+
+  const impact = normalizeChangeImpact(nextQ.changeImpact);
+  if (impact) {
+    const impactRow = el('div', { class: 'ig-impact-row' });
+    impactRow.appendChild(el('span', { class: `ig-impact ig-impact-${impact.level}` }, impact.label));
+    impactRow.appendChild(el('span', { class: 'muted ig-impact-note' }, impact.note));
+    card.appendChild(impactRow);
+  }
+
   card.appendChild(el('p', { class: 'muted' }, nextQ.disambiguationNote));
+
+  const guidance = normalizeGuidance(nextQ.guidance);
+  if (guidance) {
+    const details = el('details', { class: 'ig-guidance' });
+    details.appendChild(el('summary', null, 'Guidance triad: minimum vs. Microsoft vs. recommended'));
+    const dl = el('dl', { class: 'ig-triad' });
+    for (const [term, text] of [
+      ['Minimum', guidance.minimum],
+      ['Microsoft', guidance.microsoft],
+      ['Recommended', guidance.recommended]
+    ]) {
+      dl.appendChild(el('dt', null, term));
+      dl.appendChild(el('dd', null, text));
+    }
+    details.appendChild(dl);
+    details.appendChild(el('p', { class: 'ig-why-differs muted' }, `Why they differ: ${guidance.whyDiffers}`));
+    card.appendChild(details);
+  }
 
   let splitInput = null;
   if (nextQ.breakProbe && nextQ.breakProbe.supportsSubsetSplit && !cohort.consumedBreaks.has(nextQ.breakProbe.predicateId)) {
@@ -355,8 +417,9 @@ function renderQuestion(solveRes) {
     card.appendChild(splitField);
   }
 
-  const opts = el('div', { class: 'actions' });
+  const opts = el('div', { class: 'actions ig-options' });
   for (const opt of nextQ.options) {
+    const optWrap = el('div', { class: 'ig-option-item' });
     const btn = el('button', { type: 'button', class: 'secondary' }, opt.label);
     btn.addEventListener('click', () => {
       cohort.askedQuestions.add(nextQ.id);
@@ -418,7 +481,19 @@ function renderQuestion(solveRes) {
       }
       renderStep2();
     });
-    opts.appendChild(btn);
+    optWrap.appendChild(btn);
+    const { disables } = normalizeOptionDisables(opt);
+    if (disables.length > 0) {
+      const note = el('div', { class: 'ig-disables', role: 'note' });
+      note.appendChild(el('span', { class: 'ig-disables-title' }, 'Reduces posture - disables:'));
+      const list = el('ul', { class: 'ig-disables-list' });
+      for (const ctrl of disables) {
+        list.appendChild(el('li', null, ctrl));
+      }
+      note.appendChild(list);
+      optWrap.appendChild(note);
+    }
+    opts.appendChild(optWrap);
   }
   card.appendChild(opts);
   host.appendChild(card);

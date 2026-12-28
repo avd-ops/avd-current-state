@@ -110,7 +110,8 @@
               "properties": {
                 "id": { "$ref": "#/$defs/hostPoolId" },
                 "region": { "type": "string", "pattern": "^([a-z0-9]{2,40}|other|unknown)$" },
-                "hostPlacement": { "enum": ["azure", "azure-local", "mixed"], "description": "Whether session hosts run on Azure VMs, Azure Local VM instances, or both (mixed)" },
+                "hostPlacement": { "enum": ["azure", "azure-local", "avd-hybrid", "mixed"], "description": "Whether session hosts run on Azure VMs (azure), Azure Local VM instances (azure-local), non-Azure-Local Arc-enabled servers (avd-hybrid), or combine placement models (mixed)" },
+                "arcResourceGroupReaderAssigned": { "type": "boolean", "description": "Whether the host pool managed identity holds Reader (or higher) on every resource group holding its Arc-enabled session hosts. Omitted when RBAC role assignments cannot be read, paired with collector planeCollectionState reason metadata so the assessment engine maps omission deterministically to unknown." },
                 "type": { "$ref": "#/$defs/word" },
                 "loadBalancer": { "$ref": "#/$defs/word" },
                 "preferredAppGroupType": { "$ref": "#/$defs/word" },
@@ -241,6 +242,8 @@
                     "arcConnected": { "$ref": "#/$defs/count", "description": "Session hosts backed by an Arc-enabled server (Microsoft.HybridCompute/machines)" },
                     "arcAgentDisconnected": { "$ref": "#/$defs/count", "description": "Arc-backed session hosts whose Connected Machine agent status is not Connected" },
                     "cloudDeviceExtensionFailed": { "$ref": "#/$defs/count", "description": "Arc-backed session hosts where Microsoft.AzureVirtualDesktop.CloudDeviceExtension is not Succeeded" },
+                    "clientMultisessionOnHybrid": { "$ref": "#/$defs/count", "description": "Count of Windows 10 or 11 Enterprise multi-session hosts in an avd-hybrid host pool (unsupported)." },
+                    "windowsServerEntraOnlyOnHybrid": { "$ref": "#/$defs/count", "description": "Count of Entra-only Windows Server hosts in an avd-hybrid host pool lacking AD DS or hybrid join (unsupported)." },
                     "gpuMaxSessionOver25": { "$ref": "#/$defs/count", "description": "NVIDIA GPU hosts in a pooled host pool whose maxSessionLimit exceeds 25 concurrent users" },
                     "managedIdentityBroadRbac": { "$ref": "#/$defs/count", "description": "Session host VMs whose managed identity holds Owner, Contributor, User Access Administrator, Role Based Access Control Administrator, any subscription- or management-group-scoped role assignment, or data-plane secret/write roles (Key Vault Secrets User/Officer/Administrator, Storage Blob Data Contributor/Owner, Virtual Machine Contributor) reachable via IMDS; excludes zero-RBAC DCR/DCE monitoring identities" },
                     "wdacOrAppLockerEnforced": { "$ref": "#/$defs/count", "description": "Session host VMs with App Control for Business (WDAC) or AppLocker enforcement verified" },

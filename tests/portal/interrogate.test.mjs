@@ -814,3 +814,44 @@ test('Gate 13: browser CSP, _headers frame-ancestors, exact SRI sha384 hashes, b
   }
   assert.doesNotMatch(read('site/interrogate/interrogate-core.mjs'), /\bfetch\s*\(/, 'interrogate-core.mjs must never call fetch');
 });
+
+test('Wave 1: pack metadata helpers allowlist changeImpact, validate guidance triad, and surface disables[]', async () => {
+  const ui = await import('../../site/interrogate/interrogate-ui.mjs');
+  const pack = JSON.parse(read('site/interrogate/interrogation-pack.json'));
+
+  assert.equal(ui.normalizeChangeImpact({ level: 'immutable', note: 'Cannot change in place.' }).label, 'One-way door (immutable)');
+  assert.equal(ui.normalizeChangeImpact({ level: 'disruptive', note: 'Needs migration.' }).label, 'Disruptive to change');
+  assert.equal(ui.normalizeChangeImpact({ level: 'mutable', note: 'Editable anytime.' }).label, 'Mutable');
+  assert.equal(ui.normalizeChangeImpact({ level: '"><script>alert(1)</script>', note: 'bad' }), null);
+  assert.equal(ui.normalizeChangeImpact({ level: 'immutable', note: '   ' }), null);
+
+  assert.deepEqual(
+    ui.normalizeGuidance({ minimum: 'a', microsoft: 'b', recommended: 'c', whyDiffers: 'd' }),
+    { minimum: 'a', microsoft: 'b', recommended: 'c', whyDiffers: 'd' }
+  );
+  assert.equal(ui.normalizeGuidance({ minimum: 'a', microsoft: '', recommended: 'c', whyDiffers: 'd' }), null);
+
+  assert.deepEqual(
+    ui.normalizeOptionDisables({ postureImpact: 'reduced', disables: ['private-endpoints-disabled', ' '] }),
+    { postureImpact: 'reduced', disables: ['private-endpoints-disabled'] }
+  );
+  assert.deepEqual(ui.normalizeOptionDisables({ postureImpact: 'bogus', disables: 'nope' }), { postureImpact: null, disables: [] });
+
+  assert.equal(pack.packVersion, '1.1.0');
+  const topoQ = pack.questions.find((q) => q.id === 'q-subscription-topology');
+  assert.ok(topoQ, 'q-subscription-topology must exist in pinned pack');
+  assert.ok(ui.normalizeGuidance(topoQ.guidance), 'q-subscription-topology must carry guidance triad');
+  assert.equal(ui.normalizeChangeImpact(topoQ.changeImpact).level, 'disruptive');
+  for (const q of pack.questions) {
+    if (q.loadBearing === true) {
+      assert.ok(ui.normalizeGuidance(q.guidance), `${q.id} missing guidance`);
+      assert.ok(ui.normalizeChangeImpact(q.changeImpact), `${q.id} missing changeImpact`);
+    }
+    for (const opt of q.options) {
+      const norm = ui.normalizeOptionDisables(opt);
+      if (norm.postureImpact === 'reduced') {
+        assert.ok(norm.disables.length >= 1, `${q.id}/${opt.id} missing disables[]`);
+      }
+    }
+  }
+});
