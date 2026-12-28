@@ -2,8 +2,8 @@
     Branded HTML copies of the reports the scripts write (validation-report.md, summary.md) and the avd-ops
     look for Mermaid diagrams, both built from the pinned design system copy in site/assets/.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     An HTML report is one file: the design system's stylesheets, its fonts and the mark are inlined, it has
     no script, and its Content-Security-Policy allows nothing from the network, so it opens offline from

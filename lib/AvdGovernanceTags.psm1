@@ -2,8 +2,8 @@
     Offline, presence-only C37 CAF binding validation and direct resource tag compliance evaluator
     for avd_current_state_facts.ps1 (ADR 0067 Phase 3, contract C11 /governance).
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Pure offline evaluation over local C37 bindings (avd-caf-binding/v1) and collected subscription
     datasets. Evaluates DIRECT resource tags only (ref:avd-tagging#tags-only-direct; never inherited

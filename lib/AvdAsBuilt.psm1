@@ -2,8 +2,8 @@
     Core offline As-Built Documentation Report model builder, security validator, Markdown/HTML
     renderers, structured logger, and recoverable publisher for avd-current-state.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Pure offline processing: zero live Azure calls, zero network APIs, zero dynamic script execution,
     and zero external module dependencies. Windows PowerShell 5.1 and PowerShell 7+ (Windows/Linux).

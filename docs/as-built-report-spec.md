@@ -1,6 +1,6 @@
 # Spec: As-Built Documentation Report (`Export-AvdAsBuiltReport.ps1`)
 
-> Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.
+> Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft.
 
 Status: v1 + Phase 2 offline architecture diagrams implemented (`feat/phase2-architecture-diagrams`). No Azure, no spend.
 

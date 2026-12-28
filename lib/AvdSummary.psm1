@@ -1,8 +1,8 @@
 <#
     Lightweight daily summary collector for avd-current-state.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Pure functions over Graph and ARM REST invokers so they test offline. Compatible with Windows
     PowerShell 5.1 and PowerShell 7.

@@ -1,5 +1,5 @@
 /* avd-current-state report layout, built on the avd-ops design system tokens (site/assets/avd-ops.css).
-   Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+   Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft.
    lib/AvdReport.psm1 inlines this file after avd-ops.css and avd-ops-shell.css into each HTML report, so a
    report is one file that opens offline. Colors come only from tokens; a new color goes to avd-ops first. */
 

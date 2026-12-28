@@ -2,8 +2,8 @@
     The rebuild map (docs/rebuild-fidelity-spec.md, sections 2 and 11): for each host pool, every
     avd-landing-zone parameter with a status, a value and the evidence it came from.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Pure functions over what the collector saved: the Resource Graph rows keyed by type, the REST reads
     keyed by name, the role assignments dataset and the pinned parameter list (rebuild/lz-parameters.json).

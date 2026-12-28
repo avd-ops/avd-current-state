@@ -4,7 +4,7 @@
     attributes every change, and reports it. Read-only: it changes nothing.
 
 .DESCRIPTION
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License, see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Design: docs/drift-spec.md. One run:
       1. Health check: an Az context, the reads it needs, and (in GitHub Actions) a private repository.
@@ -96,6 +96,7 @@ Import-Module (Join-Path $PSScriptRoot 'lib/AvdRebuild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/AvdRebuildMap.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/AvdDrift.psm1') -Force
 
+$script:DriftVersion = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 $now = [datetime]::UtcNow
 $findings = [System.Collections.Generic.List[object]]::new()
 # The log shows counts, not names, when it runs in GitHub Actions (spec section 3.3); the report holds the rest.
@@ -363,6 +364,7 @@ $catalogPath = Join-Path $PSScriptRoot 'checks/catalog.json'
 $refResources = if ($declared) { Get-DriftReferencedResource -Parameters $declared.parameters -Map $map } else { $null }
 $resultsDoc = [ordered]@{
     schema    = 'avd-current-state-drift-results/v1'
+    version   = $script:DriftVersion
     generated = $now.ToString('yyyy-MM-ddTHH:mm:ssZ')
     exitCode  = $code
     catalog   = [ordered]@{ path = 'checks/catalog.json'; sha256 = (Get-FileHash -LiteralPath $catalogPath -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -375,7 +377,7 @@ if ($refResources -and (@($refResources.resourceIds).Count -gt 0 -or $refResourc
 $resultsDoc | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultsPath -Encoding utf8
 $files = [ordered]@{}
 foreach ($f in $reportPath, $resultsPath) { $files[(Split-Path $f -Leaf)] = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant() }
-[ordered]@{ schema = 'avd-current-state-drift-manifest/v1'; generated = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); exitCode = $code; files = $files } |
+[ordered]@{ schema = 'avd-current-state-drift-manifest/v1'; version = $script:DriftVersion; generated = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); exitCode = $code; files = $files } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputPath 'manifest.json') -Encoding utf8
 
 $kinds = @{}; foreach ($f in @($findings | Where-Object { $_.open })) { $kinds[$f.kind] = 1 + $(if ($kinds.ContainsKey($f.kind)) { $kinds[$f.kind] } else { 0 }) }

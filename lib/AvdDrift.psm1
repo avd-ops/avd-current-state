@@ -2,8 +2,8 @@
     Drift and conformance checks (docs/drift-spec.md): compare what avd-landing-zone last deployed with
     what is live, attribute every change, and report it, changing nothing.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Pure functions over data already read: the subscription's deployment records, the rebuild map
     (lib/AvdRebuildMap.psm1), Resource Graph change rows, Activity Log events and the reviewed rule files.

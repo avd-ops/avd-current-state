@@ -1,4 +1,4 @@
-/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
+/* Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft. MIT.
    portal.js: the assessment portal's page wiring (docs/assessment-portal-spec.md). The logic lives in
    assess-core.js; this file reads the form, shows results and keeps progress in memory (with explicit local
    JSON export/import via avdcs-portal-state/v1). It makes no network request: downloads are local blob URLs. */

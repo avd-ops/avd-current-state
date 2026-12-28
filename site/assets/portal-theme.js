@@ -1,4 +1,4 @@
-/* avd-ops portal theme v1.0.0. Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
+/* avd-ops portal theme v1.0.0. Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft. MIT.
    CSP-safe theme and dev-mode toggle for Zone A portals and Workbench (docs/assessment-portal-spec.md).
    Load synchronously in <head> without defer. Zero dynamic style elements, zero HTML-string sinks. */
 (function () {

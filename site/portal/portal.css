@@ -1,4 +1,4 @@
-/* Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
+/* Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft. MIT.
    The assessment portal (docs/assessment-portal-spec.md). Tokens, fonts and the shared portal components come
    from the avd-ops design system, vendored in ../assets/ (avd-ops docs/design-system.md), so the page makes
    no request to another site. This file holds only this page's layout. */

@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+# Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft.
 #requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 BeforeAll {

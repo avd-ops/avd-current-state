@@ -1,4 +1,5 @@
 #requires -Version 5.1
+
 <#
 .SYNOPSIS
     Exports collected read-only AVD Insights / Log Analytics telemetry into a redacted Contract C25
@@ -11,7 +12,76 @@
     baseline thresholds (RTT < 150ms, session input delay < 150ms), and runs a strict leak scan before
     writing the Contract C25 JSON file.
 
-    Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+    Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft.
+
+.PARAMETER InputPath
+    Optional collector directory containing exported AVD Insights telemetry JSON files (aliases: PackagePath, Directory).
+.PARAMETER OutputPath
+    Optional output path to write the redacted Contract C25 JSON bundle.
+.PARAMETER Connections
+    Optional in-memory WVDConnections row array.
+.PARAMETER NetworkData
+    Optional in-memory WVDConnectionNetworkData row array.
+.PARAMETER Perf
+    Optional in-memory Perf row array.
+.PARAMETER AgentHealth
+    Optional in-memory WVDAgentHealthStatus row array.
+.PARAMETER Source
+    Benchmark source classification: estate (default), lab, or sandbox.
+.PARAMETER Consent
+    Boolean flag indicating operator consent for benchmark export (default: $true).
+.PARAMETER VmSku
+    Session host VM SKU name (for example, Standard_D4ads_v5).
+.PARAMETER Vcpu
+    Session host vCPU count.
+.PARAMETER MemoryGiB
+    Session host memory in GiB.
+.PARAMETER OsDiskType
+    OS disk storage SKU (default: Premium_LRS).
+.PARAMETER JoinType
+    Session host identity join type label.
+.PARAMETER ProfileStorageSku
+    FSLogix profile storage SKU label.
+.PARAMETER ProfileAuth
+    FSLogix profile storage authentication method label.
+.PARAMETER SmbChannelEncryption
+    SMB channel encryption level label.
+.PARAMETER NetworkEgress
+    Network egress topology label.
+.PARAMETER WorkloadClass
+    Workload classification label.
+.PARAMETER WindowDays
+    Lookback window in days (1-365, default: 7).
+.PARAMETER WorkingHoursStart
+    Start of working hours in HH:mm format (default: 07:00).
+.PARAMETER WorkingHoursEnd
+    End of working hours in HH:mm format (default: 19:00).
+.PARAMETER WorkingDays
+    Array of working day abbreviations (default: Mon-Fri).
+.PARAMETER IntakePath
+    Optional C19 intake.json path supplying workingHours overrides and redaction names.
+.PARAMETER FilterWorkingHours
+    Boolean flag controlling working-hours filtering (default: $true).
+.PARAMETER ReferenceTime
+    Optional anchor timestamp for deterministic lookback evaluation.
+.PARAMETER Date
+    Optional report date string (yyyy-MM-dd).
+.PARAMETER AssessCommit
+    Optional avd-assess commit SHA recorded in provenance metadata.
+.PARAMETER PredicatesSha256
+    Optional SHA-256 digest of benchmark predicates recorded in provenance metadata.
+.PARAMETER BatchId
+    Optional sandbox or benchmark batch identifier.
+.PARAMETER RunRecordRef
+    Optional reference to the benchmark run record.
+.PARAMETER RawArtifactSha256
+    Optional SHA-256 digest of the raw input telemetry artifact.
+.PARAMETER LifecycleAttestation
+    Optional hashtable carrying lifecycle attestation metadata.
+.PARAMETER TelemetryIntegrity
+    Optional hashtable carrying telemetry integrity metadata.
+.PARAMETER PassThru
+    Return the generated Contract C25 bundle object in addition to writing -OutputPath.
 #>
 
 [CmdletBinding()]

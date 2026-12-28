@@ -126,7 +126,7 @@ if ($env:AZUREPS_HOST_ENVIRONMENT -like 'cloud-shell*' -or $env:ACC_CLOUD -eq 't
 # ---------------------------------------------
 # region Constants
 # ---------------------------------------------
-$script:CollectorVersion = '1.2.0'
+$script:CollectorVersion = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 $script:Timestamp        = Get-Date -Format 'yyyyMMddTHHmmss'
 $script:RunStartUtc     = (Get-Date).ToUniversalTime()
 $script:TranscriptStarted = $false
@@ -1905,6 +1905,7 @@ $manifestFiles = Get-ChildItem -Path $script:RootDir -Recurse -File |
 
 $manifest = [pscustomobject]@{
     PackageName      = $script:PackageName
+    CollectorVersion = $script:CollectorVersion
     GeneratedUtc     = (Get-Date).ToUniversalTime().ToString('o')
     Cloud            = $Cloud
     Identity         = $context.Account.Id

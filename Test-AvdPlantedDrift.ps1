@@ -3,8 +3,8 @@
     Offline, read-only planner and cycle scorer for the H1.5 5-fault planted-drift protocol.
 
 .DESCRIPTION
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
-    see LICENSE). Not affiliated with the author's employer or with Microsoft.
+    Read-only community tool, provided as is without warranty (MIT License,
+    see LICENSE); not affiliated with the author's employer or Microsoft.
 
     Read-only tool: makes zero Azure or network calls.
       -Plan    Reads a proposed drift baseline (-BaselinePath from avd_current_state_drift.ps1 -ProposeBaseline)
@@ -17,6 +17,33 @@
       0 = plan generated or all cycles passed (5/5 recall, 0 parameter false alarms, 0 post-revert drift)
       1 = one or more verification cycles missed a planted fault or reported a parameter false alarm
       2 = invalid input or unreadable file
+
+.PARAMETER Plan
+    Generate deterministic inject and revert az rest commands for the H1.5 5-fault protocol.
+
+.PARAMETER BaselinePath
+    Path to a proposed drift baseline JSON file produced by avd_current_state_drift.ps1 -ProposeBaseline.
+
+.PARAMETER SubscriptionId
+    Subscription ID placeholder or target value inserted into generated plan commands (default: <subscription-id>).
+
+.PARAMETER NamePrefix
+    Landing zone resource naming prefix (default: avdlz).
+
+.PARAMETER Environment
+    Landing zone environment name: dev (default), test, or prod.
+
+.PARAMETER Verify
+    Score one or more faulted and clean/reverted drift-results.json files for recall and false alarms.
+
+.PARAMETER FaultedResultsPath
+    Paths to drift-results.json files collected during faulted cycles.
+
+.PARAMETER CleanResultsPath
+    Optional paths to drift-results.json files collected during clean or post-revert cycles.
+
+.PARAMETER Json
+    Emit the plan or verification summary as JSON instead of human-readable text.
 
 .EXAMPLE
     .\Test-AvdPlantedDrift.ps1 -Plan -BaselinePath .\drift-baseline.proposed.vdpool-avdlz-dev.json -SubscriptionId <sub-id>

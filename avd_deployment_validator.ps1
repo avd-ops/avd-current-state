@@ -236,6 +236,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$script:ValidatorVersion = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
+
 # ---------------------------------------------
 # region Cloud Shell Detection
 # ---------------------------------------------
@@ -4626,6 +4628,7 @@ $tenantId = Get-Prop (Get-Prop $script:Context 'Tenant') 'Id' 'unknown'
 Add-ReportLine '# AVD Deployment Validation Report'
 Add-ReportLine ''
 Add-ReportLine "**Generated:** $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC"
+Add-ReportLine "**Version:** $script:ValidatorVersion"
 Add-ReportLine "**Mode:** $Mode"
 Add-ReportLine "**Subscription:** $($targetSubscription.Name) (``$($targetSubscription.Id)``)"
 Add-ReportLine "**Identity:** $identity"
@@ -4735,8 +4738,9 @@ $logPath = Join-Path $script:RootDir 'run-log.txt'
 
 # Manifest -- records the inputs so a report can be reproduced or compared over time
 $manifest = [pscustomobject]@{
-    PackageName    = $script:PackageName
-    GeneratedUtc   = (Get-Date).ToUniversalTime().ToString('o')
+    PackageName      = $script:PackageName
+    ValidatorVersion = $script:ValidatorVersion
+    GeneratedUtc     = (Get-Date).ToUniversalTime().ToString('o')
     Cloud          = $Cloud
     Mode           = $Mode
     Identity       = $identity
