@@ -1,7 +1,7 @@
 <#
     Shared deterministic HMAC-SHA256 pseudonymization and estate key management for avd-current-state.
 
-    Personal project, not for production use. Provided as is, without warranty of any kind (MIT License,
+    Read-only community tool. Provided as is, without warranty of any kind (MIT License,
     see LICENSE). Not affiliated with the author's employer or with Microsoft.
 
     Pure PowerShell + built-in .NET cryptography only: zero network calls, zero external modules,

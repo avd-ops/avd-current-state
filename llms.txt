@@ -21,6 +21,7 @@ Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desk
 - [Insights usage exporter](Export-AvdInsightsUsage.ps1): Exports AVD Insights / Log Analytics measured-usage facts
 - [Security posture exporter](Export-AvdSecurityPosture.ps1): Exports read-only security posture signals
 - [As-Built report generator](Export-AvdAsBuiltReport.ps1): Generates offline Markdown, zero-JS HTML, and pure-PowerShell Word (.docx) As-Built documentation from collector packages
+- [Architecture diagram exporter](Export-AvdDiagram.ps1): Generates offline static SVG, editable multi-tab Draw.io XML, and Mermaid architecture diagrams from collector packages
 
 ## Specifications
 
@@ -33,6 +34,7 @@ Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desk
 - [Companion discovery](docs/companion-discovery.md): Optional operator-run companion references outside Azure `Reader` scope
 - [Threat model](docs/threat-model.md): Assets, trust boundaries, and mitigations
 - [As-Built report spec](docs/as-built-report-spec.md): Offline Markdown, zero-JS HTML, and pure-PowerShell Word (.docx) As-Built documentation engine
+- [Architecture diagram spec](docs/diagram-spec.md): Offline multi-view SVG, Draw.io, Mermaid, and Word DrawingML `asvg:svgBlip` diagram specification
 
 ## Contracts and pinned standards
 
