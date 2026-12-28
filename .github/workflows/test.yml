@@ -31,6 +31,7 @@ jobs:
           Invoke-ScriptAnalyzer -Path ./avd_ops_reader.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
           Invoke-ScriptAnalyzer -Path ./avd_portal_publish.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
           Invoke-ScriptAnalyzer -Path ./Export-AvdAsBuiltReport.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
+          Invoke-ScriptAnalyzer -Path ./Export-AvdDiagram.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
           Invoke-ScriptAnalyzer -Path ./lib -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
           # The collector and validator: parse errors and platform compatibility only, for now.
           foreach ($p in './avd_current_state_collector.ps1', './avd_deployment_validator.ps1') {
@@ -82,6 +83,40 @@ jobs:
             Write-Host "loads: $($f.Name)"
           }
           if ($failed) { throw "$failed file(s) don't parse in Windows PowerShell 5.1." }
+
+      - name: Windows PowerShell 5.1 diagram and As-Built smoke check
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $smokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('avd-ps51-smoke-' + [guid]::NewGuid().ToString('N'))
+          try {
+            $pkg = Join-Path $smokeRoot 'pkg'
+            $subRes = Join-Path $pkg 'contoso-sub/rebuild/resources'
+            [void][System.IO.Directory]::CreateDirectory($subRes)
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText((Join-Path $pkg 'manifest.json'), '{"PackageName":"smoke","GeneratedUtc":"2026-12-27T12:00:00Z","Cloud":"commercial"}', $utf8)
+            [System.IO.File]::WriteAllText((Join-Path $subRes 'microsoft.desktopvirtualization-hostpools.json'), '[{"id":"/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-avd/providers/Microsoft.DesktopVirtualization/hostPools/hp-smoke","name":"hp-smoke","location":"eastus2","properties":{"hostPoolType":"Pooled","loadBalancerType":"BreadthFirst"}}]', $utf8)
+            [System.IO.File]::WriteAllText((Join-Path $subRes 'microsoft.network-virtualnetworks.json'), '[{"id":"/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-hub","name":"vnet-hub","properties":{"addressSpace":{"addressPrefixes":["10.0.0.0/16"]},"subnets":[{"name":"GatewaySubnet","properties":{"addressPrefix":"10.0.0.0/27"}}]}}]', $utf8)
+
+            $diagOut = Join-Path $smokeRoot 'diag-out'
+            $null = & ./Export-AvdDiagram.ps1 -PackagePath $pkg -OutputPath $diagOut -Deterministic
+            if (-not (Test-Path -LiteralPath (Join-Path $diagOut 'avd-logical.svg') -PathType Leaf)) { throw 'PS 5.1 Export-AvdDiagram missing avd-logical.svg' }
+            if (-not (Test-Path -LiteralPath (Join-Path $diagOut 'estate-diagrams.drawio') -PathType Leaf)) { throw 'PS 5.1 Export-AvdDiagram missing estate-diagrams.drawio' }
+
+            $abOut = Join-Path $smokeRoot 'ab-out'
+            $null = & ./Export-AvdAsBuiltReport.ps1 -PackagePath $pkg -OutputPath $abOut -Deterministic
+            foreach ($expected in @('as-built.html', 'as-built.md', 'as-built.docx', 'diagrams/avd-logical.svg', 'diagrams/network-topology.svg')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $abOut $expected) -PathType Leaf)) { throw "PS 5.1 Export-AvdAsBuiltReport missing $expected" }
+            }
+            $dx = Test-AvdDocxPackage -Path (Join-Path $abOut 'as-built.docx')
+            if (-not $dx.Valid) { throw "PS 5.1 DOCX invalid: $($dx.Errors -join '; ')" }
+            Write-Host 'PS 5.1 diagram + As-Built smoke check passed.'
+          } finally {
+            if (Test-Path -LiteralPath $smokeRoot) {
+              Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
 
   # The vendored avd-assess files come from a published release (avd-assess docs/distribution-spec.md,
   # sections 8 and 9). The run never fetches anything; this job proves the pin: the release named in

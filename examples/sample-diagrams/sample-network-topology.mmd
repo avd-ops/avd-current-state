@@ -1,0 +1,16 @@
+%%{init: {"theme":"base","themeVariables":{"darkMode":false,"background":"#f5f7f7","primaryColor":"#ffffff","primaryTextColor":"#0f1c1e","primaryBorderColor":"#b8c3c5","secondaryColor":"#edf1f1","tertiaryColor":"#f5f7f7","lineColor":"#4e5e62","textColor":"#0f1c1e","nodeTextColor":"#0f1c1e","titleColor":"#0f1c1e","clusterBkg":"#edf1f1","clusterBorder":"#b8c3c5","edgeLabelBackground":"#ffffff"},"flowchart":{"curve":"basis","padding":12,"nodeSpacing":36,"rankSpacing":48}}}%%
+flowchart LR
+  lgw_0["lgw-contoso-hq - 192.168.0.0/16"]:::resource
+  vnet_0["vnet-contoso-hub - Hub /16 DDoS"]:::hub
+  vnet_0_sn_0["AzureFirewallSubnet - /26"]:::resource
+  vnet_0_sn_1["GatewaySubnet - /27"]:::resource
+  vnet_1["vnet-contoso-avd - Spoke /16"]:::spoke
+  vnet_1_sn_0["snet-avd-hosts - /24 NSG UDR- FW AVD hp-contoso-pooled"]:::resource
+  vnet_1_sn_1["snet-private-endpoints - /24 PE"]:::resource
+  vnet_0 -->|"Reciprocal (UseRemoteGw mismatch)"| vnet_1
+  lgw_0 -->|"IPsec (Connected)"| vnet_0
+  classDef resource fill:#ffffff,stroke:#b8c3c5,color:#0f1c1e,stroke-width:1px
+  classDef hub fill:#e1f2ef,stroke:#0b7a6e,color:#0f1c1e,stroke-width:1.5px
+  classDef spoke fill:#edf1f1,stroke:#b8c3c5,color:#0f1c1e,stroke-width:1px
+  classDef avd fill:#e4edfb,stroke:#1d4785,color:#1d4785,stroke-width:1px
+  classDef broken fill:#fbe7e7,stroke:#b42323,color:#b42323,stroke-width:1.5px,stroke-dasharray:5 4

@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mxfile host="avd-ops.dev" modified="2020-01-01T00:00:00Z" agent="avd-current-state" version="1.0" type="device">
+  <diagram id="avd-logical" name="AVD Logical and Data-Plane Flow">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1176" pageHeight="462" math="0" shadow="0">
+      <root>
+        <mxCell id="avd_logical_0" />
+        <mxCell id="avd_logical_1" parent="avd_logical_0" />
+        <mxCell id="avd_logical_banner" value="AVD Logical and Data-Plane Flow [PRIVATE — UNREDACTED]" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;fontStyle=1;verticalAlign=middle;align=left;spacingLeft=10;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="20" y="12" width="1136" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_0" value="Users and Entra ID&#xA;CA=1, Intune=1" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/identity/Entra_ID_Protection.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="50" y="98" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_1" value="ws-contoso-prod&#xA;PNA: Enabled" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/compute/Azure_Virtual_Desktop.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="326" y="98" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_2" value="ag-contoso-apps&#xA;RemoteApp" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/compute/Azure_Virtual_Desktop.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="326" y="170" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_3" value="ag-contoso-desktop&#xA;Desktop" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/compute/Azure_Virtual_Desktop.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="326" y="242" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_4" value="hp-contoso-personal&#xA;Personal | 1/1 hosts (Unknown)" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/compute/Azure_Virtual_Desktop.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="602" y="98" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_5" value="hp-contoso-pooled&#xA;Pooled | 2/2 hosts (Unknown)" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/compute/Azure_Virtual_Desktop.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="602" y="170" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_6" value="sp-contoso-prod&#xA;TZ: Eastern Standard Time" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/compute/Azure_Virtual_Desktop.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="602" y="242" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_7" value="stcontosoprofiles&#xA;Premium_ZRS | AADKERB" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/storage/Storage_Accounts.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="878" y="98" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_8" value="pe-stcontosoprofiles-file&#xA;PE (file)" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/networking/Private_Endpoint.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="878" y="170" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_9" value="kv-contoso-avd&#xA;Key Vault" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/security/Key_Vaults.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="878" y="242" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_n_10" value="law-contoso-avd&#xA;Log Analytics" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/analytics/Log_Analytics_Workspaces.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="avd_logical_1">
+          <mxGeometry x="878" y="314" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_0" value="Auth" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_0" target="avd_logical_n_1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_1" target="avd_logical_n_3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_1" target="avd_logical_n_2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_2" target="avd_logical_n_5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_3" target="avd_logical_n_5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_5" value="Scales" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_6" target="avd_logical_n_5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_4" target="avd_logical_n_7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_4" target="avd_logical_n_8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_4" target="avd_logical_n_9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="avd_logical_e_9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="avd_logical_1" source="avd_logical_n_4" target="avd_logical_n_10">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="network-topology" name="Hub-Spoke and On-Premises Network Topology">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="920" pageHeight="404" math="0" shadow="0">
+      <root>
+        <mxCell id="network_topology_0" />
+        <mxCell id="network_topology_1" parent="network_topology_0" />
+        <mxCell id="network_topology_banner" value="Hub-Spoke and On-Premises Network Topology [PRIVATE — UNREDACTED]" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;fontStyle=1;verticalAlign=middle;align=left;spacingLeft=10;" vertex="1" parent="network_topology_1">
+          <mxGeometry x="20" y="12" width="880" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_grp_0" value="vnet-contoso-hub [Hub | /16 | DDoS]" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#e1f2ef;strokeColor=#0b7a6e;strokeWidth=2;fontColor=#0f1c1e;fontStyle=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=8;arcSize=8;" vertex="1" parent="network_topology_1">
+          <mxGeometry x="312" y="98" width="244" height="212" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_grp_1" value="vnet-contoso-avd [Spoke | /16]" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#b8c3c5;strokeWidth=1.5;fontColor=#0f1c1e;fontStyle=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=8;arcSize=8;" vertex="1" parent="network_topology_1">
+          <mxGeometry x="588" y="98" width="244" height="212" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_n_0" value="lgw-contoso-hq&#xA;192.168.0.0/16" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/networking/Virtual_Network_Gateways.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="network_topology_1">
+          <mxGeometry x="50" y="98" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_n_1" value="vnet-contoso-hub&#xA;Hub | /16 | DDoS" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/networking/Virtual_Networks.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="network_topology_grp_0">
+          <mxGeometry x="14" y="34" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_n_2" value="AzureFirewallSubnet&#xA;/26" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;verticalAlign=middle;align=left;spacingLeft=6;arcSize=6;" vertex="1" parent="network_topology_grp_0">
+          <mxGeometry x="14" y="90" width="216" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_n_3" value="GatewaySubnet&#xA;/27" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;verticalAlign=middle;align=left;spacingLeft=6;arcSize=6;" vertex="1" parent="network_topology_grp_0">
+          <mxGeometry x="14" y="146" width="216" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_n_4" value="vnet-contoso-avd&#xA;Spoke | /16" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/networking/Virtual_Networks.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="network_topology_grp_1">
+          <mxGeometry x="14" y="34" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_n_5" value="snet-avd-hosts&#xA;/24 [NSG] [UDR-&gt;FW] AVD: hp-contoso-pooled" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;verticalAlign=middle;align=left;spacingLeft=6;arcSize=6;" vertex="1" parent="network_topology_grp_1">
+          <mxGeometry x="14" y="90" width="216" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_n_6" value="snet-private-endpoints&#xA;/24 [PE]" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;verticalAlign=middle;align=left;spacingLeft=6;arcSize=6;" vertex="1" parent="network_topology_grp_1">
+          <mxGeometry x="14" y="146" width="216" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_e_0" value="Reciprocal (UseRemoteGw mismatch)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="network_topology_1" source="network_topology_n_1" target="network_topology_n_4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="network_topology_e_1" value="IPsec (Connected)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="network_topology_1" source="network_topology_n_0" target="network_topology_n_1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="estate-hierarchy" name="Estate Governance and Subscription Hierarchy">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="920" pageHeight="462" math="0" shadow="0">
+      <root>
+        <mxCell id="estate_hierarchy_0" />
+        <mxCell id="estate_hierarchy_1" parent="estate_hierarchy_0" />
+        <mxCell id="estate_hierarchy_banner" value="Estate Governance and Subscription Hierarchy [PRIVATE — UNREDACTED]" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;fontStyle=1;verticalAlign=middle;align=left;spacingLeft=10;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="20" y="12" width="880" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_0" value="contoso-avd-legacy&#xA;Status: Skipped" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/general/Subscriptions.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="326" y="98" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_1" value="Unknown / Uncollected MG&#xA;Missing chain evidence" style="rounded=1;whiteSpace=wrap;html=0;dashed=1;fillColor=#ffffff;strokeColor=#b8c3c5;strokeWidth=1.5;fontColor=#4e5e62;verticalAlign=middle;align=center;arcSize=8;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="50" y="98" width="216" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_2" value="contoso-avd-platform&#xA;Locks=0 | Policies=0" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/general/Subscriptions.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="326" y="170" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_3" value="Platform&#xA;Management Group" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/general/Management_Groups.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="50" y="170" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_4" value="Contoso Root&#xA;Management Group" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/general/Management_Groups.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="50" y="242" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_5" value="contoso-avd-prod&#xA;Locks=0 | Policies=0" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/general/Subscriptions.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="326" y="242" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_6" value="AVD Workloads&#xA;Management Group" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/general/Management_Groups.svg;html=0;fontColor=#0f1c1e;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="50" y="314" width="44" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_7" value="rg-avd-prod&#xA;AVD=6 Net=2 Comp=2 Stor=1 Ops=0" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;verticalAlign=middle;align=left;spacingLeft=6;arcSize=6;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="602" y="98" width="216" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_8" value="rg-net-prod&#xA;AVD=0 Net=6 Comp=0 Stor=0 Ops=0" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;verticalAlign=middle;align=left;spacingLeft=6;arcSize=6;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="602" y="170" width="216" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_9" value="rg-net-platform&#xA;AVD=0 Net=5 Comp=0 Stor=0 Ops=0" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;verticalAlign=middle;align=left;spacingLeft=6;arcSize=6;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="602" y="242" width="216" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_n_10" value="rg-ops&#xA;AVD=0 Net=0 Comp=0 Stor=0 Ops=2" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#dae1e2;fontColor=#0f1c1e;verticalAlign=middle;align=left;spacingLeft=6;arcSize=6;" vertex="1" parent="estate_hierarchy_1">
+          <mxGeometry x="602" y="314" width="216" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_0" value="Partial RBAC" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;dashed=1;dashPattern=2 3;strokeColor=#4e5e62;strokeWidth=1.3;fontColor=#4e5e62;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_1" target="estate_hierarchy_n_0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_3" target="estate_hierarchy_n_4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_4" target="estate_hierarchy_n_2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_6" target="estate_hierarchy_n_4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_4" target="estate_hierarchy_n_5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_5" target="estate_hierarchy_n_7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_5" target="estate_hierarchy_n_8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_2" target="estate_hierarchy_n_9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estate_hierarchy_e_8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;strokeColor=#4e5e62;strokeWidth=1.5;fontColor=#0f1c1e;" edge="1" parent="estate_hierarchy_1" source="estate_hierarchy_n_2" target="estate_hierarchy_n_10">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

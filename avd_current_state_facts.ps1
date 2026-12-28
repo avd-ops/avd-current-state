@@ -112,6 +112,11 @@ $ErrorActionPreference = 'Stop'
 $script:FactsVersion = '1.2.0'
 $script:TempDirs = New-Object System.Collections.Generic.List[string]
 $script:RedactedValues = 0
+$script:PseudonymModule = Join-Path $PSScriptRoot 'lib/AvdPseudonym.psm1'
+if (-not (Test-Path -LiteralPath $script:PseudonymModule -PathType Leaf)) {
+    throw 'Missing lib/AvdPseudonym.psm1 beside avd_current_state_facts.ps1.'
+}
+Import-Module $script:PseudonymModule -Global -Force -ErrorAction Stop
 
 # Values from these fields may name customer things. They feed the leak check, never the output.
 $script:NameFields = @('Name', 'ResourceGroupName', 'VaultName', 'StorageAccountName', 'HostPool', 'VMName',
@@ -202,12 +207,7 @@ function Get-Sha256Hex {
 function Get-Pseudonym {
     # <kind>-<8 hex>: HMAC-SHA256 over "<kind>|<lowercased resource ID>" with the estate key.
     param([string]$Kind, [string]$Value)
-    if ([string]::IsNullOrWhiteSpace($Value)) { return $null }
-    $hmac = New-Object System.Security.Cryptography.HMACSHA256 (, $script:Key)
-    try {
-        $bytes = $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes("$Kind|$($Value.Trim().ToLowerInvariant())"))
-    } finally { $hmac.Dispose() }
-    return "$Kind-" + (-join ($bytes[0..3] | ForEach-Object { $_.ToString('x2') }))
+    return (Get-AvdcsPseudonym -Kind $Kind -Value $Value -Key $script:Key)
 }
 
 function Get-PublicValue {
@@ -2787,18 +2787,11 @@ try {
         Import-Module $govMod -Force
         $cafReqTags = Get-AvdCafBindingRequiredTag -Path $CafBindingPath
     }
-    if (-not (Test-Path -LiteralPath $KeyPath)) {
-        if (-not $NewKey) { throw "Key file not found: $KeyPath. Pass -NewKey to create one for a new estate." }
-        $bytes = New-Object byte[] 32
-        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-        $keyDir = Split-Path -Parent ([System.IO.Path]::GetFullPath($KeyPath))
-        if (-not (Test-Path -LiteralPath $keyDir)) { New-Item -ItemType Directory -Path $keyDir -Force | Out-Null }
-        [System.IO.File]::WriteAllText([System.IO.Path]::GetFullPath($KeyPath), [Convert]::ToBase64String($bytes))
+    $keyRes = Resolve-AvdcsEstateKey -KeyPath $KeyPath -NewKey:$NewKey
+    if ($keyRes.Source -eq 'created') {
         Write-FactsLog "Created a new estate key at $KeyPath. Keep it with the vault; never commit it." -Level WARN
     }
-    $script:Key = [Convert]::FromBase64String(([System.IO.File]::ReadAllText([System.IO.Path]::GetFullPath($KeyPath))).Trim())
-    if ($script:Key.Length -lt 32) { throw "The key in $KeyPath is shorter than 32 bytes." }
+    $script:Key = $keyRes.Key
 
     $packages = Resolve-Package -Paths $PackagePath
     if ($packages.Count -eq 0) { throw 'No collector or validator package found.' }

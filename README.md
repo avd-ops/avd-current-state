@@ -33,7 +33,8 @@ living knowledge base of the estate.
 | Script | When to run | What it answers |
 |---|---|---|
 | [`avd_current_state_collector.ps1`](#current-state-collector) | Any time | *What is in this environment today?* Produces a portable evidence package (add `-AsBuilt` in Full mode to generate offline As-Built docs). |
-| [`Export-AvdAsBuiltReport.ps1`](#as-built-documentation-report) | After a collector run | *How do we hand operators and stakeholders a full As-Built document?* Offline Markdown, strict zero-JS HTML, and pure-PowerShell Word (`.docx`) report generator. |
+| [`Export-AvdAsBuiltReport.ps1`](#as-built-documentation-report) | After a collector run | *How do we hand operators and stakeholders a full As-Built document?* Offline Markdown, strict zero-JS HTML, and pure-PowerShell Word (`.docx`) report generator with inline architecture diagrams. |
+| `Export-AvdDiagram.ps1` | After a collector run | *How do we draw shareable or editable AVD architecture diagrams offline?* Multi-view static SVG, editable `.drawio`, Mermaid `.mmd`, and 7-state coverage report (redacted by default via `lib/AvdPseudonym.psm1`). |
 | [`avd_deployment_validator.ps1`](#deployment-validator) | Before and after an AVD deployment | *Is this subscription ready to deploy, and did the deployment land correctly?* Produces a pass/fail report. |
 | [`avd_current_state_facts.ps1`](#facts-snapshot-for-the-brain-and-avd-swarm) | After a collector or validator run | *What can the brain's agents know about this estate?* Turns the packages into one redacted facts snapshot: counts, public values and pseudonyms, no names or IDs. |
 | [`avd_current_state_drift.ps1`](#drift-check) | On a schedule, from a private repository | *Does the estate still match what the landing zone deployed, and who changed what?* Reports drift and unexplained changes; changes nothing. |
@@ -422,7 +423,8 @@ The collector and the validator also write their report as one HTML file (`summa
 
 - [`examples/sample-summary.html`](examples/sample-summary.html) — collector summary report with workload overview, `Azure/FederalAVD` accelerator indicators, empty-state warnings, and full provenance footer.
 - [`examples/sample-status-report.html`](examples/sample-status-report.html) — redacted `-StatusReport` dashboard built from synthetic `C11` facts and `C21` assessment outcomes with keyed pseudonyms only.
-- [`examples/sample-as-built.html`](examples/sample-as-built.html) — full multi-plane As-Built documentation preview (dual-subscription `contoso` estate, sticky TOC, collapsible sections, strict zero-JS CSP, print-to-PDF layout).
+- [`examples/sample-as-built.html`](examples/sample-as-built.html) — full multi-plane As-Built documentation preview (dual-subscription `contoso` estate, embedded multi-view SVG diagrams, sticky TOC, collapsible sections, strict zero-JS CSP, print-to-PDF layout).
+- [`examples/sample-diagrams/`](examples/sample-diagrams/) — synthetic multi-view offline diagrams (`sample-avd-logical.svg`, `sample-network-topology.svg`, `sample-estate-hierarchy.svg`, `sample-estate-diagrams.drawio`, and `.mmd` sources).
 
 Regenerate or verify all three previews offline with:
 
@@ -572,15 +574,23 @@ name is in the log and the state line (`assessment`).
 
 ---
 
-### As-Built documentation report
+### As-Built documentation report & architecture diagrams
 
-[`Export-AvdAsBuiltReport.ps1`](docs/reference/Export-AvdAsBuiltReport.md) turns an existing collector directory or `.zip` archive into stakeholder- and operations-ready As-Built documentation across **Markdown** (`as-built.md`), **strict zero-JS offline HTML** (`as-built.html`), and **editable Word (`.docx`)** (`as-built.docx`) with zero external PowerShell modules, zero Word COM automation, and zero Azure or network calls ([spec](docs/as-built-report-spec.md)).
+[`Export-AvdAsBuiltReport.ps1`](docs/reference/Export-AvdAsBuiltReport.md) turns an existing collector directory or `.zip` archive into stakeholder- and operations-ready As-Built documentation across **Markdown** (`as-built.md`), **strict zero-JS offline HTML** (`as-built.html`), and **editable Word (`.docx`)** (`as-built.docx`) with zero external PowerShell modules, zero Word COM automation, and zero Azure or network calls ([spec](docs/as-built-report-spec.md)). By default when the `topology` section is included, it also stages and embeds multi-view static SVGs (`avd-logical`, `network-topology`, and conditional `estate-hierarchy`) inline in HTML and Word (DrawingML `asvg:svgBlip` + pure-PowerShell PNG fallback) alongside companion `diagrams/*.svg`, `diagrams/*.mmd`, `diagrams/estate-diagrams.drawio`, and `diagrams/diagram-report.json` (opt out with `-NoDiagram`, or pass `-DiagramSvgPath` and optional `-DiagramPngPath`).
 
-> **Private, unredacted deliverable:** As-Built reports intentionally render real resource names, prefixes, and decoded settings and carry a prominent `PRIVATE / UNREDACTED` banner on every format. Keep outputs inside approved private storage; for external or AI sharing, use `avd_current_state_facts.ps1 -StatusReport`.
+`Export-AvdDiagram.ps1` generates those offline multi-view diagrams standalone ([diagram spec](docs/diagram-spec.md)) and defaults to **`-Mode Redacted`** using `lib/AvdPseudonym.psm1` (`-KeyPath` matches C11 `facts.json` pseudonyms; omitted `-KeyPath` uses an ephemeral CSPRNG key) with a fail-closed redaction leak scanner across every output file.
+
+> **Private, unredacted deliverable:** As-Built reports intentionally render real resource names, prefixes, and decoded settings and carry a prominent `PRIVATE / UNREDACTED` banner on every format. Keep outputs inside approved private storage; for external or AI sharing, use `avd_current_state_facts.ps1 -StatusReport` or `Export-AvdDiagram.ps1 -Mode Redacted`.
 
 ```powershell
-# Standalone against an existing collector ZIP (writes <zip-name>-as-built/ beside it)
+# Standalone redacted architecture diagrams (safe default; pass -KeyPath to match C11 facts.json)
+./Export-AvdDiagram.ps1 -PackagePath ./avd-current-state-20261227T120000.zip -KeyPath ../avd-brain/.brain/facts.key
+
+# Standalone As-Built report against an existing collector ZIP (includes auto-generated diagrams/)
 ./Export-AvdAsBuiltReport.ps1 -PackagePath ./avd-current-state-20261227T120000.zip
+
+# As-Built report without auto-generated diagrams/
+./Export-AvdAsBuiltReport.ps1 -PackagePath ./avd-current-state-20261227T120000.zip -NoDiagram
 
 # Opt-in during a Full collector run (writes after manifest.json and ZIP creation)
 ./avd_current_state_collector.ps1 -AsBuilt
@@ -589,7 +599,7 @@ name is in the log and the state line (`assessment`).
 ./avd_current_state.ps1 -Routine asbuilt -Invoke -RoutineArgs @{ PackagePath = './pkg'; OutputPath = './out' }
 ```
 
-Preview the layout offline with [`examples/sample-as-built.html`](examples/sample-as-built.html).
+Preview the layouts offline with [`examples/sample-as-built.html`](examples/sample-as-built.html) and [`examples/sample-diagrams/`](examples/sample-diagrams/).
 
 ---
 

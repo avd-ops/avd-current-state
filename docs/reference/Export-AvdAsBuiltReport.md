@@ -20,7 +20,9 @@ Generates offline As-Built documentation (HTML, Markdown, and editable Word .doc
 | `-AssessmentPath` | string | no | `''` | Optional path to a C21 assessment JSON file (max 25 MiB) rendered as Appendix A. |
 | `-ValidationPath` | string | no | `''` | Optional path to a deployment validator output directory or `validation-results.json` (max 25 MiB) rendered as Appendix B. |
 | `-LocalPath` | string | no | `''` | Optional path to a directory containing `AvdLocal.psm1` `local-facts.json` files (max 50 MiB total / 500 files) rendered as Appendix C. |
-| `-DiagramSvgPath` | string | no | `''` | Optional path to an operator-supplied static `.svg` diagram (max 5 MiB) validated against a strict allowlist and embedded in `as-built.html` only. |
+| `-DiagramSvgPath` | string | no | `''` | Optional path to an operator-supplied static `.svg` diagram (max 5 MiB) validated against a strict namespace/element/attribute allowlist and embedded in both `as-built.html` and `as-built.docx` (using DrawingML `asvg:svgBlip` with a fallback PNG). |
+| `-DiagramPngPath` | string | no | `''` | Optional path to a raster `.png` fallback image (max 5 MiB, <= 4096x4096, clean chunk allowlist) paired with `-DiagramSvgPath` for older Word or LibreOffice viewers. Invalid without `-DiagramSvgPath`. |
+| `-NoDiagram` | switch | no |  | Disables automatic multi-view diagram generation and the companion `diagrams/` directory when the topology section is rendered. Mutually exclusive with `-DiagramSvgPath` and `-DiagramPngPath`. |
 | `-MaxRows` | int | no | `250` | Per-table row cap (10-10000). |
 | `-Log` | switch | no |  | Writes a bounded, structured UTF-8 no-BOM event log (`as-built.log`, max 5 MiB), scanned before publication. |
 | `-Deterministic` | switch | no |  | Pins fixed provenance and `docProps/core.xml` timestamps for reproducible same-runtime output bytes. |

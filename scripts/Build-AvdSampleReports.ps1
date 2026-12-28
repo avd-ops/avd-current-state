@@ -1,22 +1,23 @@
-﻿# Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.
+# Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.
 
 <#
 .SYNOPSIS
     Generates or verifies the committed 100% synthetic sample HTML reports under examples/.
 
 .DESCRIPTION
-    Builds deterministic, fully offline, zero-script HTML previews using lib/AvdReport.psm1 and
-    the pinned design system assets in site/assets/. Makes zero Azure, Microsoft Graph, or
-    network calls. Contains only synthetic contoso names, all-zero placeholder GUIDs (summary),
-    and keyed pseudonyms (redacted status report).
+    Builds deterministic, fully offline, zero-script HTML previews and synthetic architecture diagrams
+    using lib/AvdReport.psm1, lib/AvdAsBuilt.psm1, lib/AvdDiagram.psm1, and the pinned design system
+    assets in site/assets/. Makes zero Azure, Microsoft Graph, or network calls. Contains only
+    synthetic contoso names, all-zero placeholder GUIDs, RFC 1918 / RFC 5737 prefixes, and keyed
+    pseudonyms (redacted status report).
 
 .PARAMETER Root
     Repository root containing lib/AvdReport.psm1, site/assets/, and examples/.
 
 .PARAMETER Check
-    Verifies that examples/sample-summary.html, examples/sample-status-report.html, and
-    examples/sample-as-built.html match the deterministic generator output byte-for-byte without
-    modifying files. Exits non-zero if missing or out of date.
+    Verifies that examples/sample-summary.html, examples/sample-status-report.html,
+    examples/sample-as-built.html, and examples/sample-diagrams/* match the deterministic generator
+    output byte-for-byte without modifying files. Exits non-zero if missing or out of date.
 
 .EXAMPLE
     pwsh -NoProfile -File ./scripts/Build-AvdSampleReports.ps1
@@ -211,12 +212,18 @@ $sampleAssessment = @{
 
 $statusMd = @(ConvertTo-AvdcsStatusMarkdown -Snapshot $sampleSnapshot -Assessment $sampleAssessment -ScriptVersion 'synthetic-sample')
 
-# 3. Synthetic multi-plane dual-subscription As-Built report (uses lib/AvdAsBuilt.psm1 directly).
+# 3. Synthetic multi-plane dual-subscription As-Built report & diagrams.
 $asBuiltMod = Join-Path $resolvedRoot 'lib/AvdAsBuilt.psm1'
-if (-not (Test-Path -LiteralPath $asBuiltMod)) {
-    throw "Missing lib/AvdAsBuilt.psm1 under $resolvedRoot."
+$diagramMod = Join-Path $resolvedRoot 'lib/AvdDiagram.psm1'
+$pseudoMod = Join-Path $resolvedRoot 'lib/AvdPseudonym.psm1'
+foreach ($mPath in @($pseudoMod, $asBuiltMod, $diagramMod)) {
+    if (-not (Test-Path -LiteralPath $mPath)) {
+        throw "Missing required module under $resolvedRoot`: $mPath"
+    }
 }
+Import-Module $pseudoMod -Force
 Import-Module $asBuiltMod -Force
+Import-Module $diagramMod -Force
 
 function Write-SampleJsonUtf8 {
     param([string]$Path, $Data)
@@ -226,7 +233,9 @@ function Write-SampleJsonUtf8 {
 }
 
 $tmpSamplePkg = Join-Path ([System.IO.Path]::GetTempPath()) ('avdcs-sample-asbuilt-' + [guid]::NewGuid().ToString('N'))
+$tmpSampleDiag = Join-Path ([System.IO.Path]::GetTempPath()) ('avdcs-sample-diag-' + [guid]::NewGuid().ToString('N'))
 $asBuiltHtml = ''
+$sampleDiagTexts = [ordered]@{}
 try {
     $prodSub = Join-Path $tmpSamplePkg 'contoso-avd-prod'
     $platSub = Join-Path $tmpSamplePkg 'contoso-avd-platform'
@@ -246,6 +255,11 @@ try {
         SubscriptionsTargeted  = 3
         SubscriptionsCollected = 2
         SubscriptionsSkipped   = 1
+        Subscriptions          = @(
+            @{ SubscriptionId = '00000000-0000-0000-0000-000000000000'; SubscriptionName = 'contoso-avd-prod'; Status = 'Collected' },
+            @{ SubscriptionId = '00000000-0000-0000-0000-000000000001'; SubscriptionName = 'contoso-avd-platform'; Status = 'Collected' },
+            @{ SubscriptionId = '00000000-0000-0000-0000-000000000002'; SubscriptionName = 'contoso-avd-legacy'; Status = 'Skipped' }
+        )
         PlanesCollected        = [ordered]@{
             azure            = @{ status = 'collected' }
             entra            = @{ status = 'collected' }
@@ -273,12 +287,51 @@ try {
         landingZoneCommit = '0000000000000000000000000000000000000000'
     })
 
-    $hpPooledId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-pooled'
-    $hpPersonalId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-personal'
-    $vnetHubId = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-net-platform/providers/Microsoft.Network/virtualNetworks/vnet-contoso-hub'
-    $vnetSpokeId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net-prod/providers/Microsoft.Network/virtualNetworks/vnet-contoso-avd'
+    $subProdId = '00000000-0000-0000-0000-000000000000'
+    $subPlatId = '00000000-0000-0000-0000-000000000001'
+    $hpPooledId = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-pooled"
+    $hpPersonalId = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-personal"
+    $wsId = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/workspaces/ws-contoso-prod"
+    $agDesktopId = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/applicationGroups/ag-contoso-desktop"
+    $agAppsId = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/applicationGroups/ag-contoso-apps"
+    $vnetHubId = "/subscriptions/$subPlatId/resourceGroups/rg-net-platform/providers/Microsoft.Network/virtualNetworks/vnet-contoso-hub"
+    $vnetSpokeId = "/subscriptions/$subProdId/resourceGroups/rg-net-prod/providers/Microsoft.Network/virtualNetworks/vnet-contoso-avd"
+    $snetHostsId = "$vnetSpokeId/subnets/snet-avd-hosts"
+    $snetPeId = "$vnetSpokeId/subnets/snet-private-endpoints"
+    $snetGwId = "$vnetHubId/subnets/GatewaySubnet"
+    $snetFwId = "$vnetHubId/subnets/AzureFirewallSubnet"
+    $nsgHostsId = "/subscriptions/$subProdId/resourceGroups/rg-net-prod/providers/Microsoft.Network/networkSecurityGroups/nsg-avd-hosts"
+    $rtSpokeId = "/subscriptions/$subProdId/resourceGroups/rg-net-prod/providers/Microsoft.Network/routeTables/rt-avd-spoke"
+    $stId = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.Storage/storageAccounts/stcontosoprofiles"
+    $peId = "/subscriptions/$subProdId/resourceGroups/rg-net-prod/providers/Microsoft.Network/privateEndpoints/pe-stcontosoprofiles-file"
+    $pdnsId = "/subscriptions/$subProdId/resourceGroups/rg-net-prod/providers/Microsoft.Network/privateDnsZones/privatelink.file.core.windows.net"
+    $vm0Id = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.Compute/virtualMachines/sh-contoso-00"
+    $vm1Id = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.Compute/virtualMachines/sh-contoso-01"
+    $vgwId = "/subscriptions/$subPlatId/resourceGroups/rg-net-platform/providers/Microsoft.Network/virtualNetworkGateways/vgw-contoso-hub"
+    $afwId = "/subscriptions/$subPlatId/resourceGroups/rg-net-platform/providers/Microsoft.Network/azureFirewalls/afw-contoso-hub"
+    $lgwId = "/subscriptions/$subPlatId/resourceGroups/rg-net-platform/providers/Microsoft.Network/localNetworkGateways/lgw-contoso-hq"
+    $kvId = "/subscriptions/$subPlatId/resourceGroups/rg-ops/providers/Microsoft.KeyVault/vaults/kv-contoso-avd"
+    $lawId = "/subscriptions/$subPlatId/resourceGroups/rg-ops/providers/Microsoft.OperationalInsights/workspaces/law-contoso-avd"
 
     # Subscription 1: contoso-avd-prod
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.resources-subscriptions.json') -Data @(
+        [ordered]@{
+            id             = "/subscriptions/$subProdId"
+            subscriptionId = $subProdId
+            name           = 'contoso-avd-prod'
+            tenantId       = '00000000-0000-0000-0000-000000000000'
+            properties     = [ordered]@{
+                managementGroupAncestorsChain = @(
+                    @{ name = 'mg-contoso-avd'; displayName = 'AVD Workloads' },
+                    @{ name = 'mg-contoso-root'; displayName = 'Contoso Root' }
+                )
+            }
+        }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.resources-subscriptions-resourcegroups.json') -Data @(
+        @{ id = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod"; name = 'rg-avd-prod'; location = 'eastus2'; subscriptionId = $subProdId },
+        @{ id = "/subscriptions/$subProdId/resourceGroups/rg-net-prod"; name = 'rg-net-prod'; location = 'eastus2'; subscriptionId = $subProdId }
+    )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.desktopvirtualization-hostpools.json') -Data @(
         [ordered]@{
             id         = $hpPooledId
@@ -310,18 +363,28 @@ try {
         }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.desktopvirtualization-workspaces.json') -Data @(
-        [ordered]@{ name = 'ws-contoso-prod'; location = 'eastus2'; properties = [ordered]@{ friendlyName = 'Contoso Virtual Desktop'; publicNetworkAccess = 'Enabled'; applicationGroupReferences = @('ag-contoso-desktop', 'ag-contoso-apps') } }
+        [ordered]@{ id = $wsId; name = 'ws-contoso-prod'; location = 'eastus2'; properties = [ordered]@{ friendlyName = 'Contoso Virtual Desktop'; publicNetworkAccess = 'Enabled'; applicationGroupReferences = @($agDesktopId, $agAppsId) } }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.desktopvirtualization-applicationgroups.json') -Data @(
-        [ordered]@{ name = 'ag-contoso-desktop'; properties = [ordered]@{ applicationGroupType = 'Desktop'; hostPoolArmPath = $hpPooledId; friendlyName = 'Pooled Desktop' } },
-        [ordered]@{ name = 'ag-contoso-apps'; properties = [ordered]@{ applicationGroupType = 'RemoteApp'; hostPoolArmPath = $hpPooledId; friendlyName = 'Published Apps' } }
+        [ordered]@{ id = $agDesktopId; name = 'ag-contoso-desktop'; location = 'eastus2'; properties = [ordered]@{ applicationGroupType = 'Desktop'; hostPoolArmPath = $hpPooledId; friendlyName = 'Pooled Desktop' } },
+        [ordered]@{ id = $agAppsId; name = 'ag-contoso-apps'; location = 'eastus2'; properties = [ordered]@{ applicationGroupType = 'RemoteApp'; hostPoolArmPath = $hpPooledId; friendlyName = 'Published Apps' } }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.desktopvirtualization-scalingplans.json') -Data @(
-        [ordered]@{ name = 'sp-contoso-prod'; location = 'eastus2'; properties = [ordered]@{ timeZone = 'Eastern Standard Time'; exclusionTag = 'avd-no-autoscale'; schedules = @(@{ name = 'Weekdays' }) } }
+        [ordered]@{
+            id         = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/scalingPlans/sp-contoso-prod"
+            name       = 'sp-contoso-prod'
+            location   = 'eastus2'
+            properties = [ordered]@{
+                timeZone           = 'Eastern Standard Time'
+                exclusionTag       = 'avd-no-autoscale'
+                schedules          = @(@{ name = 'Weekdays' })
+                hostPoolReferences = @(@{ hostPoolArmPath = $hpPooledId; scalingPlanEnabled = $true })
+            }
+        }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $prodSub 'avd-session-hosts.json') -Data @(
-        [ordered]@{ HostPoolName = 'hp-contoso-pooled'; Name = 'hp-contoso-pooled/sh-contoso-00'; Status = 'Available'; AllowNewSession = $true; AgentVersion = '1.0.9999.0'; AssignedUser = ''; LastHeartBeat = '2026-12-21T15:58:00Z' },
-        [ordered]@{ HostPoolName = 'hp-contoso-pooled'; Name = 'hp-contoso-pooled/sh-contoso-01'; Status = 'Available'; AllowNewSession = $true; AgentVersion = '1.0.9999.0'; AssignedUser = ''; LastHeartBeat = '2026-12-21T15:58:00Z' },
+        [ordered]@{ HostPoolName = 'hp-contoso-pooled'; Name = 'hp-contoso-pooled/sh-contoso-00'; Status = 'Available'; AllowNewSession = $true; AgentVersion = '1.0.9999.0'; AssignedUser = ''; LastHeartBeat = '2026-12-21T15:58:00Z'; ResourceId = $vm0Id },
+        [ordered]@{ HostPoolName = 'hp-contoso-pooled'; Name = 'hp-contoso-pooled/sh-contoso-01'; Status = 'Available'; AllowNewSession = $true; AgentVersion = '1.0.9999.0'; AssignedUser = ''; LastHeartBeat = '2026-12-21T15:58:00Z'; ResourceId = $vm1Id },
         [ordered]@{ HostPoolName = 'hp-contoso-personal'; Name = 'hp-contoso-personal/sh-contoso-p0'; Status = 'Available'; AllowNewSession = $true; AgentVersion = '1.0.9999.0'; AssignedUser = 'user1@contoso.com'; LastHeartBeat = '2026-12-21T15:57:00Z' }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRest 'applications.json') -Data ([ordered]@{
@@ -329,14 +392,14 @@ try {
         items  = @(@{ name = 'edge'; properties = @{ friendlyName = 'Microsoft Edge'; filePath = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'; showInPortal = $true } })
     })
     Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.compute-virtualmachines.json') -Data @(
-        [ordered]@{ id = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-prod/providers/Microsoft.Compute/virtualMachines/sh-contoso-00'; name = 'sh-contoso-00'; location = 'eastus2'; zones = @('1'); properties = [ordered]@{ hardwareProfile = @{ vmSize = 'Standard_D4s_v5' }; extended = @{ instanceView = @{ powerState = @{ code = 'PowerState/running' } } }; securityProfile = @{ securityType = 'TrustedLaunch' }; licenseType = 'Windows_Client' } },
-        [ordered]@{ id = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-prod/providers/Microsoft.Compute/virtualMachines/sh-contoso-01'; name = 'sh-contoso-01'; location = 'eastus2'; zones = @('2'); properties = [ordered]@{ hardwareProfile = @{ vmSize = 'Standard_D4s_v5' }; extended = @{ instanceView = @{ powerState = @{ code = 'PowerState/deallocated' } } }; securityProfile = @{ securityType = 'TrustedLaunch' }; licenseType = 'Windows_Client' } }
+        [ordered]@{ id = $vm0Id; name = 'sh-contoso-00'; location = 'eastus2'; zones = @('1'); properties = [ordered]@{ hardwareProfile = @{ vmSize = 'Standard_D4s_v5' }; extended = @{ instanceView = @{ powerState = @{ code = 'PowerState/running' } } }; securityProfile = @{ securityType = 'TrustedLaunch' }; licenseType = 'Windows_Client' } },
+        [ordered]@{ id = $vm1Id; name = 'sh-contoso-01'; location = 'eastus2'; zones = @('2'); properties = [ordered]@{ hardwareProfile = @{ vmSize = 'Standard_D4s_v5' }; extended = @{ instanceView = @{ powerState = @{ code = 'PowerState/deallocated' } } }; securityProfile = @{ securityType = 'TrustedLaunch' }; licenseType = 'Windows_Client' } }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.compute-disks.json') -Data @(
         [ordered]@{ name = 'disk-contoso-orphan-01'; sku = @{ name = 'Premium_LRS' }; managedBy = ''; properties = @{ diskState = 'Unattached'; diskSizeGB = 128; diskIOPSReadWrite = 500; diskMBpsReadWrite = 100 } }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.storage-storageaccounts.json') -Data @(
-        [ordered]@{ name = 'stcontosoprofiles'; sku = @{ name = 'Premium_ZRS' }; properties = @{ minimumTlsVersion = 'TLS1_2'; allowSharedKeyAccess = $false; publicNetworkAccess = 'Disabled'; azureFilesIdentityBasedAuthentication = @{ directoryServiceOptions = 'AADKERB' } } }
+        [ordered]@{ id = $stId; name = 'stcontosoprofiles'; location = 'eastus2'; sku = @{ name = 'Premium_ZRS' }; properties = @{ minimumTlsVersion = 'TLS1_2'; allowSharedKeyAccess = $false; publicNetworkAccess = 'Disabled'; azureFilesIdentityBasedAuthentication = @{ directoryServiceOptions = 'AADKERB' } } }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRest 'file-services.json') -Data ([ordered]@{
         status = 'ok'
@@ -346,15 +409,31 @@ try {
         status = 'ok'
         items  = @(@{ name = 'profiles'; properties = @{ shareQuota = 1024; accessTier = 'Premium'; enabledProtocols = 'SMB' } })
     })
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.network-networksecuritygroups.json') -Data @(
+        [ordered]@{ id = $nsgHostsId; name = 'nsg-avd-hosts'; location = 'eastus2'; properties = @{ securityRules = @() } }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.network-routetables.json') -Data @(
+        [ordered]@{
+            id         = $rtSpokeId
+            name       = 'rt-avd-spoke'
+            location   = 'eastus2'
+            properties = [ordered]@{
+                routes = @(
+                    @{ name = 'default-to-fw'; properties = @{ addressPrefix = '0.0.0.0/0'; nextHopType = 'VirtualAppliance'; nextHopIpAddress = '10.20.1.4' } }
+                )
+            }
+        }
+    )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.network-virtualnetworks.json') -Data @(
         [ordered]@{
             id         = $vnetSpokeId
             name       = 'vnet-contoso-avd'
+            location   = 'eastus2'
             properties = [ordered]@{
                 addressSpace           = @{ addressPrefixes = @('10.10.0.0/16') }
                 subnets                = @(
-                    @{ name = 'snet-avd-hosts'; properties = @{ addressPrefix = '10.10.1.0/24'; defaultOutboundAccess = $false } },
-                    @{ name = 'snet-private-endpoints'; properties = @{ addressPrefix = '10.10.2.0/24'; defaultOutboundAccess = $false } }
+                    @{ id = $snetHostsId; name = 'snet-avd-hosts'; properties = @{ addressPrefix = '10.10.1.0/24'; defaultOutboundAccess = $false; networkSecurityGroup = @{ id = $nsgHostsId }; routeTable = @{ id = $rtSpokeId } } },
+                    @{ id = $snetPeId; name = 'snet-private-endpoints'; properties = @{ addressPrefix = '10.10.2.0/24'; defaultOutboundAccess = $false } }
                 )
                 virtualNetworkPeerings = @(
                     @{ name = 'peer-to-hub'; properties = @{ remoteVirtualNetwork = @{ id = $vnetHubId }; peeringState = 'Connected'; allowForwardedTraffic = $true; useRemoteGateways = $true } }
@@ -362,22 +441,72 @@ try {
             }
         }
     )
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.network-networkinterfaces.json') -Data @(
+        [ordered]@{ id = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.Network/networkInterfaces/nic-sh-00"; name = 'nic-sh-00'; properties = @{ virtualMachine = @{ id = $vm0Id }; ipConfigurations = @(@{ properties = @{ subnet = @{ id = $snetHostsId } } }) } },
+        [ordered]@{ id = "/subscriptions/$subProdId/resourceGroups/rg-avd-prod/providers/Microsoft.Network/networkInterfaces/nic-sh-01"; name = 'nic-sh-01'; properties = @{ virtualMachine = @{ id = $vm1Id }; ipConfigurations = @(@{ properties = @{ subnet = @{ id = $snetHostsId } } }) } },
+        [ordered]@{ id = "/subscriptions/$subProdId/resourceGroups/rg-net-prod/providers/Microsoft.Network/networkInterfaces/nic-pe-file"; name = 'nic-pe-file'; properties = @{ privateEndpoint = @{ id = $peId }; ipConfigurations = @(@{ properties = @{ subnet = @{ id = $snetPeId } } }) } }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.network-privateendpoints.json') -Data @(
+        [ordered]@{
+            id         = $peId
+            name       = 'pe-stcontosoprofiles-file'
+            location   = 'eastus2'
+            properties = [ordered]@{
+                subnet                       = @{ id = $snetPeId }
+                provisioningState            = 'Succeeded'
+                privateLinkServiceConnections = @(
+                    @{ name = 'plsc-file'; properties = @{ privateLinkServiceId = $stId; groupIds = @('file') } }
+                )
+            }
+        }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRest 'private-dns-zone-groups.json') -Data ([ordered]@{
+        status = 'ok'
+        items  = @(
+            @{ name = 'default'; parentId = $peId; properties = @{ privateDnsZoneConfigs = @(@{ name = 'file'; properties = @{ privateDnsZoneId = $pdnsId } }) } }
+        )
+    })
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.network-privatednszones.json') -Data @(
+        [ordered]@{ id = $pdnsId; name = 'privatelink.file.core.windows.net'; properties = @{ numberOfVirtualNetworkLinks = 1 } }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $prodRes 'microsoft.network-privatednszones-virtualnetworklinks.json') -Data @(
+        [ordered]@{ id = "$pdnsId/virtualNetworkLinks/link-hub"; name = 'link-hub'; properties = @{ virtualNetwork = @{ id = $vnetHubId }; registrationEnabled = $false } }
+    )
     Write-SampleJsonUtf8 -Path (Join-Path $prodRest 'budgets.json') -Data ([ordered]@{
         status = 'ok'
         items  = @(@{ name = 'bud-contoso-avd-monthly'; withActionGroup = $true; properties = @{ amount = 2500; timeGrain = 'Monthly' } })
     })
 
     # Subscription 2: contoso-avd-platform
+    Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.resources-subscriptions.json') -Data @(
+        [ordered]@{
+            id             = "/subscriptions/$subPlatId"
+            subscriptionId = $subPlatId
+            name           = 'contoso-avd-platform'
+            tenantId       = '00000000-0000-0000-0000-000000000000'
+            properties     = [ordered]@{
+                managementGroupAncestorsChain = @(
+                    @{ name = 'mg-contoso-platform'; displayName = 'Platform' },
+                    @{ name = 'mg-contoso-root'; displayName = 'Contoso Root' }
+                )
+            }
+        }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.resources-subscriptions-resourcegroups.json') -Data @(
+        @{ id = "/subscriptions/$subPlatId/resourceGroups/rg-net-platform"; name = 'rg-net-platform'; location = 'eastus2'; subscriptionId = $subPlatId },
+        @{ id = "/subscriptions/$subPlatId/resourceGroups/rg-ops"; name = 'rg-ops'; location = 'eastus2'; subscriptionId = $subPlatId }
+    )
     Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.network-virtualnetworks.json') -Data @(
         [ordered]@{
             id         = $vnetHubId
             name       = 'vnet-contoso-hub'
+            location   = 'eastus2'
             properties = [ordered]@{
                 addressSpace           = @{ addressPrefixes = @('10.20.0.0/16') }
                 enableDdosProtection   = $true
                 subnets                = @(
-                    @{ name = 'GatewaySubnet'; properties = @{ addressPrefix = '10.20.0.0/27' } },
-                    @{ name = 'AzureFirewallSubnet'; properties = @{ addressPrefix = '10.20.1.0/26' } }
+                    @{ id = $snetGwId; name = 'GatewaySubnet'; properties = @{ addressPrefix = '10.20.0.0/27' } },
+                    @{ id = $snetFwId; name = 'AzureFirewallSubnet'; properties = @{ addressPrefix = '10.20.1.0/26' } }
                 )
                 virtualNetworkPeerings = @(
                     @{ name = 'peer-to-avd'; properties = @{ remoteVirtualNetwork = @{ id = $vnetSpokeId }; peeringState = 'Connected'; allowForwardedTraffic = $true; allowGatewayTransit = $true } }
@@ -385,11 +514,26 @@ try {
             }
         }
     )
+    Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.network-azurefirewalls.json') -Data @(
+        [ordered]@{ id = $afwId; name = 'afw-contoso-hub'; location = 'eastus2'; properties = @{ sku = @{ tier = 'Standard' }; ipConfigurations = @(@{ name = 'ipcfg'; properties = @{ subnet = @{ id = $snetFwId } } }) } }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.network-virtualnetworkgateways.json') -Data @(
+        [ordered]@{ id = $vgwId; name = 'vgw-contoso-hub'; location = 'eastus2'; properties = @{ gatewayType = 'Vpn'; sku = @{ name = 'VpnGw2AZ' }; ipConfigurations = @(@{ name = 'ipcfg'; properties = @{ subnet = @{ id = $snetGwId } } }) } }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.network-localnetworkgateways.json') -Data @(
+        [ordered]@{ id = $lgwId; name = 'lgw-contoso-hq'; location = 'eastus2'; properties = @{ gatewayIpAddress = '198.51.100.10'; localNetworkAddressSpace = @{ addressPrefixes = @('192.168.0.0/16') } } }
+    )
+    Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.network-connections.json') -Data @(
+        [ordered]@{ id = "/subscriptions/$subPlatId/resourceGroups/rg-net-platform/providers/Microsoft.Network/connections/conn-hq-s2s"; name = 'conn-hq-s2s'; location = 'eastus2'; properties = @{ connectionType = 'IPsec'; connectionStatus = 'Connected'; virtualNetworkGateway1 = @{ id = $vgwId }; localNetworkGateway2 = @{ id = $lgwId } } }
+    )
     Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.network-ddosprotectionplans.json') -Data @(
         [ordered]@{ name = 'ddos-contoso-hub'; location = 'eastus2'; properties = @{ provisioningState = 'Succeeded' } }
     )
+    Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.keyvault-vaults.json') -Data @(
+        [ordered]@{ id = $kvId; name = 'kv-contoso-avd'; location = 'eastus2'; properties = @{ enableRbacAuthorization = $true; enableSoftDelete = $true; enablePurgeProtection = $true; publicNetworkAccess = 'Disabled' } }
+    )
     Write-SampleJsonUtf8 -Path (Join-Path $platRes 'microsoft.operationalinsights-workspaces.json') -Data @(
-        [ordered]@{ name = 'law-contoso-avd'; properties = @{ sku = @{ name = 'PerGB2018' }; retentionInDays = 90; workspaceCapping = @{ dailyQuotaGb = 10 } } }
+        [ordered]@{ id = $lawId; name = 'law-contoso-avd'; location = 'eastus2'; properties = @{ sku = @{ name = 'PerGB2018' }; retentionInDays = 90; workspaceCapping = @{ dailyQuotaGb = 10 } } }
     )
     Write-SampleJsonUtf8 -Path (Join-Path $platRest 'siem-runtime.json') -Data ([ordered]@{
         observedUtc                  = '2026-12-21T15:59:00Z'
@@ -425,6 +569,37 @@ try {
         [ordered]@{ name = 'flow-avd-health-digest'; state = 'Started' }
     )
 
+    [void][System.IO.Directory]::CreateDirectory($tmpSampleDiag)
+    $sampleDiagBundle = Export-AvdDiagramBundle `
+        -PackageRoot $tmpSamplePkg `
+        -OutputPath $tmpSampleDiag `
+        -Mode 'Unredacted' `
+        -Views @('All') `
+        -Format @('All') `
+        -Deterministic `
+        -StageOnly `
+        -RepoRoot $resolvedRoot
+
+    $diagFileMap = [ordered]@{
+        'avd-logical.svg'        = 'examples/sample-diagrams/sample-avd-logical.svg'
+        'network-topology.svg'   = 'examples/sample-diagrams/sample-network-topology.svg'
+        'estate-hierarchy.svg'   = 'examples/sample-diagrams/sample-estate-hierarchy.svg'
+        'estate-diagrams.drawio' = 'examples/sample-diagrams/sample-estate-diagrams.drawio'
+        'avd-logical.mmd'        = 'examples/sample-diagrams/sample-avd-logical.mmd'
+        'network-topology.mmd'   = 'examples/sample-diagrams/sample-network-topology.mmd'
+        'estate-hierarchy.mmd'   = 'examples/sample-diagrams/sample-estate-hierarchy.mmd'
+    }
+    $utf8Sample = New-Object System.Text.UTF8Encoding($false)
+    foreach ($srcLeaf in $diagFileMap.Keys) {
+        $srcFp = Join-Path $tmpSampleDiag $srcLeaf
+        if (-not (Test-Path -LiteralPath $srcFp -PathType Leaf)) {
+            throw "Expected generated sample diagram artifact missing: $srcLeaf"
+        }
+        $rawDiag = [System.IO.File]::ReadAllText($srcFp, $utf8Sample).Replace("`r`n", "`n")
+        if (-not $rawDiag.EndsWith("`n")) { $rawDiag += "`n" }
+        $sampleDiagTexts[$diagFileMap[$srcLeaf]] = $rawDiag
+    }
+
     $asBuiltDoc = New-AvdAsBuiltDocument `
         -PackageRoot $tmpSamplePkg `
         -CompanyName 'Contoso (Synthetic Sample)' `
@@ -432,6 +607,7 @@ try {
         -Author 'avd-current-state sample generator' `
         -DocumentVersion '1.0' `
         -DetailLevel 'Standard' `
+        -DiagramBundle $sampleDiagBundle `
         -Deterministic
 
     # Pin runtime-dependent provenance fields so Build-AvdSampleReports.ps1 -Check is byte-identical across OSes/PS versions.
@@ -457,6 +633,9 @@ try {
     if (Test-Path -LiteralPath $tmpSamplePkg) {
         Remove-Item -LiteralPath $tmpSamplePkg -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (Test-Path -LiteralPath $tmpSampleDiag) {
+        Remove-Item -LiteralPath $tmpSampleDiag -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 $outputs = [ordered]@{
@@ -464,9 +643,23 @@ $outputs = [ordered]@{
     'examples/sample-status-report.html' = ((ConvertTo-AvdcsReportHtml -Markdown $statusMd -Asset $asset -Kind 'Estate status') + "`n").Replace("`r`n", "`n")
     'examples/sample-as-built.html'      = $asBuiltHtml
 }
+foreach ($diagRel in $sampleDiagTexts.Keys) {
+    $outputs[$diagRel] = $sampleDiagTexts[$diagRel]
+}
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $stale = New-Object System.Collections.Generic.List[string]
+$diagTotalBytes = [long]0
+$asBuiltSampleBytes = [long]$utf8NoBom.GetByteCount($asBuiltHtml)
+if ($asBuiltSampleBytes -gt 1048576) {
+    throw "examples/sample-as-built.html exceeds 1 MiB budget ($asBuiltSampleBytes bytes)."
+}
+foreach ($diagRel in $sampleDiagTexts.Keys) {
+    $diagTotalBytes += [long]$utf8NoBom.GetByteCount($sampleDiagTexts[$diagRel])
+}
+if ($diagTotalBytes -gt 524288) {
+    throw "examples/sample-diagrams/* aggregate exceeds 512 KiB budget ($diagTotalBytes bytes)."
+}
 
 foreach ($rel in $outputs.Keys) {
     $fullPath = Join-Path $resolvedRoot $rel
