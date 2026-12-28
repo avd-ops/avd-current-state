@@ -45,6 +45,14 @@
     Optional. Start a PowerShell transcript (collection-transcript.log) inside the
     evidence package output folder (never the script directory) and stop it in finally.
 
+.PARAMETER AsBuilt
+    Optional. In Full mode, runs Export-AvdAsBuiltReport.ps1 after manifest.json and the ZIP
+    archive are written to produce offline As-Built documentation (HTML, Markdown, and DOCX).
+    Outputs to '<RootDir>-as-built' beside the ZIP archive (or '<RootDir>/as-built' if no ZIP
+    was created) so files are never duplicated inside the archive. Ignored with a warning in
+    Summary/-Light mode. Exits non-zero on report generation failure while leaving the
+    collected package and ZIP intact.
+
 .EXAMPLE
     .\avd_current_state_collector.ps1
 
@@ -85,7 +93,10 @@ param(
     [switch]$IncludeIds,
 
     [Parameter(Mandatory = $false)]
-    [switch]$Log
+    [switch]$Log,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$AsBuilt
 )
 
 Set-StrictMode -Version Latest
@@ -115,7 +126,8 @@ if ($env:AZUREPS_HOST_ENVIRONMENT -like 'cloud-shell*' -or $env:ACC_CLOUD -eq 't
 # ---------------------------------------------
 # region Constants
 # ---------------------------------------------
-$script:Timestamp       = Get-Date -Format 'yyyyMMddTHHmmss'
+$script:CollectorVersion = '1.2.0'
+$script:Timestamp        = Get-Date -Format 'yyyyMMddTHHmmss'
 $script:RunStartUtc     = (Get-Date).ToUniversalTime()
 $script:TranscriptStarted = $false
 $script:PackageName     = "avd-current-state-$script:Timestamp"
@@ -477,6 +489,9 @@ Write-Log ' AVD Current State Collector'
 Write-Log '==================================================='
 Write-Log "Run timestamp : $script:Timestamp"
 Write-Log "Mode          : $Mode"
+if ($AsBuilt -and $script:IsSummaryMode) {
+    Write-Log "Ignoring -AsBuilt in Summary/-Light mode; -AsBuilt requires a Full evidence package." -Level WARN
+}
 Write-Log "Output target : $(if ($script:IsSummaryMode) { $OutputPath } else { $script:RootDir })"
 if ($script:IsCloudShell) {
     Write-Log "Environment   : Azure Cloud Shell detected -- output defaults to ~/clouddrive for persistence."
@@ -1268,6 +1283,7 @@ if (Test-Path -LiteralPath $reportModule) {
 if ($reportModuleLoaded -and (Get-Command Format-AvdcsProvenanceMarkdown -ErrorAction SilentlyContinue)) {
     $provLines = Format-AvdcsProvenanceMarkdown `
         -ScriptName 'avd_current_state_collector.ps1' `
+        -ScriptVersion $script:CollectorVersion `
         -StartUtc $script:RunStartUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") `
         -EndUtc $script:RunEndUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") `
         -ElapsedSeconds $elapsedSeconds `
@@ -1286,6 +1302,7 @@ if ($reportModuleLoaded -and (Get-Command Format-AvdcsProvenanceMarkdown -ErrorA
     Add-Line "| Field | Value |"
     Add-Line "|---|---|"
     Add-Line "| Script | ``avd_current_state_collector.ps1`` |"
+    Add-Line "| Version | ``$script:CollectorVersion`` |"
     Add-Line "| Started (UTC) | $($script:RunStartUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")) |"
     Add-Line "| Completed (UTC) | $($script:RunEndUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")) |"
     Add-Line "| Execution Host | $execHost |"
@@ -1395,6 +1412,37 @@ try {
 # endregion
 
 # ---------------------------------------------
+# region As-Built Documentation (opt-in)
+# ---------------------------------------------
+
+$asBuiltOutDir = ''
+if ($AsBuilt -and -not $script:IsSummaryMode) {
+    $asBuiltScript = Join-Path $PSScriptRoot 'Export-AvdAsBuiltReport.ps1'
+    if (-not (Test-Path -LiteralPath $asBuiltScript -PathType Leaf)) {
+        Write-Log "As-Built generator not found ($asBuiltScript). Collected package and ZIP remain intact." -Level ERROR
+        throw "As-Built generation failed: missing $asBuiltScript. Collected package and ZIP remain intact."
+    }
+    $asBuiltOutDir = if ($zipPath -and (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+        "$($script:RootDir)-as-built"
+    } else {
+        Join-Path $script:RootDir 'as-built'
+    }
+    Write-Log "Generating As-Built documentation: $asBuiltOutDir"
+    try {
+        & $asBuiltScript -PackagePath $script:RootDir -OutputPath $asBuiltOutDir | Out-Null
+        if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+            throw "Export-AvdAsBuiltReport.ps1 exited with code $LASTEXITCODE."
+        }
+        Write-Log "As-Built documentation written to $asBuiltOutDir."
+    } catch {
+        Write-Log "As-Built generation failed: $($_.Exception.Message). Collected package and ZIP remain intact." -Level ERROR
+        throw
+    }
+}
+
+# endregion
+
+# ---------------------------------------------
 # region Final Output
 # ---------------------------------------------
 
@@ -1405,6 +1453,7 @@ Write-Log "Evidence folder : $script:RootDir"
 Write-Log "ZIP archive     : $zipPath"
 Write-Log "Summary         : $summaryPath"
 if ($summaryHtmlPath) { Write-Log "HTML summary    : $summaryHtmlPath" }
+if ($asBuiltOutDir) { Write-Log "As-Built report : $asBuiltOutDir" }
 Write-Log "Subscriptions   : $($collectedSubs.Count) collected, $($skippedSubs.Count) skipped"
 Write-Log "Warnings        : $($script:Warnings.Count)"
 Write-Log '==================================================='

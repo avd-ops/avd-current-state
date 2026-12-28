@@ -10,13 +10,14 @@ BeforeAll {
 Describe 'avd_current_state.ps1 unified front door' {
   It 'returns local discovery hints and example commands with zero arguments' {
     $res = & $script:frontDoor
-    $res.SuggestedRoutines | Should -Be @('collect', 'validate', 'facts', 'assess', 'local')
+    $res.SuggestedRoutines | Should -Be @('collect', 'validate', 'facts', 'assess', 'asbuilt', 'local')
     $res.DefaultLocalMode | Should -Be 'Device'
     $res.Note | Should -Match '-Invoke'
     $res.Commands.Keys | Should -Contain 'collect'
     $res.Commands.Keys | Should -Contain 'validate'
     $res.Commands.Keys | Should -Contain 'facts'
     $res.Commands.Keys | Should -Contain 'assess'
+    $res.Commands.Keys | Should -Contain 'asbuilt'
     $res.Commands.Keys | Should -Contain 'local'
   }
 
@@ -24,7 +25,8 @@ Describe 'avd_current_state.ps1 unified front door' {
     @{ Routine = 'collect'; File = 'avd_current_state_collector.ps1' },
     @{ Routine = 'validate'; File = 'avd_deployment_validator.ps1' },
     @{ Routine = 'facts'; File = 'avd_current_state_facts.ps1' },
-    @{ Routine = 'assess'; File = 'avd_current_state_facts.ps1' }
+    @{ Routine = 'assess'; File = 'avd_current_state_facts.ps1' },
+    @{ Routine = 'asbuilt'; File = 'Export-AvdAsBuiltReport.ps1' }
   ) {
     $res = & $script:frontDoor -Routine $Routine
     $res.Routine | Should -Be $Routine
