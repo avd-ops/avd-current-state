@@ -252,8 +252,8 @@
       "enum": ["settings-only", "user-data", "unknown"]
     },
     "hostPlacement": {
-      "description": "Fact intake.hostPlacement (optional). Target session host placement model (default azure).",
-      "enum": ["azure", "azure-local"]
+      "description": "Fact intake.hostPlacement (optional). Target session host placement model (default azure). avd-hybrid covers non-Azure-Local Arc session hosts; azure-local, avd-hybrid, mixed, and local-smb route to a BYO Deployer Handoff rather than IaaS template compilation.",
+      "enum": ["azure", "azure-local", "avd-hybrid", "mixed"]
     },
     "profileStorageType": {
       "description": "Fact intake.profileStorageType (optional). FSLogix profile storage target (avd-assess gaps/hybrid-scope.md).",

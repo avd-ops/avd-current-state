@@ -1,21 +1,21 @@
 {
     "description": "Byte-identical copies of avd-assess's foundation contract files (contracts/README.md there), from release `release`. Each must match the file at commit; `manifest` is the SHA-256 of the release's datapackage.json, vendored at assess/datapackage.json (tests/Facts.Tests.ps1 checks the hashes, tests/Assess.Tests.ps1 runs the verifier). Update the files, commit, release, manifest and the hashes in one PR.",
     "source": "https://github.com/avd-ops/avd-assess",
-    "commit": "6dfdd6e1961bdd484f3fb4a279f1581468ff5150",
-    "release": "v5.6.0",
-    "manifest": "bfc3d9ad5735cc59369e702500be3bbd36bd3fe64952d6f9f927f4878255ea9f",
+    "commit": "d3b8f4d09233202ae6581c5f47e31b4f138db6ef",
+    "release": "v5.7.0",
+    "manifest": "d5f7ff3d9ce4f2060ef5028a0650953b32cb972b4af41e50972e371ec320dffe",
     "files": {
-        "fact-register.json": "3ed5a6cb03b07ec78da09042825d421c1af350f9ee33b03b2e8e917215333e15",
-        "current-state-facts.schema.json": "4d43c9cc9915aba0612f17673758abea8a01c38227fd41d514d82af57b0e8eb9",
-        "intake.schema.json": "a55339a00aff958d5bdcb80e3994d6ba5a7989e9d709dd3060424d89b7389845",
-        "intake-v2.schema.json": "bed58ca299b98e157cae338d650e472ec133e18b6248e782e9b0e8047985c4bf",
+        "fact-register.json": "7af5c3d00a86677ada837eb7b5915f01d8382daf59294a729ad0d86736ab0ec6",
+        "current-state-facts.schema.json": "ac46bdfbbf6354d1ec186516c07a184f9212c858fda9854918704717b3857ed8",
+        "intake.schema.json": "fa602fc39aae9154adc62ae42ae4f56a0019f64cbc7384be557eb27d3e3d84d0",
+        "intake-v2.schema.json": "28f07c402d4de2cc865fe480534c333e3fa498e4602c19984a9c58063e5b3f80",
         "interrogation-bundle-v2.schema.json": "0929f9d35686510a066c12cdfe1491bdc8b7adf4fb637d23fc149670d3539caa",
         "assess-method.schema.json": "24632b2cab478a2c686392e2310c027bb13d3375a6cb5edad1caaa47cc3e7b53",
         "assessment.schema.json": "05b04f5f4cae92d2795f54a4b5be7910b7ec05545c60c1bc4fb0bafa7a7bbf15",
         "remediation-plan.schema.json": "e6eac145014877abffe652d9373972427d64d24f346b27dd37a711e98fba6ed7",
         "security-posture.schema.json": "fb68224700ea8be651a7f32f54d70acc181c7a53f98b04b38c919bd74973ed24",
         "estate-views.json": "c40b0935089f7ac1018672810d96c282856ed8ca871d6195138de6bda4204284",
-        "interrogation-pack.json": "1f1a9909cc3ae95660895de3b5c061c53fdce8be6ba96c1af76036a56941cb8f",
-        "interrogation-pack.sha256": "fe64ca6d7dfe65b31c2c9dc030a16cee47336eb2ed9126f4a3b184047360d084"
+        "interrogation-pack.json": "e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
+        "interrogation-pack.sha256": "18604faeb70795ebe2ab9d24556676fed8872d62466085f384abab22482052f5"
     }
 }

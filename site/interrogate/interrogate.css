@@ -5,7 +5,24 @@
 .ig-wrap{max-width:var(--page);margin:0 auto;padding:24px max(var(--gutter),env(safe-area-inset-left,0px))}
 .ig-card{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);padding:var(--space-4);margin-top:var(--space-3)}
 .q-card{border-left:3px solid var(--accent);padding-left:var(--space-3);margin-bottom:var(--space-3)}
+.ig-impact-row{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center;margin:var(--space-2) 0}
+.ig-impact{display:inline-block;padding:2px var(--space-2);border-radius:var(--pill);font:600 var(--fs-xs) var(--mono);border:1px solid transparent}
+.ig-impact-immutable{background:var(--bad-soft);color:var(--bad);border-color:var(--bad)}
+.ig-impact-disruptive{background:var(--caution-soft);color:var(--caution);border-color:var(--caution)}
+.ig-impact-mutable{background:var(--info-soft);color:var(--info);border-color:var(--info)}
+.ig-impact-note{font-size:var(--fs-sm)}
+.ig-guidance{margin:var(--space-2) 0 var(--space-3);padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--sunken)}
+.ig-guidance summary{cursor:pointer;font-weight:600;font-size:var(--fs-sm)}
+.ig-triad{display:grid;grid-template-columns:max-content 1fr;gap:var(--space-1) var(--space-3);margin:var(--space-2) 0 0;font-size:var(--fs-sm)}
+.ig-triad dt{font-weight:600;color:var(--fg)}
+.ig-triad dd{margin:0;color:var(--fg)}
+.ig-why-differs{margin:var(--space-2) 0 0;font-size:var(--fs-xs)}
 .actions{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin-top:var(--space-3)}
+.ig-options{align-items:flex-start}
+.ig-option-item{display:flex;flex-direction:column;gap:var(--space-1);max-width:100%}
+.ig-disables{border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-fg);border-radius:var(--radius-xs);padding:var(--space-1) var(--space-2);font-size:var(--fs-xs)}
+.ig-disables-title{font-weight:600;display:block}
+.ig-disables-list{margin:2px 0 0;padding-left:var(--space-4);font-family:var(--mono)}
 .use-cases-grid{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-2)}
 .good{color:var(--good)}
 .poor{color:var(--bad)}
