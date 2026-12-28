@@ -29,7 +29,8 @@ living knowledge base of the estate.
 
 | Script | When to run | What it answers |
 |---|---|---|
-| [`avd_current_state_collector.ps1`](#current-state-collector) | Any time | *What is in this environment today?* Produces a portable evidence package. |
+| [`avd_current_state_collector.ps1`](#current-state-collector) | Any time | *What is in this environment today?* Produces a portable evidence package (add `-AsBuilt` in Full mode to generate offline As-Built docs). |
+| [`Export-AvdAsBuiltReport.ps1`](#as-built-documentation-report) | After a collector run | *How do we hand operators and stakeholders a full As-Built document?* Offline Markdown, strict zero-JS HTML, and pure-PowerShell Word (`.docx`) report generator. |
 | [`avd_deployment_validator.ps1`](#deployment-validator) | Before and after an AVD deployment | *Is this subscription ready to deploy, and did the deployment land correctly?* Produces a pass/fail report. |
 | [`avd_current_state_facts.ps1`](#facts-snapshot-for-the-brain-and-avd-swarm) | After a collector or validator run | *What can the brain's agents know about this estate?* Turns the packages into one redacted facts snapshot: counts, public values and pseudonyms, no names or IDs. |
 | [`avd_current_state_drift.ps1`](#drift-check) | On a schedule, from a private repository | *Does the estate still match what the landing zone deployed, and who changed what?* Reports drift and unexplained changes; changes nothing. |
@@ -40,7 +41,7 @@ living knowledge base of the estate.
 `avd_current_state.ps1` provides one entry point across all routines:
 
 - **Zero arguments (read-only discovery):** returns a hashtable listing `SuggestedRoutines`, `DefaultLocalMode`, `Note`, and ready-to-run `Commands` with zero network calls or sign-in.
-- **Resolve without executing:** passing `-Routine collect|validate|facts|assess` returns `@{ Routine; Script; Hint }` so callers can inspect which script will run before invoking it.
+- **Resolve without executing:** passing `-Routine collect|validate|facts|assess|asbuilt` returns `@{ Routine; Script; Hint }` so callers can inspect which script will run before invoking it.
 - **Direct execution (`-Invoke`):** add `-Invoke` (plus optional `-RoutineArgs @{ ... }`) to execute the target script directly; `-Routine assess -Invoke` automatically adds `-Assess`.
 - **Local collector:** `-Routine local -Mode Preflight|Host|Session|Device` runs `Invoke-AvdLocalCollector` directly.
 
@@ -418,8 +419,9 @@ The collector and the validator also write their report as one HTML file (`summa
 
 - [`examples/sample-summary.html`](examples/sample-summary.html) — collector summary report with workload overview, `Azure/FederalAVD` accelerator indicators, empty-state warnings, and full provenance footer.
 - [`examples/sample-status-report.html`](examples/sample-status-report.html) — redacted `-StatusReport` dashboard built from synthetic `C11` facts and `C21` assessment outcomes with keyed pseudonyms only.
+- [`examples/sample-as-built.html`](examples/sample-as-built.html) — full multi-plane As-Built documentation preview (dual-subscription `contoso` estate, sticky TOC, collapsible sections, strict zero-JS CSP, print-to-PDF layout).
 
-Regenerate or verify both previews offline with:
+Regenerate or verify all three previews offline with:
 
 ```powershell
 pwsh -NoProfile -File ./scripts/Build-AvdSampleReports.ps1 -Check
@@ -567,6 +569,27 @@ name is in the log and the state line (`assessment`).
 
 ---
 
+### As-Built documentation report
+
+[`Export-AvdAsBuiltReport.ps1`](docs/reference/Export-AvdAsBuiltReport.md) turns an existing collector directory or `.zip` archive into stakeholder- and operations-ready As-Built documentation across **Markdown** (`as-built.md`), **strict zero-JS offline HTML** (`as-built.html`), and **editable Word (`.docx`)** (`as-built.docx`) with zero external PowerShell modules, zero Word COM automation, and zero Azure or network calls ([spec](docs/as-built-report-spec.md)).
+
+> **Private, unredacted deliverable:** As-Built reports intentionally render real resource names, prefixes, and decoded settings and carry a prominent `PRIVATE / UNREDACTED` banner on every format. Keep outputs inside approved private storage; for external or AI sharing, use `avd_current_state_facts.ps1 -StatusReport`.
+
+```powershell
+# Standalone against an existing collector ZIP (writes <zip-name>-as-built/ beside it)
+./Export-AvdAsBuiltReport.ps1 -PackagePath ./avd-current-state-20261227T120000.zip
+
+# Opt-in during a Full collector run (writes after manifest.json and ZIP creation)
+./avd_current_state_collector.ps1 -AsBuilt
+
+# Dispatch via the unified front door
+./avd_current_state.ps1 -Routine asbuilt -Invoke -RoutineArgs @{ PackagePath = './pkg'; OutputPath = './out' }
+```
+
+Preview the layout offline with [`examples/sample-as-built.html`](examples/sample-as-built.html).
+
+---
+
 ## Assessment portal
 
 [`site/portal/`](site/portal/) is one static page that walks an assessment stage by stage, the way the landing zone's deployment portal walks a deployment ([spec](docs/assessment-portal-spec.md)). It gives a self-contained Cloud Shell block for each stage, reads the output you paste back, and keeps your progress in your browser. It makes no network request and every command only reads.
@@ -661,6 +684,7 @@ Each links its reference page, generated from the script's own help by the secon
 | [`avd_current_state.ps1`](docs/reference/avd_current_state.md) | Unified front door for avd-current-state (docs/local-collector-spec.md section 4). |
 | [`avd_ops_reader.ps1`](docs/reference/avd_ops_reader.md) | avd-ops-reader -- the optional read-only identity for unattended avd-current-state runs: set it up, check it, remove it (docs/reader-identity.md). |
 | [`avd_portal_publish.ps1`](docs/reference/avd_portal_publish.md) | Publishes a copy of the assessment portal into your own subscription (optional), or removes it. |
+| [`Export-AvdAsBuiltReport.ps1`](docs/reference/Export-AvdAsBuiltReport.md) | Generates offline As-Built documentation (HTML, Markdown, and editable Word .docx) from an existing avd-current-state collector package. |
 | [`Export-AvdBenchmarkEvidence.ps1`](docs/reference/Export-AvdBenchmarkEvidence.md) | Exports collected read-only AVD Insights / Log Analytics telemetry into a redacted Contract C25 (avd-benchmark-result/v2) Tier 2 observational benchmark JSON bundle. |
 | [`Export-AvdInsightsUsage.ps1`](docs/reference/Export-AvdInsightsUsage.md) | Read-only AVD Insights / Log Analytics KQL exporter that emits a pseudonymous Contract C27 (avd-measured-usage/v1) Tier 2 measured-usage JSON document. |
 <!-- generated:entry-points end -->
