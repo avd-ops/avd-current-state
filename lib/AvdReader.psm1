@@ -196,6 +196,7 @@ function Get-AvdReaderTokenClaim {
 }
 
 function New-Finding {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Pure constructor returning an in-memory object; no external state change.')]
     param([string] $Status, [string] $Check, [string] $Detail = '', [string] $Remediation = '')
     [pscustomobject]@{ Status = $Status; Check = $Check; Detail = $Detail; Remediation = $Remediation }
 }
@@ -211,6 +212,7 @@ function Get-AvdReaderFinding {
       ExpectedSubject, ExpectedAssignment (Scope and RoleId): what setup asked for; anything else is reported.
     #>
     [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'FederatedCredential', Justification = 'Accepts Graph federatedIdentityCredential metadata objects, never a password or secret.')]
     param(
         $App,
         $ServicePrincipal,

@@ -243,6 +243,7 @@ function Get-DriftReferencedResource {
         Extracts external resources referenced by the 4 brownfield hooks so drift baselines and reports
         distinguish referenced-not-owned infrastructure from landing-zone-owned resource groups.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Parameters', Justification = 'Read inside the $getParam scriptblock.')]
     param(
         [System.Collections.IDictionary]$Parameters = @{},
         $Map = $null

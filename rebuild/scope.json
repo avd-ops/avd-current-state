@@ -105,8 +105,8 @@
   "hostTokens": {
     "armHost": "armEndpoint",
     "graphHost": "graphEndpoint",
-    "bapHost": "bapEndpoint",
-    "dataverseSuffix": "dataverseSuffix",
+    "bapHost": "powerPlatform.bapEndpoint",
+    "dataverseSuffix": "powerPlatform.dataverseSuffixes",
     "logAnalyticsHost": "logAnalyticsApiHost"
   },
   "planes": {
@@ -164,10 +164,10 @@
     "powerPlatform": {
       "permissions": ["Power Platform Administrator (read-only)", "Reader"],
       "calls": [
-        { "plane": "power-platform", "transport": "bap-rest", "method": "GET", "uriPattern": "https://{bapHost}/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01", "facts": ["c11.powerPlatform.dedicatedEnvironments"] },
-        { "plane": "power-platform", "transport": "bap-rest", "method": "GET", "uriPattern": "https://{bapHost}/providers/Microsoft.BusinessAppPlatform/scopes/admin/apiPolicies?api-version=2016-11-01", "facts": ["c11.powerPlatform.dlpPoliciesCoveringAvdEnv", "c11.powerPlatform.dlpDefaultGroupClassification"] },
-        { "plane": "power-platform", "transport": "dataverse-rest", "method": "GET", "uriPattern": "https://{org}.{dataverseSuffix}/api/data/v9.2/solutions", "facts": ["c11.powerPlatform.avdDay2SolutionsDeployed"] },
-        { "plane": "power-platform", "transport": "dataverse-rest", "method": "GET", "uriPattern": "https://{org}.{dataverseSuffix}/api/data/v9.2/workflows", "facts": ["c11.powerPlatform.avdDay2FlowsActive"] }
+        { "plane": "power-platform", "transport": "bap-rest", "method": "GET", "endpointKind": "bap-metadata", "allowRedirects": false, "uriPattern": "https://{bapHost}/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01", "facts": ["c11.powerPlatform.dedicatedEnvironments"] },
+        { "plane": "power-platform", "transport": "bap-rest", "method": "GET", "endpointKind": "bap-metadata", "allowRedirects": false, "uriPattern": "https://{bapHost}/providers/Microsoft.BusinessAppPlatform/scopes/admin/apiPolicies?api-version=2016-11-01", "facts": ["c11.powerPlatform.dlpPoliciesCoveringAvdEnv", "c11.powerPlatform.dlpDefaultGroupClassification"] },
+        { "plane": "power-platform", "transport": "dataverse-rest", "method": "GET", "endpointKind": "dataverse-metadata", "allowRedirects": false, "uriPattern": "https://{org}.{dataverseSuffix}/api/data/v9.2/solutions", "facts": ["c11.powerPlatform.avdDay2SolutionsDeployed"] },
+        { "plane": "power-platform", "transport": "dataverse-rest", "method": "GET", "endpointKind": "dataverse-metadata", "allowRedirects": false, "uriPattern": "https://{org}.{dataverseSuffix}/api/data/v9.2/workflows", "facts": ["c11.powerPlatform.avdDay2FlowsActive"] }
       ]
     }
   }

@@ -15,7 +15,7 @@
 Set-StrictMode -Version Latest
 
 # Case-sensitive: the scripts write results in capitals, and "Info" or "Skip" in a data column is not a result.
-$script:Results = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+$script:Results = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
 foreach ($r in 'FAIL', 'WARN', 'PASS', 'INFO', 'SKIP') { $script:Results[$r] = 'r-' + $r.ToLowerInvariant() }
 $script:Verdicts = @{ 'READY' = 'v-good'; 'READY WITH WARNINGS' = 'v-caution'; 'NOT READY' = 'v-bad' }
 $script:Csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"

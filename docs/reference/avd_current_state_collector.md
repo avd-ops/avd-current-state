@@ -20,6 +20,7 @@ Discovers all enabled Azure subscriptions (or a filtered subset), validates read
 | `-IncludeIds` | switch | no |  | Optional. Include Azure resource IDs in summary inventory exports. |
 | `-Log` | switch | no |  | Optional. Start a PowerShell transcript (collection-transcript.log) inside the evidence package output folder (never the script directory) and stop it in finally. |
 | `-AsBuilt` | switch | no |  | Optional. In Full mode, runs Export-AvdAsBuiltReport.ps1 after manifest.json and the ZIP archive are written to produce offline As-Built documentation (HTML, Markdown, and DOCX). Outputs to '<RootDir>-as-built' beside the ZIP archive (or '<RootDir>/as-built' if no ZIP was created) so files are never duplicated inside the archive. Ignored with a warning in Summary/-Light mode. Exits non-zero on report generation failure while leaving the collected package and ZIP intact. |
+| `-AutoInstallModules` | switch | no |  | Optional. When set, permits pinned module installation from PSGallery (Az.Accounts and Az.Resources, without -Force, -AllowClobber, or -SkipPublisherCheck) if a required module is missing. Defaults to check-only mode, which fails fast with copy-paste install commands and air-gapped offline guidance. |
 
 ## Examples
 

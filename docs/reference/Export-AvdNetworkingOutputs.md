@@ -15,5 +15,5 @@ Reads rebuild/resources/*.json from a collector package (or -Rows directly for o
 | `-HubVnetResourceId` | string | no | `''` | Optional hub VNet resource ID used to scope networking output extraction. |
 | `-Cloud` | string | no | `'commercial'` | Target Azure cloud: commercial (default) or usgov. |
 | `-Environment` | string | no | `'prod'` | Environment label: dev, test, or prod (default). |
-| `-Profile` | string | no | `'enterprise'` | Deployment profile label: lab or enterprise (default). |
+| `-DeploymentProfile` | string | no | `'enterprise'` | Deployment profile label: lab or enterprise (default). Accepts `-Profile` as a backwards-compatible alias. |
 | `-OutputPath` | string | no | `''` | Optional output path where the redacted C31 JSON document is written. |

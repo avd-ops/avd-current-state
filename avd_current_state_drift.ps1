@@ -25,7 +25,7 @@
     The landing zone's subscription. Defaults to the current Az context's.
 
 .PARAMETER Environment
-    The landing zone environment (dev, test, prod), when the subscription holds more than one.
+    The landing zone environment (e.g. dev, test, prod; lowercase alphanumeric and hyphens, 1-32 chars), when the subscription holds more than one.
 
 .PARAMETER DeploymentName
     A specific subscription deployment to treat as the declared state, instead of the latest avdlz-* one.
@@ -69,7 +69,7 @@
 [CmdletBinding()]
 param(
     [string]$SubscriptionId,
-    [ValidateSet('dev', 'test', 'prod')] [string]$Environment,
+    [ValidatePattern('(?-i)\A[a-z0-9][a-z0-9-]{0,31}\z')] [string]$Environment,
     [string]$DeploymentName,
     [string]$BaselinePath,
     [switch]$ProposeBaseline,

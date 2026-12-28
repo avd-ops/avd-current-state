@@ -20,6 +20,20 @@ BeforeAll {
 }
 
 Describe 'C26 Cloud Environment Contract and Scope URI Resolution' {
+  It 'pins contracts/cloud-environments.json in contracts/PINS.json with corrected US Gov Private DNS zones' {
+    $pinsPath = Join-Path $script:root 'contracts/PINS.json'
+    $pins = Get-Content -LiteralPath $pinsPath -Raw | ConvertFrom-Json
+    $expectedHash = $pins.files.PSObject.Properties['cloud-environments.json'].Value
+    $expectedHash | Should -Match '^[0-9a-f]{64}$'
+
+    $cePath = Join-Path $script:root 'contracts/cloud-environments.json'
+    (Get-FileHash -LiteralPath $cePath -Algorithm SHA256).Hash.ToLowerInvariant() | Should -Be $expectedHash
+
+    $ceText = Get-Content -LiteralPath $cePath -Raw
+    $ceText | Should -Match 'privatelink\.wvd\.azure\.us'
+    $ceText | Should -Not -Match 'privatelink\.avd\.azure\.us'
+  }
+
   It 'resolves commercial and usgov environments from contracts/cloud-environments.json' {
     $comm = Resolve-AvdCloudEnvironment -Cloud 'commercial'
     $usgov = Resolve-AvdCloudEnvironment -Cloud 'usgov'

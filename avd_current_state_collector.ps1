@@ -53,6 +53,12 @@
     Summary/-Light mode. Exits non-zero on report generation failure while leaving the
     collected package and ZIP intact.
 
+.PARAMETER AutoInstallModules
+    Optional. When set, permits pinned module installation from PSGallery (Az.Accounts and
+    Az.Resources, without -Force, -AllowClobber, or -SkipPublisherCheck) if a required module
+    is missing. Defaults to check-only mode, which fails fast with copy-paste install commands
+    and air-gapped offline guidance.
+
 .EXAMPLE
     .\avd_current_state_collector.ps1
 
@@ -96,7 +102,10 @@ param(
     [switch]$Log,
 
     [Parameter(Mandatory = $false)]
-    [switch]$AsBuilt
+    [switch]$AsBuilt,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$AutoInstallModules
 )
 
 Set-StrictMode -Version Latest
@@ -141,7 +150,7 @@ $script:SubscriptionResults = [System.Collections.Generic.List[psobject]]::new()
 # region Helper Functions
 # ---------------------------------------------
 
-function Write-Log {
+function Write-AvdLog {
     param([string]$Message, [ValidateSet('INFO','WARN','ERROR')][string]$Level = 'INFO')
     $entry = "[{0}] [{1}] {2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
     $script:LogMessages.Add($entry)
@@ -150,33 +159,33 @@ function Write-Log {
     else { Write-Host $entry }
 }
 
-function Safe-Export-Csv {
+function Export-AvdCsvSafe {
     param([string]$Path, [object[]]$Data, [string]$DatasetName)
     try {
         if ($null -eq $Data -or $Data.Count -eq 0) {
-            Write-Log "No data for $DatasetName -- skipping CSV export." -Level INFO
+            Write-AvdLog "No data for $DatasetName -- skipping CSV export." -Level INFO
             return 0
         }
         $Data | Export-Csv -Path $Path -NoTypeInformation -Encoding UTF8 -Force
         return $Data.Count
     } catch {
-        Write-Log "CSV export failed for ${DatasetName}: $($_.Exception.Message)" -Level WARN
+        Write-AvdLog "CSV export failed for ${DatasetName}: $($_.Exception.Message)" -Level WARN
         return 0
     }
 }
 
-function Safe-Export-Json {
+function Export-AvdJsonSafe {
     param([string]$Path, [object]$Data, [string]$DatasetName)
     try {
         if ($null -eq $Data) {
-            Write-Log "No data for $DatasetName -- skipping JSON export." -Level INFO
+            Write-AvdLog "No data for $DatasetName -- skipping JSON export." -Level INFO
             return
         }
         $safePath = ConvertTo-SafeLongPath -Path $Path
         $json = $Data | ConvertTo-Json -Depth 10 -WarningAction SilentlyContinue
         [System.IO.File]::WriteAllText($safePath, $json, [System.Text.Encoding]::UTF8)
     } catch {
-        Write-Log "JSON export failed for ${DatasetName}: $($_.Exception.Message)" -Level WARN
+        Write-AvdLog "JSON export failed for ${DatasetName}: $($_.Exception.Message)" -Level WARN
     }
 }
 
@@ -192,8 +201,8 @@ function Export-Dataset {
     $count = 0
     $csvPath  = Join-Path $SubDir "$Name.csv"
     $jsonPath = Join-Path $SubDir "$Name.json"
-    $count = Safe-Export-Csv -Path $csvPath -Data $Data -DatasetName $Name
-    Safe-Export-Json -Path $jsonPath -Data $Data -DatasetName $Name
+    $count = Export-AvdCsvSafe -Path $csvPath -Data $Data -DatasetName $Name
+    Export-AvdJsonSafe -Path $jsonPath -Data $Data -DatasetName $Name
     return $count
 }
 
@@ -202,6 +211,7 @@ function Test-SubscriptionAccess {
     .SYNOPSIS Lightweight read-access validation against a subscription.
     #>
     param([string]$SubscriptionId)
+    $null = $SubscriptionId
     try {
         $null = Get-AzResourceGroup -ErrorAction Stop | Select-Object -First 1
         return $true
@@ -228,7 +238,7 @@ function Test-IsCanaryResource {
     return ("$raw" -match '"avd-security-canary"\s*:\s*"true"')
 }
 
-function Safe-Collect {
+function Invoke-AvdSafeCollect {
     <#
     .SYNOPSIS Wraps a script block in error handling so one dataset failure doesn't kill the run.
     #>
@@ -237,35 +247,362 @@ function Safe-Collect {
         [scriptblock]$Collector
     )
     try {
-        Write-Log "  Collecting $DatasetName ..."
+        Write-AvdLog "  Collecting $DatasetName ..."
         $result = & $Collector
         if ($null -eq $result) { $result = @() }
         if ($result -isnot [System.Array]) { $result = @($result) }
-        Write-Log "  $DatasetName -- $($result.Count) item(s)."
+        Write-AvdLog "  $DatasetName -- $($result.Count) item(s)."
         return $result
     } catch {
-        Write-Log "  $DatasetName collection failed: $($_.Exception.Message)" -Level WARN
+        Write-AvdLog "  $DatasetName collection failed: $($_.Exception.Message)" -Level WARN
         return @()
     }
 }
 
-function Ensure-Module {
-    param([string]$ModuleName)
-    if (-not (Get-Module -ListAvailable -Name $ModuleName)) {
-        Write-Log "Module $ModuleName not found -- installing from PSGallery ..."
-        Install-Module -Name $ModuleName -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
+function Assert-AvdModule {
+    <#
+    .SYNOPSIS
+        Verifies a required PowerShell module is available. Defaults to check-only mode with
+        pinned copy-paste Install-Module and offline Save-Module guidance; installs only when
+        -AutoInstall is explicitly passed (never uses -Force, -AllowClobber, or -SkipPublisherCheck).
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$ModuleName,
+        [switch]$AutoInstall,
+        [hashtable]$VersionBounds = @{
+            'Az.Accounts'  = @{ MinimumVersion = '3.0.0'; MaximumVersion = '5.999.999' }
+            'Az.Resources' = @{ MinimumVersion = '6.0.0'; MaximumVersion = '8.999.999' }
+        },
+        [scriptblock]$FindModule = { param($Name) Get-Module -ListAvailable -Name $Name },
+        [scriptblock]$InstallAction = $null,
+        [scriptblock]$ImportAction = { param($Name) Import-Module $Name -ErrorAction Stop }
+    )
+    $bounds = if ($VersionBounds.ContainsKey($ModuleName)) {
+        $VersionBounds[$ModuleName]
+    } else {
+        throw "No pinned version bounds configured for module '$ModuleName'."
     }
-    Import-Module $ModuleName -ErrorAction Stop
+    $minVer = "$($bounds.MinimumVersion)"
+    $maxVer = "$($bounds.MaximumVersion)"
+    $installCmd = "Install-Module -Name $ModuleName -Scope CurrentUser -Repository PSGallery -MinimumVersion $minVer -MaximumVersion $maxVer"
+    $saveCmd = "Save-Module -Name $ModuleName -Path <offline-share> -Repository PSGallery -MinimumVersion $minVer -MaximumVersion $maxVer"
+
+    if (-not (& $FindModule $ModuleName)) {
+        if (-not $AutoInstall) {
+            throw "Required module '$ModuleName' is not installed (check-only mode). Run: $installCmd (or re-run with -AutoInstallModules). Air-gapped/offline: run '$saveCmd' on a connected workstation, verify its Authenticode signature, copy it into a folder on `$env:PSModulePath, and re-run."
+        }
+        Write-AvdLog "Module $ModuleName not found -- installing pinned version ($minVer..$maxVer) from PSGallery (-AutoInstallModules) ..."
+        if ($null -ne $InstallAction) {
+            & $InstallAction $ModuleName $minVer $maxVer
+        } else {
+            Install-Module -Name $ModuleName -Scope CurrentUser -Repository PSGallery -MinimumVersion $minVer -MaximumVersion $maxVer -ErrorAction Stop
+        }
+    }
+    & $ImportAction $ModuleName
 }
 
-function Get-AzModuleVersions {
+function Get-AvdRetryAfterValue {
+    param($Response)
+    if ($null -eq $Response) { return $null }
+    $hdrs = if ($Response -is [System.Collections.IDictionary] -and $Response.Contains('Headers')) {
+        $Response['Headers']
+    } elseif ($null -ne $Response.PSObject.Properties['Headers']) {
+        $Response.Headers
+    } else { $null }
+    if ($null -eq $hdrs) { return $null }
+    $retryRaw = $null
+    if ($hdrs -is [System.Collections.IDictionary]) {
+        foreach ($hk in $hdrs.Keys) {
+            if ("$hk" -ieq 'Retry-After') { $retryRaw = $hdrs[$hk]; break }
+        }
+    } elseif ($hdrs -is [System.Net.Http.Headers.HttpHeaders]) {
+        $vals = $null
+        if ($hdrs.TryGetValues('Retry-After', [ref]$vals)) { $retryRaw = @($vals) | Select-Object -First 1 }
+    } elseif ($null -ne $hdrs.PSObject.Methods['Get']) {
+        $retryRaw = $hdrs.Get('Retry-After')
+    } elseif ($null -ne $hdrs.PSObject) {
+        foreach ($hp in $hdrs.PSObject.Properties) {
+            if ($hp.Name -ieq 'Retry-After') { $retryRaw = $hp.Value; break }
+        }
+    }
+    if ($retryRaw -is [System.Collections.IEnumerable] -and $retryRaw -isnot [string]) {
+        $retryRaw = @($retryRaw) | Select-Object -First 1
+    }
+    return $retryRaw
+}
+
+function Get-AvdRetryDelay {
+    <#
+    .SYNOPSIS
+        Computes a bounded retry delay (seconds) honoring Retry-After (integer seconds or
+        HTTP-date) with capped exponential backoff fallback.
+    #>
+    param(
+        $Response = $null,
+        $RetryAfterValue = $null,
+        [int]$Attempt = 0,
+        [int]$BaseDelaySeconds = 1,
+        [int]$MaxDelaySeconds = 30
+    )
+    $cap = [math]::Max(1, $MaxDelaySeconds)
+    $base = [math]::Max(1, $BaseDelaySeconds)
+    $raw = if ($null -ne $RetryAfterValue) { $RetryAfterValue } else { Get-AvdRetryAfterValue -Response $Response }
+    $delay = [math]::Min($cap, [int]($base * [math]::Pow(2, [math]::Max(0, $Attempt))))
+    $retryText = if ($null -ne $raw) { "$raw".Trim() } else { '' }
+    if ($retryText) {
+        $parsedSec = 0
+        $parsedDt = [datetimeoffset]::MinValue
+        if ([int]::TryParse($retryText, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedSec) -and $parsedSec -gt 0) {
+            $delay = [math]::Min($cap, $parsedSec)
+        } elseif ([datetimeoffset]::TryParse($retryText, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDt)) {
+            $delta = [int][math]::Ceiling(($parsedDt - [datetimeoffset]::UtcNow).TotalSeconds)
+            if ($delta -gt 0) { $delay = [math]::Min($cap, $delta) }
+        }
+    }
+    return $delay
+}
+
+function Get-AvdHttpErrorInfo {
+    param([Parameter(Mandatory)]$ErrorRecord)
+    $code = 0
+    $headers = @{}
+    $ex = $ErrorRecord.Exception
+    $resp = if ($null -ne $ex -and $null -ne $ex.PSObject.Properties['Response']) { $ex.Response } else { $null }
+    if ($null -ne $resp) {
+        if ($null -ne $resp.PSObject.Properties['StatusCode'] -and $null -ne $resp.StatusCode) {
+            try { $code = [int]$resp.StatusCode } catch { $code = 0 }
+        }
+        $raVal = Get-AvdRetryAfterValue -Response @{ Headers = if ($null -ne $resp.PSObject.Properties['Headers']) { $resp.Headers } else { $null } }
+        if ($null -ne $raVal -and -not [string]::IsNullOrWhiteSpace("$raVal")) {
+            $headers['Retry-After'] = "$raVal".Trim()
+        }
+    }
+    if ($code -eq 0 -and $null -ne $ex) {
+        if ($null -ne $ex.PSObject.Properties['ResponseStatusCode'] -and $null -ne $ex.ResponseStatusCode) {
+            try { $code = [int]$ex.ResponseStatusCode } catch { $code = 0 }
+        } elseif ($null -ne $ex.PSObject.Properties['StatusCode'] -and $null -ne $ex.StatusCode) {
+            try { $code = [int]$ex.StatusCode } catch { $code = 0 }
+        }
+    }
+    $errMsg = if ($null -ne $ex) { [string]$ex.Message } else { "$ErrorRecord" }
+    $detailsMsg = if ($null -ne $ErrorRecord.ErrorDetails -and $null -ne $ErrorRecord.ErrorDetails.PSObject.Properties['Message']) { [string]$ErrorRecord.ErrorDetails.Message } else { '' }
+    $combined = "$errMsg $detailsMsg".Trim()
+    if ($code -eq 0) {
+        if ($combined -match 'HTTP/\S+\s+(\d{3})') { $code = [int]$Matches[1] }
+        elseif ($combined -match '\b(301|302|303|307|308|400|401|403|404|429|5\d\d)\b') { $code = [int]$Matches[1] }
+        else { $code = 500 }
+    }
+    return @{ StatusCode = $code; Headers = $headers; Content = $combined }
+}
+
+function Invoke-AvdHttpWithRetry {
+    <#
+    .SYNOPSIS
+        Executes a read-only HTTP/REST operation with bounded exponential backoff on HTTP 429/503,
+        honoring Retry-After (integer seconds and HTTP-date), and fast-failing on 401/403/404.
+    #>
+    param(
+        [Parameter(Mandatory)][scriptblock]$Operation,
+        [int]$MaxRetries = 3,
+        [int]$BaseDelaySeconds = 1,
+        [int]$MaxRetryDelaySeconds = 30,
+        [scriptblock]$SleepAction = $null
+    )
+    $cap = [math]::Max(1, $MaxRetryDelaySeconds)
+    $base = [math]::Max(1, $BaseDelaySeconds)
+    $resp = $null
+    for ($attempt = 0; $attempt -le $MaxRetries; $attempt++) {
+        $resp = & $Operation
+        $code = if ($resp -is [System.Collections.IDictionary] -and $resp.Contains('StatusCode')) {
+            [int]$resp['StatusCode']
+        } elseif ($null -ne $resp -and $null -ne $resp.PSObject.Properties['StatusCode']) {
+            [int]$resp.StatusCode
+        } else { 0 }
+        if ($code -in @(401, 403, 404)) {
+            return $resp
+        }
+        if ($code -in @(429, 503) -and $attempt -lt $MaxRetries) {
+            $delay = Get-AvdRetryDelay -Response $resp -Attempt $attempt -BaseDelaySeconds $base -MaxDelaySeconds $cap
+            if ($null -ne $SleepAction) { & $SleepAction $delay } else { Start-Sleep -Seconds $delay }
+            continue
+        }
+        return $resp
+    }
+    return $resp
+}
+
+function Test-AvdPowerPlatformEndpoint {
+    <#
+    .SYNOPSIS
+        Validates a Power Platform BAP or Dataverse GET endpoint against https:// scheme,
+        cloud-scoped host-suffix allowlist from contracts/cloud-environments.json, and pinned
+        metadata paths BEFORE any token acquisition or HTTP request.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][ValidateSet('commercial', 'usgov')][string]$Cloud,
+        [string]$CloudEnvironmentsPath = (Join-Path $PSScriptRoot 'contracts/cloud-environments.json')
+    )
+    if ([string]::IsNullOrWhiteSpace($Uri) -or $Uri -match '[\x00-\x1F\x7F]') {
+        throw 'Power Platform endpoint URI is empty or contains control characters.'
+    }
+    $parsed = $null
+    if (-not [System.Uri]::TryCreate($Uri.Trim(), [System.UriKind]::Absolute, [ref]$parsed)) {
+        throw 'Power Platform endpoint URI is not a valid absolute URI.'
+    }
+    if ($parsed.Scheme -ine 'https') {
+        throw "Power Platform endpoint rejected: scheme must be https:// (got '$($parsed.Scheme)')."
+    }
+    if (-not [string]::IsNullOrEmpty($parsed.UserInfo)) {
+        throw 'Power Platform endpoint rejected: embedded userinfo is not permitted.'
+    }
+    if (-not $parsed.IsDefaultPort) {
+        throw "Power Platform endpoint rejected: non-default port '$($parsed.Port)' is not permitted."
+    }
+    if (-not (Test-Path -LiteralPath $CloudEnvironmentsPath -PathType Leaf)) {
+        throw "Cloud environments contract not found: $CloudEnvironmentsPath"
+    }
+    $ceDoc = Get-Content -LiteralPath $CloudEnvironmentsPath -Raw | ConvertFrom-Json
+    $cloudEntry = if ($null -ne $ceDoc.PSObject.Properties['clouds'] -and $null -ne $ceDoc.clouds.PSObject.Properties[$Cloud]) {
+        $ceDoc.clouds.$Cloud
+    } elseif ($null -ne $ceDoc.PSObject.Properties['environments']) {
+        @($ceDoc.environments | Where-Object { $_.id -eq $Cloud }) | Select-Object -First 1
+    } else { $null }
+    if ($null -eq $cloudEntry -or $null -eq $cloudEntry.PSObject.Properties['powerPlatform']) {
+        throw "Cloud '$Cloud' powerPlatform contract entry not found in $CloudEnvironmentsPath."
+    }
+    $pp = $cloudEntry.powerPlatform
+    $bapUri = $null
+    if (-not [System.Uri]::TryCreate("$($pp.bapEndpoint)", [System.UriKind]::Absolute, [ref]$bapUri) -or $bapUri.Scheme -ine 'https') {
+        throw "Invalid bapEndpoint configured for cloud '$Cloud'."
+    }
+    $bapHost = $bapUri.Host.ToLowerInvariant().TrimEnd('.')
+    $targetHost = $parsed.Host.ToLowerInvariant().TrimEnd('.')
+    $targetPath = $parsed.AbsolutePath.TrimEnd('/')
+
+    $bapAllowedPaths = @(
+        '/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments',
+        '/providers/Microsoft.BusinessAppPlatform/scopes/admin/apiPolicies'
+    )
+    $dataverseAllowedPaths = @(
+        '/api/data/v9.2/solutions',
+        '/api/data/v9.2/workflows'
+    )
+
+    if ($targetHost -eq $bapHost) {
+        if (-not @($bapAllowedPaths | Where-Object { $_ -ieq $targetPath }).Count) {
+            throw "Power Platform BAP endpoint rejected: unpinned metadata path '$targetPath'."
+        }
+        return [pscustomobject]@{
+            Valid       = $true
+            Kind        = 'bap'
+            Host        = $targetHost
+            ResourceUrl = "https://$bapHost"
+            Uri         = $parsed.AbsoluteUri
+        }
+    }
+
+    $validHostLabel = ($targetHost -match '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
+    if ($validHostLabel) {
+        foreach ($suffixRaw in @($pp.dataverseSuffixes)) {
+            $suffix = "$suffixRaw".Trim().TrimStart('.').ToLowerInvariant()
+            if (-not $suffix) { continue }
+            if ($targetHost.EndsWith(".$suffix", [System.StringComparison]::OrdinalIgnoreCase) -and $targetHost.Length -gt ($suffix.Length + 1)) {
+                if (-not @($dataverseAllowedPaths | Where-Object { $_ -ieq $targetPath }).Count) {
+                    throw "Power Platform Dataverse endpoint rejected: unpinned metadata path '$targetPath'."
+                }
+                return [pscustomobject]@{
+                    Valid       = $true
+                    Kind        = 'dataverse'
+                    Host        = $targetHost
+                    ResourceUrl = "https://$targetHost"
+                    Uri         = $parsed.AbsoluteUri
+                }
+            }
+        }
+    }
+
+    throw "Power Platform endpoint rejected: host '$targetHost' is not allowlisted for cloud '$Cloud'."
+}
+
+function Invoke-AvdPowerPlatformRestGet {
+    <#
+    .SYNOPSIS
+        Hardened read-only GET for Power Platform BAP/Dataverse metadata endpoints: validates
+        scheme/host/path against contracts/cloud-environments.json before calling Get-AzAccessToken,
+        supports Az 14.0.0+ PSSecureAccessToken with ZeroFreeBSTR cleanup in finally, blocks
+        redirects (-MaximumRedirection 0), retries 429/503, and never logs bearer tokens.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][ValidateSet('commercial', 'usgov')][string]$Cloud,
+        [string]$CloudEnvironmentsPath = (Join-Path $PSScriptRoot 'contracts/cloud-environments.json'),
+        [int]$MaxRetries = 3,
+        [int]$MaxRetryDelaySeconds = 30,
+        [scriptblock]$SleepAction = $null
+    )
+    $validated = Test-AvdPowerPlatformEndpoint -Uri $Uri -Cloud $Cloud -CloudEnvironmentsPath $CloudEnvironmentsPath
+
+    if (-not (Get-Command Get-AzAccessToken -ErrorAction SilentlyContinue)) {
+        return (Invoke-AvdHttpWithRetry -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction -Operation {
+            $r = Invoke-AzRestMethod -Method GET -Uri $validated.Uri
+            @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        })
+    }
+
+    $tokObj = Get-AzAccessToken -ResourceUrl $validated.ResourceUrl -ErrorAction Stop
+    $tokenValue = if ($null -ne $tokObj -and $null -ne $tokObj.PSObject.Properties['Token']) { $tokObj.Token } else { $null }
+    if ($null -eq $tokenValue) {
+        throw 'Power Platform access token response did not include a token.'
+    }
+
+    $bstr = [IntPtr]::Zero
+    $plainToken = $null
+    $reqHeaders = $null
+    try {
+        if ($tokenValue -is [System.Security.SecureString]) {
+            $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($tokenValue)
+            $plainToken = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+        } else {
+            $plainToken = [string]$tokenValue
+        }
+        if ([string]::IsNullOrWhiteSpace($plainToken)) {
+            throw 'Power Platform access token is empty.'
+        }
+        $reqHeaders = @{
+            Authorization = "Bearer $plainToken"
+            Accept        = 'application/json'
+        }
+        return (Invoke-AvdHttpWithRetry -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction -Operation {
+            try {
+                $resp = Invoke-RestMethod -Method GET -Uri $validated.Uri -Headers $reqHeaders -MaximumRedirection 0 -ErrorAction Stop
+                return @{ StatusCode = 200; Content = ($resp | ConvertTo-Json -Depth 12 -Compress); Headers = @{} }
+            } catch {
+                $info = Get-AvdHttpErrorInfo -ErrorRecord $_
+                $safeContent = if ($plainToken) { "$($info.Content)".Replace($plainToken, '[redacted]') } else { "$($info.Content)" }
+                if ($info.StatusCode -in @(301, 302, 303, 307, 308)) {
+                    return @{ StatusCode = $info.StatusCode; Content = 'Redirect blocked for Power Platform request.'; Headers = @{} }
+                }
+                return @{ StatusCode = $info.StatusCode; Content = $safeContent; Headers = $info.Headers }
+            }
+        })
+    } finally {
+        $reqHeaders = $null
+        $plainToken = $null
+        if ($bstr -ne [IntPtr]::Zero) {
+            [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        }
+    }
+}
+
+function Get-AzModuleVersion {
     $modules = Get-Module -Name Az.* -ListAvailable |
         Sort-Object Name -Unique |
         Select-Object Name, Version, @{N='VersionString';E={$_.Version.ToString()}}
     return $modules
 }
 
-function Sanitize-FolderName {
+function ConvertTo-SafeFolderName {
     param([string]$Name)
     $Name -replace '[^\w\-\.\s]', '_' -replace '\s+', '_'
 }
@@ -395,7 +732,7 @@ function Get-PropValue {
         Az.Resources v8 flattened Get-AzPolicyAssignment output, moving Properties.X
         up to X. Under Set-StrictMode -Version Latest a missing property throws rather
         than returning null, so a bare $_.Properties.DisplayName kills the whole dataset
-        via Safe-Collect. Paths are tried in order and the first that resolves wins,
+        via Invoke-AvdSafeCollect. Paths are tried in order and the first that resolves wins,
         so one expression works across Az versions.
     #>
     param([object]$InputObject, [string[]]$Paths, $Default = $null)
@@ -422,12 +759,12 @@ function Write-RebuildFile {
     #>
     param([string]$Path, [object]$Data, [string]$Label)
     $safe = ConvertTo-RebuildSafeObject -InputObject $Data
-    if ($safe.Removed -gt 0) { Write-Log "  ${Label}: $($safe.Removed) secret value(s) left out." }
+    if ($safe.Removed -gt 0) { Write-AvdLog "  ${Label}: $($safe.Removed) secret value(s) left out." }
     $json = ConvertTo-Json -InputObject $safe.Object -Depth 64 -WarningAction SilentlyContinue
     $findings = @(Get-RebuildSecretFinding -Text $json)
     if ($findings.Count -gt 0) {
         $script:RebuildWithheld.Add([pscustomobject]@{ File = $Label; Findings = ($findings -join ', ') })
-        Write-Log "  ${Label}: not written, the final scan found $($findings -join ', ')." -Level ERROR
+        Write-AvdLog "  ${Label}: not written, the final scan found $($findings -join ', ')." -Level ERROR
         return $null
     }
     $parentDir = ConvertTo-SafeLongPath -Path (Split-Path -Parent $Path)
@@ -450,7 +787,7 @@ function Invoke-AvdArcRbacRestPaged {
     <#
     .SYNOPSIS
         standing: guarded — Dedicated try/catch REST reader for RG-scoped RBAC checks.
-        Never uses Safe-Collect, never logs exception messages or HTTP bodies, and emits static error codes only.
+        Never uses Invoke-AvdSafeCollect, never logs exception messages or HTTP bodies, and emits static error codes only.
     #>
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -580,7 +917,7 @@ function Get-AvdArcHostPoolRbacSummary {
     <#
     .SYNOPSIS
         standing: guarded — Evaluates RG-scoped Reader RBAC for host pool managed identities on Arc-backed session hosts.
-        Never uses Safe-Collect, never passes raw RBAC rows to Export-Dataset, never logs exception messages or raw IDs.
+        Never uses Invoke-AvdSafeCollect, never passes raw RBAC rows to Export-Dataset, never logs exception messages or raw IDs.
     #>
     param(
         [Parameter(Mandatory)][hashtable]$Rows,
@@ -594,7 +931,7 @@ function Get-AvdArcHostPoolRbacSummary {
         [scriptblock]$LogAction = $null
     )
     $null = $SubscriptionId
-    $logFn = if ($null -ne $LogAction) { $LogAction } else { { param($Message, $Level) Write-Log $Message -Level $Level } }
+    $logFn = if ($null -ne $LogAction) { $LogAction } else { { param($Message, $Level) Write-AvdLog $Message -Level $Level } }
     $readField = {
         param($Obj, [string]$Name)
         if ($null -eq $Obj) { return $null }
@@ -867,28 +1204,42 @@ function Get-AvdArcHostPoolRbacSummary {
 
     $graph = {
         param($body)
-        $r = Invoke-AzRestMethod -Method POST -Path '/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01' -Payload ($body | ConvertTo-Json -Depth 5 -Compress)
-        @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        $payloadJson = ($body | ConvertTo-Json -Depth 5 -Compress)
+        Invoke-AvdHttpWithRetry -MaxRetries 0 -Operation {
+            $r = Invoke-AzRestMethod -Method POST -Path '/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01' -Payload $payloadJson
+            @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        }
     }
     $rest = {
         param($path)
-        $r = Invoke-AzRestMethod -Method GET -Path $path
-        @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        $reqPath = $path
+        Invoke-AvdHttpWithRetry -MaxRetries 0 -Operation {
+            $r = Invoke-AzRestMethod -Method GET -Path $reqPath
+            @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        }
+    }
+    $restDirect = {
+        param($path)
+        $reqPath = $path
+        Invoke-AvdHttpWithRetry -MaxRetries 3 -Operation {
+            $r = Invoke-AzRestMethod -Method GET -Path $reqPath
+            @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        }
     }
     $rebuildDir = Join-Path $SubDir 'rebuild'
     $rows = @{}
     $script:RebuildRest = @{}
 
-    Write-Log "  Reading the resource list through Resource Graph ..."
+    Write-AvdLog "  Reading the resource list through Resource Graph ..."
     try {
         $rows['*'] = @(Invoke-RebuildGraphQuery -Query 'resources | project id, name, type, location, tags | order by id asc' -SubscriptionId $SubscriptionId -Invoker $graph)
-        Write-Log "  Resource list -- $($rows['*'].Count) item(s)."
+        Write-AvdLog "  Resource list -- $($rows['*'].Count) item(s)."
     } catch {
         $rows['*'] = @()
-        Write-Log "  Resource list read failed: $($_.Exception.Message)" -Level WARN
+        Write-AvdLog "  Resource list read failed: $($_.Exception.Message)" -Level WARN
     }
 
-    $log = { param($Message, $Level) Write-Log $Message -Level $Level }
+    $log = { param($Message, $Level) Write-AvdLog $Message -Level $Level }
     $evidence = Get-RebuildEvidence -Scope $script:RebuildScope -SubscriptionId $SubscriptionId -GraphInvoker $graph -RestInvoker $rest -Log $log
     foreach ($t in @($script:RebuildScope.resourceGraph)) {
         $written = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'resources' (Get-RebuildFileName -Type $t.type))) -Data @($evidence.Rows[$t.type]) -Label $t.type
@@ -910,34 +1261,50 @@ function Get-AvdArcHostPoolRbacSummary {
     if (@($wsRows).Count -gt 0 -and (Get-Command Get-AzAccessToken -ErrorAction SilentlyContinue)) {
         $laAudience = Resolve-AvdScopeUri -UriPattern 'https://{logAnalyticsHost}' -Cloud $siemCloud
         $kqlToken = $null
+        $kqlBstr = [IntPtr]::Zero
         try {
             $tokObj = Get-AzAccessToken -ResourceUrl $laAudience -ErrorAction Stop
             if ($tokObj.Token -is [System.Security.SecureString]) {
-                $kqlToken = (New-Object System.Net.NetworkCredential('', $tokObj.Token)).Password
+                $kqlBstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($tokObj.Token)
+                $kqlToken = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($kqlBstr)
             } elseif ($tokObj.Token) {
                 $kqlToken = "$($tokObj.Token)"
             }
         } catch {
-            Write-Log "  Log Analytics token unavailable for _LogOperation query: $($_.Exception.Message)" -Level WARN
+            Write-AvdLog "  Log Analytics token unavailable for _LogOperation query: $($_.Exception.Message)" -Level WARN
+        } finally {
+            if ($kqlBstr -ne [IntPtr]::Zero) {
+                [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($kqlBstr)
+            }
         }
         if ($kqlToken) {
             $kqlInvoker = {
                 param($laBase, $custId, $kqlQuery)
                 $hdr = @{ Authorization = "Bearer $kqlToken"; 'Content-Type' = 'application/json' }
                 $payload = (@{ query = $kqlQuery } | ConvertTo-Json -Compress)
-                try {
-                    $r = Invoke-RestMethod -Method POST -Uri "$laBase/v1/workspaces/$custId/query" -Headers $hdr -Body $payload -ErrorAction Stop
-                    return @{ StatusCode = 200; Content = ($r | ConvertTo-Json -Depth 12 -Compress) }
-                } catch {
-                    return @{ StatusCode = 500; Content = $_.Exception.Message }
+                $null = $laBase
+                $null = $custId
+                Invoke-AvdHttpWithRetry -MaxRetries 3 -Operation {
+                    try {
+                        $r = Invoke-RestMethod -Method POST -Uri "$laBase/v1/workspaces/$custId/query" -Headers $hdr -Body $payload -ErrorAction Stop
+                        return @{ StatusCode = 200; Content = ($r | ConvertTo-Json -Depth 12 -Compress); Headers = @{} }
+                    } catch {
+                        $info = Get-AvdHttpErrorInfo -ErrorRecord $_
+                        $safeContent = "$($info.Content)".Replace($kqlToken, '[redacted]')
+                        return @{ StatusCode = $info.StatusCode; Content = $safeContent; Headers = $info.Headers }
+                    }
                 }
             }
         }
     }
     $billingPost = {
         param($acctName, $body)
-        $r = Invoke-AzRestMethod -Method POST -Path "/providers/Microsoft.Billing/billingAccounts/$acctName/providers/Microsoft.CostManagement/query?api-version=2023-11-01" -Payload ($body | ConvertTo-Json -Depth 10 -Compress)
-        @{ StatusCode = $r.StatusCode; Content = $r.Content }
+        $billingPayload = ($body | ConvertTo-Json -Depth 10 -Compress)
+        $null = $acctName
+        Invoke-AvdHttpWithRetry -MaxRetries 3 -Operation {
+            $r = Invoke-AzRestMethod -Method POST -Path "/providers/Microsoft.Billing/billingAccounts/$acctName/providers/Microsoft.CostManagement/query?api-version=2023-11-01" -Payload $billingPayload
+            @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        }
     }
     if (@($wsRows).Count -gt 0 -or @($solRows).Count -gt 0) {
         $siemRuntime = Get-AvdSiemRuntimeTelemetry -SubscriptionId $SubscriptionId -WorkspaceRows $wsRows -RestEvidence $evidence.Rest `
@@ -949,7 +1316,7 @@ function Get-AvdArcHostPoolRbacSummary {
     # -- DART 4582026: Tenant-root (/) role assignments (read-only GET; degrades cleanly on 401/403) --
     $tenantRootRaRecord = [ordered]@{ status = 'unauthorized'; items = @() }
     try {
-        $trResp = & $rest '/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&%24filter=atScope()'
+        $trResp = & $restDirect '/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&%24filter=atScope()'
         $trCode = if ($null -ne $trResp -and $trResp.ContainsKey('StatusCode')) { [int]$trResp.StatusCode } else { 0 }
         if ($trCode -eq 200 -and $trResp.Content) {
             $trBody = $trResp.Content | ConvertFrom-Json -ErrorAction Stop
@@ -972,10 +1339,10 @@ function Get-AvdArcHostPoolRbacSummary {
             }
             $tenantRootRaRecord = [ordered]@{ status = 'ok'; items = @($trItems) }
         } else {
-            Write-Log "  Tenant-root role assignments read returned HTTP $trCode; omitting tenantRootServicePrincipalRoles (will report unknown)." -Level WARN
+            Write-AvdLog "  Tenant-root role assignments read returned HTTP $trCode; omitting tenantRootServicePrincipalRoles (will report unknown)." -Level WARN
         }
     } catch {
-        Write-Log "  Tenant-root role assignments read unavailable: $($_.Exception.Message); omitting tenantRootServicePrincipalRoles." -Level WARN
+        Write-AvdLog "  Tenant-root role assignments read unavailable: $($_.Exception.Message); omitting tenantRootServicePrincipalRoles." -Level WARN
     }
     $writtenTr = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'tenant-root-role-assignments.json')) -Data $tenantRootRaRecord -Label 'tenant-root-role-assignments'
     $script:RebuildRest['tenant-root-role-assignments'] = if ($null -ne $writtenTr) { $writtenTr } else { $tenantRootRaRecord }
@@ -1003,14 +1370,14 @@ function Write-RebuildMap {
         # second array, an empty map list included (first real run, 2026-10-21).
         $maps = Get-LzRebuildMap -Rows $Rows -Rest $script:RebuildRest -RoleAssignments $RoleAssignments -ParameterList $script:LzParameters
     } catch {
-        Write-Log "  Rebuild map failed: $($_.Exception.Message)" -Level WARN
+        Write-AvdLog "  Rebuild map failed: $($_.Exception.Message)" -Level WARN
         return
     }
     if (@($maps).Count -eq 0) { return }
     $null = Write-RebuildFile -Path (Join-Path $SubDir (Join-Path 'rebuild' 'rebuild-map.json')) -Data $maps -Label 'rebuild-map'
     foreach ($m in $maps) {
         $script:RebuildCoverage.Add([pscustomobject]@{ Subscription = $SubscriptionId; HostPool = ($m.hostPool -split '/')[-1]; Coverage = $m.coverage })
-        Write-Log "  Rebuild map for $(($m.hostPool -split '/')[-1]): $(@($m.coverage.Keys | Where-Object { $m.coverage[$_] } | ForEach-Object { "$($m.coverage[$_]) $_" }) -join ', ')."
+        Write-AvdLog "  Rebuild map for $(($m.hostPool -split '/')[-1]): $(@($m.coverage.Keys | Where-Object { $m.coverage[$_] } | ForEach-Object { "$($m.coverage[$_]) $_" }) -join ', ')."
     }
 }
 
@@ -1020,7 +1387,7 @@ function Write-RebuildMap {
 # region Module Bootstrap
 # ---------------------------------------------
 
-Write-Log '==================================================='
+Write-AvdLog '==================================================='
 try {
 if ($Log) {
     $transcriptDir = if ($script:IsSummaryMode) { $OutputPath } else { $script:RootDir }
@@ -1031,16 +1398,16 @@ if ($Log) {
     $script:TranscriptStarted = $true
 }
 
-Write-Log ' AVD Current State Collector'
-Write-Log '==================================================='
-Write-Log "Run timestamp : $script:Timestamp"
-Write-Log "Mode          : $Mode"
+Write-AvdLog ' AVD Current State Collector'
+Write-AvdLog '==================================================='
+Write-AvdLog "Run timestamp : $script:Timestamp"
+Write-AvdLog "Mode          : $Mode"
 if ($AsBuilt -and $script:IsSummaryMode) {
-    Write-Log "Ignoring -AsBuilt in Summary/-Light mode; -AsBuilt requires a Full evidence package." -Level WARN
+    Write-AvdLog "Ignoring -AsBuilt in Summary/-Light mode; -AsBuilt requires a Full evidence package." -Level WARN
 }
-Write-Log "Output target : $(if ($script:IsSummaryMode) { $OutputPath } else { $script:RootDir })"
+Write-AvdLog "Output target : $(if ($script:IsSummaryMode) { $OutputPath } else { $script:RootDir })"
 if ($script:IsCloudShell) {
-    Write-Log "Environment   : Azure Cloud Shell detected -- output defaults to ~/clouddrive for persistence."
+    Write-AvdLog "Environment   : Azure Cloud Shell detected -- output defaults to ~/clouddrive for persistence."
 }
 
 $script:UseAzCli = $false
@@ -1051,17 +1418,17 @@ if ($script:IsSummaryMode) {
     } elseif (Get-Command 'az' -ErrorAction SilentlyContinue) {
         $script:UseAzCli = $true
     } else {
-        Ensure-Module -ModuleName 'Az.Accounts'
+        Assert-AvdModule -ModuleName 'Az.Accounts' -AutoInstall:$AutoInstallModules
     }
 } else {
     # Resource Graph and REST go through Invoke-AzRestMethod (Az.Accounts). Az.Resources keeps the
     # policy and role assignment datasets and the access check.
     foreach ($mod in @('Az.Accounts', 'Az.Resources')) {
-        Ensure-Module -ModuleName $mod
+        Assert-AvdModule -ModuleName $mod -AutoInstall:$AutoInstallModules
     }
 }
 
-Write-Log "Azure client ready (mode: $Mode)."
+Write-AvdLog "Azure client ready (mode: $Mode)."
 
 # Rebuild-fidelity reads (docs/rebuild-fidelity-spec.md): pure helpers and the scope of what is read.
 Import-Module (Join-Path $PSScriptRoot 'lib/AvdRebuild.psm1') -Force
@@ -1079,8 +1446,8 @@ if ($script:IsSummaryMode) {
     $script:SelectedPlanes  = Resolve-AvdPlanes -Planes $Planes
     $script:PlanesCollected = [ordered]@{}
     $script:AzureRbacInsufficientScope = $false
-    Write-Log "Planes target : $($script:SelectedPlanes -join ', ')"
-    Write-Log "Rebuild scope : $(@($script:RebuildScope.resourceGraph).Count) Resource Graph types, $(@($script:RebuildScope.rest).Count) REST reads (landing zone $($script:RebuildScope.landingZoneCommit.Substring(0, 7)))."
+    Write-AvdLog "Planes target : $($script:SelectedPlanes -join ', ')"
+    Write-AvdLog "Rebuild scope : $(@($script:RebuildScope.resourceGraph).Count) Resource Graph types, $(@($script:RebuildScope.rest).Count) REST reads (landing zone $($script:RebuildScope.landingZoneCommit.Substring(0, 7)))."
 }
 
 # endregion
@@ -1114,12 +1481,12 @@ if ($script:UseAzCli) {
 } else {
     if (-not $context) {
         $targetAzEnv = if ($Cloud -eq 'usgov') { 'AzureUSGovernment' } else { 'AzureCloud' }
-        Write-Log "No active Azure context -- launching interactive login ($targetAzEnv) ..."
+        Write-AvdLog "No active Azure context -- launching interactive login ($targetAzEnv) ..."
         try {
             Connect-AzAccount -Environment $targetAzEnv -ErrorAction Stop | Out-Null
             $context = Get-AzContext
         } catch {
-            Write-Log "Authentication failed: $($_.Exception.Message)" -Level ERROR
+            Write-AvdLog "Authentication failed: $($_.Exception.Message)" -Level ERROR
             throw "Unable to authenticate to $targetAzEnv. Exiting."
         }
     }
@@ -1151,7 +1518,7 @@ if (-not $script:IsSummaryMode -and ($script:SelectedPlanes | Where-Object { $_ 
         }
     }
 }
-Write-Log "Authenticated to cloud: $Cloud / $activeAzEnv."
+Write-AvdLog "Authenticated to cloud: $Cloud / $activeAzEnv."
 
 # endregion
 
@@ -1159,7 +1526,7 @@ Write-Log "Authenticated to cloud: $Cloud / $activeAzEnv."
 # region Subscription Discovery
 # ---------------------------------------------
 
-Write-Log 'Discovering subscriptions ...'
+Write-AvdLog 'Discovering subscriptions ...'
 if ($script:UseAzCli) {
     $azSubsRaw = & az account list --output json 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $azSubsRaw) {
@@ -1177,29 +1544,29 @@ if ($script:UseAzCli) {
 }
 
 if ($allSubs.Count -eq 0) {
-    Write-Log 'No enabled subscriptions visible to this identity.' -Level ERROR
+    Write-AvdLog 'No enabled subscriptions visible to this identity.' -Level ERROR
     throw 'No enabled subscriptions found.'
 }
 
-Write-Log "Found $($allSubs.Count) enabled subscription(s)."
+Write-AvdLog "Found $($allSubs.Count) enabled subscription(s)."
 
 if ($SubscriptionNames -and $SubscriptionNames.Count -gt 0) {
     $filtered = @($allSubs | Where-Object { $SubscriptionNames -contains $_.Name })
     $missing  = $SubscriptionNames | Where-Object { $_ -notin $allSubs.Name }
     if ($missing) {
         foreach ($m in $missing) {
-            Write-Log "Requested subscription '$m' not found or not enabled." -Level WARN
+            Write-AvdLog "Requested subscription '$m' not found or not enabled." -Level WARN
         }
     }
     if ($filtered.Count -eq 0) {
-        Write-Log 'None of the requested subscriptions are accessible.' -Level ERROR
+        Write-AvdLog 'None of the requested subscriptions are accessible.' -Level ERROR
         throw 'No matching subscriptions. Exiting.'
     }
     $targetSubs = $filtered
-    Write-Log "Filtered to $($targetSubs.Count) subscription(s) by name."
+    Write-AvdLog "Filtered to $($targetSubs.Count) subscription(s) by name."
 } else {
     $targetSubs = $allSubs
-    Write-Log "Targeting all $($targetSubs.Count) enabled subscription(s)."
+    Write-AvdLog "Targeting all $($targetSubs.Count) enabled subscription(s)."
 }
 
 # endregion
@@ -1240,19 +1607,19 @@ if ($script:IsSummaryMode) {
         }
     }
 
-    $summaryLog = { param($Message, $Level) Write-Log $Message -Level $Level }
+    $summaryLog = { param($Message, $Level) Write-AvdLog $Message -Level $Level }
     $subSummaries = [System.Collections.Generic.List[psobject]]::new()
     $skippedSummarySubs = [System.Collections.Generic.List[psobject]]::new()
 
     foreach ($sub in $targetSubs) {
         $subName = $sub.Name
         $subId   = $sub.Id
-        Write-Log "Summarizing subscription: $subName"
+        Write-AvdLog "Summarizing subscription: $subName"
         if (-not $script:UseAzCli) {
             try {
                 Set-AzContext -SubscriptionId $subId -ErrorAction Stop | Out-Null
             } catch {
-                Write-Log "Cannot set context for '$subName': $($_.Exception.Message)" -Level WARN
+                Write-AvdLog "Cannot set context for '$subName': $($_.Exception.Message)" -Level WARN
                 $skippedSummarySubs.Add([pscustomobject]@{
                     SubscriptionName = $subName; SubscriptionId = $subId
                     Status = 'ContextFailed'; Reason = $_.Exception.Message
@@ -1275,13 +1642,13 @@ if ($script:IsSummaryMode) {
 
     $written = Write-AvdSummaryInventory -Inventory $inventory -OutputPath $OutputPath -IncludeIds:$IncludeIds
 
-    Write-Log '==================================================='
-    Write-Log ' Summary Collection Complete'
-    Write-Log '==================================================='
-    Write-Log "Summary         : $($written.Summary)"
-    Write-Log "Markdown        : $($written.MdPath)"
-    Write-Log "JSON            : $($written.JsonPath)"
-    Write-Log '==================================================='
+    Write-AvdLog '==================================================='
+    Write-AvdLog ' Summary Collection Complete'
+    Write-AvdLog '==================================================='
+    Write-AvdLog "Summary         : $($written.Summary)"
+    Write-AvdLog "Markdown        : $($written.MdPath)"
+    Write-AvdLog "JSON            : $($written.JsonPath)"
+    Write-AvdLog '==================================================='
 
     $stateStatus = if ($inventory.totals.subscriptionsCollected -eq 0) { 'failed' } elseif ($inventory.totals.subscriptionsSkipped -gt 0) { 'partial' } else { 'done' }
     $stateCounts = @{
@@ -1304,11 +1671,11 @@ if ($script:IsSummaryMode) {
 New-Item -ItemType Directory -Path $script:RootDir -Force | Out-Null
 
 # Record module versions
-$moduleVersions = Get-AzModuleVersions
+$moduleVersions = Get-AzModuleVersion
 $mvPath = Join-Path $script:RootDir 'az-module-versions'
-$null = Safe-Export-Csv  -Path "$mvPath.csv"  -Data $moduleVersions -DatasetName 'AzModuleVersions'
-Safe-Export-Json -Path "$mvPath.json" -Data $moduleVersions -DatasetName 'AzModuleVersions'
-Write-Log "Recorded Az module versions."
+$null = Export-AvdCsvSafe  -Path "$mvPath.csv"  -Data $moduleVersions -DatasetName 'AzModuleVersions'
+Export-AvdJsonSafe -Path "$mvPath.json" -Data $moduleVersions -DatasetName 'AzModuleVersions'
+Write-AvdLog "Recorded Az module versions."
 
 # endregion
 
@@ -1326,14 +1693,14 @@ if ($script:SelectedPlanes -contains 'azure') {
 foreach ($sub in $targetSubs) {
     $subName = $sub.Name
     $subId   = $sub.Id
-    Write-Log "-----------------------------------------------"
-    Write-Log "Subscription: $subName ($subId)"
+    Write-AvdLog "-----------------------------------------------"
+    Write-AvdLog "Subscription: $subName ($subId)"
 
     # Switch context
     try {
         Set-AzContext -SubscriptionId $subId -ErrorAction Stop | Out-Null
     } catch {
-        Write-Log "Cannot set context for '$subName': $($_.Exception.Message)" -Level WARN
+        Write-AvdLog "Cannot set context for '$subName': $($_.Exception.Message)" -Level WARN
         $script:SubscriptionResults.Add([pscustomobject]@{
             SubscriptionName = $subName; SubscriptionId = $subId
             Status = 'ContextFailed'; Reason = $_.Exception.Message
@@ -1343,7 +1710,7 @@ foreach ($sub in $targetSubs) {
 
     # Access validation
     if (-not (Test-SubscriptionAccess -SubscriptionId $subId)) {
-        Write-Log "Read access validation failed for '$subName' -- skipping." -Level WARN
+        Write-AvdLog "Read access validation failed for '$subName' -- skipping." -Level WARN
         $script:SubscriptionResults.Add([pscustomobject]@{
             SubscriptionName = $subName; SubscriptionId = $subId
             Status = 'AccessDenied'; Reason = 'Lightweight read validation failed.'
@@ -1351,8 +1718,8 @@ foreach ($sub in $targetSubs) {
         continue
     }
 
-    Write-Log "  Access validated."
-    $folderName = Sanitize-FolderName -Name $subName
+    Write-AvdLog "  Access validated."
+    $folderName = ConvertTo-SafeFolderName -Name $subName
     $subDir = Join-Path $script:RootDir $folderName
     New-Item -ItemType Directory -Path $subDir -Force | Out-Null
 
@@ -1365,64 +1732,64 @@ foreach ($sub in $targetSubs) {
     $rows = Read-RebuildEvidence -SubscriptionId $subId -SubDir $subDir
 
     # -- Core Resources --
-    $resourceGroups = Safe-Collect 'ResourceGroups' { Get-RebuildDataset -Name 'resource-groups' -Rows $rows }
+    $resourceGroups = Invoke-AvdSafeCollect 'ResourceGroups' { Get-RebuildDataset -Name 'resource-groups' -Rows $rows }
     $subCounts['ResourceGroups'] = (Export-Dataset -SubDir $subDir -Name 'resource-groups' -Data $resourceGroups)
 
-    $armResources = Safe-Collect 'ARMResources' { Get-RebuildDataset -Name 'arm-resources' -Rows $rows }
+    $armResources = Invoke-AvdSafeCollect 'ARMResources' { Get-RebuildDataset -Name 'arm-resources' -Rows $rows }
     $subCounts['ARMResources'] = (Export-Dataset -SubDir $subDir -Name 'arm-resources' -Data $armResources)
 
     # -- Networking --
-    $vnets = Safe-Collect 'VirtualNetworks' { Get-RebuildDataset -Name 'virtual-networks' -Rows $rows }
+    $vnets = Invoke-AvdSafeCollect 'VirtualNetworks' { Get-RebuildDataset -Name 'virtual-networks' -Rows $rows }
     $subCounts['VirtualNetworks'] = (Export-Dataset -SubDir $subDir -Name 'virtual-networks' -Data $vnets)
 
-    $subnets = Safe-Collect 'Subnets' { Get-RebuildDataset -Name 'subnets' -Rows $rows }
+    $subnets = Invoke-AvdSafeCollect 'Subnets' { Get-RebuildDataset -Name 'subnets' -Rows $rows }
     $subCounts['Subnets'] = (Export-Dataset -SubDir $subDir -Name 'subnets' -Data $subnets)
 
-    $nsgs = Safe-Collect 'NSGs' { Get-RebuildDataset -Name 'nsgs' -Rows $rows }
+    $nsgs = Invoke-AvdSafeCollect 'NSGs' { Get-RebuildDataset -Name 'nsgs' -Rows $rows }
     $subCounts['NSGs'] = (Export-Dataset -SubDir $subDir -Name 'nsgs' -Data $nsgs)
 
-    $nsgRules = Safe-Collect 'NSGRules' { Get-RebuildDataset -Name 'nsg-rules' -Rows $rows }
+    $nsgRules = Invoke-AvdSafeCollect 'NSGRules' { Get-RebuildDataset -Name 'nsg-rules' -Rows $rows }
     $subCounts['NSGRules'] = (Export-Dataset -SubDir $subDir -Name 'nsg-rules' -Data $nsgRules)
 
-    $routeTables = Safe-Collect 'RouteTables' { Get-RebuildDataset -Name 'route-tables' -Rows $rows }
+    $routeTables = Invoke-AvdSafeCollect 'RouteTables' { Get-RebuildDataset -Name 'route-tables' -Rows $rows }
     $subCounts['RouteTables'] = (Export-Dataset -SubDir $subDir -Name 'route-tables' -Data $routeTables)
 
-    $publicIPs = Safe-Collect 'PublicIPs' { Get-RebuildDataset -Name 'public-ips' -Rows $rows }
+    $publicIPs = Invoke-AvdSafeCollect 'PublicIPs' { Get-RebuildDataset -Name 'public-ips' -Rows $rows }
     $subCounts['PublicIPs'] = (Export-Dataset -SubDir $subDir -Name 'public-ips' -Data $publicIPs)
 
     # -- Compute --
-    $vms = Safe-Collect 'VirtualMachines' { Get-RebuildDataset -Name 'virtual-machines' -Rows $rows }
+    $vms = Invoke-AvdSafeCollect 'VirtualMachines' { Get-RebuildDataset -Name 'virtual-machines' -Rows $rows }
     $subCounts['VirtualMachines'] = (Export-Dataset -SubDir $subDir -Name 'virtual-machines' -Data $vms)
 
-    $vmExtensions = Safe-Collect 'VMExtensions' { Get-RebuildDataset -Name 'vm-extensions' -Rows $rows }
+    $vmExtensions = Invoke-AvdSafeCollect 'VMExtensions' { Get-RebuildDataset -Name 'vm-extensions' -Rows $rows }
     $subCounts['VMExtensions'] = (Export-Dataset -SubDir $subDir -Name 'vm-extensions' -Data $vmExtensions)
 
     # -- Storage --
-    $storageAccounts = Safe-Collect 'StorageAccounts' { Get-RebuildDataset -Name 'storage-accounts' -Rows $rows }
+    $storageAccounts = Invoke-AvdSafeCollect 'StorageAccounts' { Get-RebuildDataset -Name 'storage-accounts' -Rows $rows }
     $canaryStorageCount = @($storageAccounts | Where-Object { Test-IsCanaryResource $_ }).Count
     if ($canaryStorageCount -gt 0) {
-        Write-Log "  Skipping data-plane probes for $canaryStorageCount canary-tagged storage account(s) (avd-security-canary=true)."
+        Write-AvdLog "  Skipping data-plane probes for $canaryStorageCount canary-tagged storage account(s) (avd-security-canary=true)."
     }
     $subCounts['StorageAccounts'] = (Export-Dataset -SubDir $subDir -Name 'storage-accounts' -Data $storageAccounts)
 
     # -- Key Vault --
-    $keyVaults = Safe-Collect 'KeyVaults' { Get-RebuildDataset -Name 'key-vaults' -Rows $rows }
+    $keyVaults = Invoke-AvdSafeCollect 'KeyVaults' { Get-RebuildDataset -Name 'key-vaults' -Rows $rows }
     $canaryKvCount = @($keyVaults | Where-Object { Test-IsCanaryResource $_ }).Count
     if ($canaryKvCount -gt 0) {
-        Write-Log "  Recording $canaryKvCount canary-tagged Key Vault(s) metadata-only (avd-security-canary=true; zero data-plane reads)."
+        Write-AvdLog "  Recording $canaryKvCount canary-tagged Key Vault(s) metadata-only (avd-security-canary=true; zero data-plane reads)."
     }
     $subCounts['KeyVaults'] = (Export-Dataset -SubDir $subDir -Name 'key-vaults' -Data $keyVaults)
 
     # -- Log Analytics --
-    $logAnalytics = Safe-Collect 'LogAnalyticsWorkspaces' { Get-RebuildDataset -Name 'log-analytics-workspaces' -Rows $rows }
+    $logAnalytics = Invoke-AvdSafeCollect 'LogAnalyticsWorkspaces' { Get-RebuildDataset -Name 'log-analytics-workspaces' -Rows $rows }
     $subCounts['LogAnalyticsWorkspaces'] = (Export-Dataset -SubDir $subDir -Name 'log-analytics-workspaces' -Data $logAnalytics)
 
     # -- Recovery Services --
-    $recVaults = Safe-Collect 'RecoveryServicesVaults' { Get-RebuildDataset -Name 'recovery-services-vaults' -Rows $rows }
+    $recVaults = Invoke-AvdSafeCollect 'RecoveryServicesVaults' { Get-RebuildDataset -Name 'recovery-services-vaults' -Rows $rows }
     $subCounts['RecoveryServicesVaults'] = (Export-Dataset -SubDir $subDir -Name 'recovery-services-vaults' -Data $recVaults)
 
     # -- Private Endpoints --
-    $privateEndpoints = Safe-Collect 'PrivateEndpoints' { Get-RebuildDataset -Name 'private-endpoints' -Rows $rows }
+    $privateEndpoints = Invoke-AvdSafeCollect 'PrivateEndpoints' { Get-RebuildDataset -Name 'private-endpoints' -Rows $rows }
     $subCounts['PrivateEndpoints'] = (Export-Dataset -SubDir $subDir -Name 'private-endpoints' -Data $privateEndpoints)
 
     # Policy and role assignments stay on cmdlets: Get-AzPolicyAssignment includes assignments
@@ -1430,7 +1797,7 @@ foreach ($sub in $targetSubs) {
     # Their full Resource Graph rows are saved under rebuild/ as well.
 
     # -- Policy Assignments --
-    $policyAssignments = Safe-Collect 'PolicyAssignments' {
+    $policyAssignments = Invoke-AvdSafeCollect 'PolicyAssignments' {
         $policyDefCache = @{}
         $policyLookupState = @{ Count = 0 }
         $policyAllowlist = Get-AvdBuiltInPolicyAllowlist
@@ -1446,7 +1813,7 @@ foreach ($sub in $targetSubs) {
     $subCounts['PolicyAssignments'] = (Export-Dataset -SubDir $subDir -Name 'policy-assignments' -Data $policyAssignments)
 
     # -- Role Assignments --
-    $roleAssignments = Safe-Collect 'RoleAssignments' {
+    $roleAssignments = Invoke-AvdSafeCollect 'RoleAssignments' {
         Get-AzRoleAssignment -ErrorAction SilentlyContinue |
             Select-Object DisplayName, SignInName, RoleDefinitionName, Scope, ObjectType, ObjectId
     }
@@ -1456,23 +1823,23 @@ foreach ($sub in $targetSubs) {
     Write-RebuildMap -SubscriptionId $subId -SubDir $subDir -Rows $rows -RoleAssignments @($roleAssignments)
 
     # -- AVD Host Pools --
-    $hostPools = Safe-Collect 'AVDHostPools' { Get-RebuildDataset -Name 'avd-host-pools' -Rows $rows }
+    $hostPools = Invoke-AvdSafeCollect 'AVDHostPools' { Get-RebuildDataset -Name 'avd-host-pools' -Rows $rows }
     $canaryHostPoolCount = @($hostPools | Where-Object { Test-IsCanaryResource $_ }).Count
     if ($canaryHostPoolCount -gt 0) {
-        Write-Log "  Recording $canaryHostPoolCount canary-tagged AVD Host Pool(s) metadata-only (avd-security-canary=true; zero session/data-plane probes)."
+        Write-AvdLog "  Recording $canaryHostPoolCount canary-tagged AVD Host Pool(s) metadata-only (avd-security-canary=true; zero session/data-plane probes)."
     }
     $subCounts['AVDHostPools'] = (Export-Dataset -SubDir $subDir -Name 'avd-host-pools' -Data $hostPools)
 
     # -- AVD Workspaces --
-    $avdWorkspaces = Safe-Collect 'AVDWorkspaces' { Get-RebuildDataset -Name 'avd-workspaces' -Rows $rows }
+    $avdWorkspaces = Invoke-AvdSafeCollect 'AVDWorkspaces' { Get-RebuildDataset -Name 'avd-workspaces' -Rows $rows }
     $subCounts['AVDWorkspaces'] = (Export-Dataset -SubDir $subDir -Name 'avd-workspaces' -Data $avdWorkspaces)
 
     # -- AVD Application Groups --
-    $appGroups = Safe-Collect 'AVDApplicationGroups' { Get-RebuildDataset -Name 'avd-application-groups' -Rows $rows }
+    $appGroups = Invoke-AvdSafeCollect 'AVDApplicationGroups' { Get-RebuildDataset -Name 'avd-application-groups' -Rows $rows }
     $subCounts['AVDApplicationGroups'] = (Export-Dataset -SubDir $subDir -Name 'avd-application-groups' -Data $appGroups)
 
     # -- AVD Session Hosts --
-    $sessionHosts = Safe-Collect 'AVDSessionHosts' { Get-RebuildDataset -Name 'avd-session-hosts' -Rows $rows }
+    $sessionHosts = Invoke-AvdSafeCollect 'AVDSessionHosts' { Get-RebuildDataset -Name 'avd-session-hosts' -Rows $rows }
     $subCounts['AVDSessionHosts'] = (Export-Dataset -SubDir $subDir -Name 'avd-session-hosts' -Data $sessionHosts)
 
     # -- Accelerator v2 / FederalAVD component counts (from rebuild Resource Graph rows) --
@@ -1535,7 +1902,7 @@ foreach ($sub in $targetSubs) {
         else { $grandTotals[$k] = $subCounts[$k] }
     }
 
-    Write-Log "Subscription '$subName' collection complete."
+    Write-AvdLog "Subscription '$subName' collection complete."
 }
 }
 
@@ -1566,28 +1933,25 @@ if ((Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue) -and (Get-
 $planeRestInvoker = {
     param($uri)
     if ($useMgGraphForPlanes -and ([string]$uri).StartsWith("$graphBase/", [System.StringComparison]::OrdinalIgnoreCase)) {
-        try {
-            $raw = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType Json -ErrorAction Stop
-            return @{ StatusCode = 200; Content = [string]$raw }
-        } catch {
-            $errMsg = if ($null -ne $_.Exception) { [string]$_.Exception.Message } else { "$_" }
-            $detailsMsg = if ($null -ne $_.ErrorDetails -and $null -ne $_.ErrorDetails.PSObject.Properties['Message']) { [string]$_.ErrorDetails.Message } else { '' }
-            $combined = "$errMsg $detailsMsg".Trim()
-            $code = 500
-            if ($null -ne $_.Exception -and $null -ne $_.Exception.PSObject.Properties['ResponseStatusCode'] -and $null -ne $_.Exception.ResponseStatusCode) {
-                $code = [int]$_.Exception.ResponseStatusCode
-            } elseif ($null -ne $_.Exception -and $null -ne $_.Exception.PSObject.Properties['StatusCode'] -and $null -ne $_.Exception.StatusCode) {
-                $code = [int]$_.Exception.StatusCode
-            } elseif ($combined -match 'HTTP/\S+\s+(\d{3})') {
-                $code = [int]$Matches[1]
-            } elseif ($combined -match '\b(400|401|403|404|429|5\d\d)\b') {
-                $code = [int]$Matches[1]
+        return (Invoke-AvdHttpWithRetry -MaxRetries 0 -Operation {
+            try {
+                $raw = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType Json -ErrorAction Stop
+                return @{ StatusCode = 200; Content = [string]$raw; Headers = @{} }
+            } catch {
+                $info = Get-AvdHttpErrorInfo -ErrorRecord $_
+                return @{ StatusCode = $info.StatusCode; Content = $info.Content; Headers = $info.Headers }
             }
-            return @{ StatusCode = $code; Content = $combined }
-        }
+        })
     }
-    $r = Invoke-AzRestMethod -Method GET -Uri $uri
-    @{ StatusCode = $r.StatusCode; Content = $r.Content }
+    return (Invoke-AvdHttpWithRetry -MaxRetries 0 -Operation {
+        $r = Invoke-AzRestMethod -Method GET -Uri $uri
+        @{ StatusCode = $r.StatusCode; Content = $r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+    })
+}
+
+$powerPlatformRestInvoker = {
+    param($uri)
+    Invoke-AvdPowerPlatformRestGet -Uri $uri -Cloud $Cloud -MaxRetries 0
 }
 
 $planeFiles = [ordered]@{}
@@ -1613,12 +1977,12 @@ foreach ($plane in @('entra', 'intune', 'm365', 'power-platform')) {
         $script:PlanesCollected[$plane] = [ordered]@{ status = 'skipped'; reason = 'not-selected' }
         continue
     }
-    Write-Log "Collecting plane: $plane ..."
+    Write-AvdLog "Collecting plane: $plane ..."
     $res = switch ($plane) {
         'entra'          { Get-AvdStateEntra -Invoker $planeRestInvoker -Cloud $Cloud }
         'intune'         { Get-AvdStateIntune -Invoker $planeRestInvoker -Cloud $Cloud }
         'm365'           { Get-AvdStateM365 -Invoker $planeRestInvoker -TeamsInvoker $teamsVdiInvoker -Cloud $Cloud }
-        'power-platform' { Get-AvdStatePowerPlatform -Invoker $planeRestInvoker -Cloud $Cloud }
+        'power-platform' { Get-AvdStatePowerPlatform -Invoker $powerPlatformRestInvoker -Cloud $Cloud }
     }
     $planeState = [ordered]@{ status = $res.Status }
     if ($res.ContainsKey('Reason') -and $res.Reason) { $planeState['reason'] = $res.Reason }
@@ -1646,7 +2010,7 @@ $null = Write-RebuildFile -Path (Join-Path $script:RootDir (Join-Path 'rebuild' 
 # region Summary Generation
 # ---------------------------------------------
 
-Write-Log 'Generating summary ...'
+Write-AvdLog 'Generating summary ...'
 
 $summaryLines = [System.Collections.Generic.List[string]]::new()
 function Add-Line { param([string]$L='') $summaryLines.Add($L) }
@@ -1834,7 +2198,7 @@ if (Test-Path -LiteralPath $reportModule) {
         Import-Module $reportModule -Force
         $reportModuleLoaded = $true
     } catch {
-        Write-Log "Report module load skipped: $($_.Exception.Message)"
+        Write-AvdLog "Report module load skipped: $($_.Exception.Message)"
     }
 }
 if ($reportModuleLoaded -and (Get-Command Format-AvdcsProvenanceMarkdown -ErrorAction SilentlyContinue)) {
@@ -1871,8 +2235,8 @@ if ($reportModuleLoaded -and (Get-Command Format-AvdcsProvenanceMarkdown -ErrorA
 }
 
 $summaryPath = Join-Path $script:RootDir 'summary.md'
-[System.IO.File]::WriteAllLines($summaryPath, $summaryLines.ToArray(), [System.Text.Encoding]::UTF8)
-Write-Log "Summary written to summary.md."
+[System.IO.File]::WriteAllLines($summaryPath, $summaryLines.ToArray(), (New-Object System.Text.UTF8Encoding($false)))
+Write-AvdLog "Summary written to summary.md."
 
 # The same summary as one HTML file in the avd-ops look (lib/AvdReport.psm1): offline, no script, prints to PDF.
 # Logged as INFO, not WARN: summary.md is already written, and its warning list must match the count.
@@ -1884,10 +2248,10 @@ if ($reportModuleLoaded) {
             $summaryHtmlPath = Join-Path $script:RootDir 'summary.html'
             $html = ConvertTo-AvdcsReportHtml -Markdown $summaryLines.ToArray() -Asset $reportAsset -Kind 'Collector'
             [System.IO.File]::WriteAllText($summaryHtmlPath, $html, (New-Object System.Text.UTF8Encoding($false)))
-            Write-Log "Summary written to summary.html."
+            Write-AvdLog "Summary written to summary.html."
         }
     } catch {
-        Write-Log "HTML summary skipped (summary.md has everything): $($_.Exception.Message)"
+        Write-AvdLog "HTML summary skipped (summary.md has everything): $($_.Exception.Message)"
         $summaryHtmlPath = ''
     }
 }
@@ -1922,8 +2286,8 @@ $manifest = [pscustomobject]@{
 }
 
 $manifestPath = Join-Path $script:RootDir 'manifest.json'
-Safe-Export-Json -Path $manifestPath -Data $manifest -DatasetName 'Manifest'
-Write-Log "Manifest written."
+Export-AvdJsonSafe -Path $manifestPath -Data $manifest -DatasetName 'Manifest'
+Write-AvdLog "Manifest written."
 
 # endregion
 
@@ -1932,7 +2296,7 @@ Write-Log "Manifest written."
 # ---------------------------------------------
 
 $zipPath = Join-Path $OutputPath "$script:PackageName.zip"
-Write-Log "Creating ZIP archive: $zipPath"
+Write-AvdLog "Creating ZIP archive: $zipPath"
 try {
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     if ($PSVersionTable.PSEdition -eq 'Desktop') {
@@ -1962,9 +2326,9 @@ try {
     } else {
         Compress-Archive -Path $script:RootDir -DestinationPath $zipPath -Force
     }
-    Write-Log "Evidence package archived successfully."
+    Write-AvdLog "Evidence package archived successfully."
 } catch {
-    Write-Log "ZIP creation failed: $($_.Exception.Message)" -Level WARN
+    Write-AvdLog "ZIP creation failed: $($_.Exception.Message)" -Level WARN
 }
 
 # endregion
@@ -1977,7 +2341,7 @@ $asBuiltOutDir = ''
 if ($AsBuilt -and -not $script:IsSummaryMode) {
     $asBuiltScript = Join-Path $PSScriptRoot 'Export-AvdAsBuiltReport.ps1'
     if (-not (Test-Path -LiteralPath $asBuiltScript -PathType Leaf)) {
-        Write-Log "As-Built generator not found ($asBuiltScript). Collected package and ZIP remain intact." -Level ERROR
+        Write-AvdLog "As-Built generator not found ($asBuiltScript). Collected package and ZIP remain intact." -Level ERROR
         throw "As-Built generation failed: missing $asBuiltScript. Collected package and ZIP remain intact."
     }
     $asBuiltOutDir = if ($zipPath -and (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
@@ -1985,15 +2349,15 @@ if ($AsBuilt -and -not $script:IsSummaryMode) {
     } else {
         Join-Path $script:RootDir 'as-built'
     }
-    Write-Log "Generating As-Built documentation: $asBuiltOutDir"
+    Write-AvdLog "Generating As-Built documentation: $asBuiltOutDir"
     try {
         & $asBuiltScript -PackagePath $script:RootDir -OutputPath $asBuiltOutDir | Out-Null
         if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
             throw "Export-AvdAsBuiltReport.ps1 exited with code $LASTEXITCODE."
         }
-        Write-Log "As-Built documentation written to $asBuiltOutDir."
+        Write-AvdLog "As-Built documentation written to $asBuiltOutDir."
     } catch {
-        Write-Log "As-Built generation failed: $($_.Exception.Message). Collected package and ZIP remain intact." -Level ERROR
+        Write-AvdLog "As-Built generation failed: $($_.Exception.Message). Collected package and ZIP remain intact." -Level ERROR
         throw
     }
 }
@@ -2004,17 +2368,17 @@ if ($AsBuilt -and -not $script:IsSummaryMode) {
 # region Final Output
 # ---------------------------------------------
 
-Write-Log '==================================================='
-Write-Log ' Collection Complete'
-Write-Log '==================================================='
-Write-Log "Evidence folder : $script:RootDir"
-Write-Log "ZIP archive     : $zipPath"
-Write-Log "Summary         : $summaryPath"
-if ($summaryHtmlPath) { Write-Log "HTML summary    : $summaryHtmlPath" }
-if ($asBuiltOutDir) { Write-Log "As-Built report : $asBuiltOutDir" }
-Write-Log "Subscriptions   : $($collectedSubs.Count) collected, $($skippedSubs.Count) skipped"
-Write-Log "Warnings        : $($script:Warnings.Count)"
-Write-Log '==================================================='
+Write-AvdLog '==================================================='
+Write-AvdLog ' Collection Complete'
+Write-AvdLog '==================================================='
+Write-AvdLog "Evidence folder : $script:RootDir"
+Write-AvdLog "ZIP archive     : $zipPath"
+Write-AvdLog "Summary         : $summaryPath"
+if ($summaryHtmlPath) { Write-AvdLog "HTML summary    : $summaryHtmlPath" }
+if ($asBuiltOutDir) { Write-AvdLog "As-Built report : $asBuiltOutDir" }
+Write-AvdLog "Subscriptions   : $($collectedSubs.Count) collected, $($skippedSubs.Count) skipped"
+Write-AvdLog "Warnings        : $($script:Warnings.Count)"
+Write-AvdLog '==================================================='
 
 # The assessment portal's state line (docs/assessment-portal-spec.md, section 3): counts and the package
 # folder's name only, never a name or an ID.

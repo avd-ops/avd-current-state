@@ -42,6 +42,8 @@ Runs a structured set of validation checks against an Azure subscription and rep
 | `-IncludeNetworkProbe` | switch | no |  | Opt in to outbound TCP connect tests against the AVD required endpoints. These run from the machine executing the script, which is usually NOT a session host -- treat the result as indicative, not authoritative. |
 | `-ConfigPath` | string | no |  | Optional JSON file supplying any of the above parameters. Explicit command line parameters always win over config file values. |
 | `-OutputPath` | string | no | `(Get-Location).Path` | Parent directory for the report package. Defaults to the current directory, or ~/clouddrive when running in Azure Cloud Shell. |
+| `-AutoInstallModules` | switch | no |  | Opt in to installing missing required/optional Az modules from PSGallery using pinned -MinimumVersion and -MaximumVersion bounds (without -Force, -AllowClobber, or -SkipPublisherCheck). By default the validator is check-only and fails fast with copy-paste installation and air-gapped offline guidance. |
+| `-Log` | switch | no |  | Write a PowerShell transcript (validator-transcript.log) strictly inside -OutputPath's report package folder with Stop-Transcript guaranteed in finally and token/header redaction applied to logged messages. |
 | `-SkipZip` | switch | no |  | Do not produce a ZIP archive of the report package. |
 | `-FailOnWarning` | switch | no |  | Return a non-zero exit code when any check reports WARN (by default only FAIL does). |
 | `-PassThru` | switch | no |  | Emit the check result objects to the pipeline in addition to writing the report. |

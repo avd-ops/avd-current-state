@@ -187,6 +187,24 @@ Describe 'Multi-plane scope allowlist (rebuild/scope.json)' {
     $copy | ConvertTo-Json -Depth 10 | Set-Content $bad
     { Get-RebuildScope -Path $bad } | Should -Throw '*non-read method*'
   }
+
+  It 'pins GET-only Power Platform BAP/Dataverse metadata endpoints with redirects disabled and nested hostTokens' {
+    $script:scope.hostTokens.bapHost | Should -Be 'powerPlatform.bapEndpoint'
+    $script:scope.hostTokens.dataverseSuffix | Should -Be 'powerPlatform.dataverseSuffixes'
+
+    $ppCalls = @($script:scope.planes.powerPlatform.calls)
+    $ppCalls.Count | Should -Be 4
+    foreach ($call in $ppCalls) {
+      $call.method | Should -Be 'GET'
+      $call.uriPattern | Should -Match '^https://'
+      $call.allowRedirects | Should -BeFalse
+      $call.endpointKind | Should -BeIn @('bap-metadata', 'dataverse-metadata')
+    }
+    @($ppCalls | Where-Object { $_.transport -eq 'bap-rest' } | ForEach-Object { $_.uriPattern }) | Should -Contain 'https://{bapHost}/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01'
+    @($ppCalls | Where-Object { $_.transport -eq 'bap-rest' } | ForEach-Object { $_.uriPattern }) | Should -Contain 'https://{bapHost}/providers/Microsoft.BusinessAppPlatform/scopes/admin/apiPolicies?api-version=2016-11-01'
+    @($ppCalls | Where-Object { $_.transport -eq 'dataverse-rest' } | ForEach-Object { $_.uriPattern }) | Should -Contain 'https://{org}.{dataverseSuffix}/api/data/v9.2/solutions'
+    @($ppCalls | Where-Object { $_.transport -eq 'dataverse-rest' } | ForEach-Object { $_.uriPattern }) | Should -Contain 'https://{org}.{dataverseSuffix}/api/data/v9.2/workflows'
+  }
 }
 
 Describe 'Runtime token and plane helpers' {

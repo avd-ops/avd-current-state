@@ -2831,7 +2831,8 @@ function Get-IsolationEdge {
 }
 
 function Find-Leak {
-    # Walks the snapshot. Returns what looks like tenant data; version fields are exempt from the IP check.
+    # Walks the snapshot. Returns category+path findings for anything resembling tenant data or secrets.
+    # Never includes matched raw values in the returned strings. Version fields are exempt from the IP check.
     param($Node, [string]$Path = '$')
     if ($null -eq $Node) { return }
     if ($Node -is [System.Collections.IDictionary]) {
@@ -2847,13 +2848,71 @@ function Find-Leak {
         return
     }
     $text = "$Node"
+    $safeTenantPrefixes = @('contoso', 'example', 'fabrikam', 'northwind', 'tailspin', 'wingtiptoys', 'placeholder', 'tenant', 'yourtenant', 'mytenant', 'org')
+    $safeUserDirs = @('user', 'username', 'runner', 'ubuntu', 'admin', 'administrator', 'contoso', 'example', 'yourname', 'default', 'public', 'all users', 'desktop', 'me', 'alice', 'bob')
+    $safeSecretValues = @('changeme', 'placeholder', 'example', 'dummy', 'test', 'redacted', 'secret', 'password', 'none', 'null', 'true', 'false', 'your_secret_here', 'your-secret-here', 'your_password_here', 'your-password-here', 'xxx', 'xxxx', '...')
+    $isSafeSecretVal = {
+        param([string]$Val)
+        $v = $Val.Trim().Trim('"', "'").ToLowerInvariant()
+        if (-not $v) { return $true }
+        if ($v.StartsWith('<') -or $v.StartsWith('$') -or $v.StartsWith('%') -or $v.StartsWith('*')) { return $true }
+        if ($safeSecretValues -contains $v) { return $true }
+        return ($v -match '^[*x.-]+$')
+    }
+    $isSafeHostPrefix = {
+        param([string]$Prefix)
+        $parts = @($Prefix.ToLowerInvariant().Trim('.') -split '\.' | Where-Object { $_ })
+        if ($parts.Count -eq 0) { return $true }
+        foreach ($part in $parts) {
+            if ($safeTenantPrefixes -notcontains $part -and $part -notmatch '^(contoso|example|fabrikam|<)') { return $false }
+        }
+        return $true
+    }
+
+    if ($text -match '(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----') { "pem-private-key at $Path" }
+    if ($text -match '\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}') { "jwt-token at $Path" }
+    if ($text -match '(?i)\bBearer\s+(?![<$])[A-Za-z0-9._~+/=-]{20,}') { "bearer-token at $Path" }
+    if ($text -match '(?i)[?&]sig=(?![<$])[^&\s"''<>]{10,}') { "sas-signature at $Path" }
+    if ($text -match '(?i)\bSharedAccessSignature\s*=\s*(?![<$])[^\s;"''<>]{10,}') { "shared-access-signature at $Path" }
+    if ($text -match '(?i)(?:\bDefaultEndpointsProtocol\s*=\s*https?;[^\r\n]*\bAccountName\s*=|\bAccountName\s*=[^\r\n;]+;\s*AccountKey\s*=|\bBlobEndpoint\s*=[^\r\n]*SharedAccessSignature\s*=)') { "storage-connection-string at $Path" }
+    foreach ($m in [regex]::Matches($text, '(?i)\b(?:AccountKey|SharedAccessKey|InstrumentationKey)\s*=\s*(?![<$])["'']?([A-Za-z0-9+/=_-]{16,})')) {
+        if (-not (& $isSafeSecretVal $m.Groups[1].Value)) { "azure-key at $Path"; break }
+    }
+    foreach ($m in [regex]::Matches($text, '(?i)\b(?:clientSecret|client_secret|password|passwd|apiKey|api_key)\s*["'']?\s*[:=]\s*["'']?([^"''\s,;}\r\n]{6,})["'']?')) {
+        if (-not (& $isSafeSecretVal $m.Groups[1].Value)) { "assigned-secret at $Path"; break }
+    }
+
     if ($text -match '(?i)(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])') { "guid at $Path" }
     if ($text -match '[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}') { "email at $Path" }
+    foreach ($m in [regex]::Matches($text, '(?i)\b((?:[A-Za-z0-9-]+\.)+)onmicrosoft\.(?:com|us)\b')) {
+        if (-not (& $isSafeHostPrefix $m.Groups[1].Value)) { "onmicrosoft-domain at $Path"; break }
+    }
     if ($text -match '\\\\[A-Za-z0-9]') { "unc-path at $Path" }
+    foreach ($m in [regex]::Matches($text, '(?i)[A-Za-z]:\\Users\\([^\\/\r\n"''<>:*?|]+)')) {
+        $u = $m.Groups[1].Value.Trim().ToLowerInvariant()
+        if ($safeUserDirs -notcontains $u -and -not $u.StartsWith('<')) { "local-user-path at $Path"; break }
+    }
+    foreach ($m in [regex]::Matches($text, '(?<![A-Za-z0-9_])/(?:Users|home)/([^/\s"''<>]+)')) {
+        $u = $m.Groups[1].Value.Trim().ToLowerInvariant()
+        if ($safeUserDirs -notcontains $u -and -not $u.StartsWith('<')) { "local-user-path at $Path"; break }
+    }
     if ($Path -notmatch '(?i)version') {
         foreach ($ip in [regex]::Matches($text, '(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')) {
             if (@($ip.Value -split '\.' | Where-Object { [int]$_ -gt 255 }).Count) { continue }
             if ($ip.Value -notmatch '^(0\.0\.0\.0|127\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)') { "ip-address at $Path" }
+        }
+        foreach ($ip6 in [regex]::Matches($text, '(?i)(?<![0-9a-f:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:|(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,5}(?::[0-9a-f]{1,4}){1,2}|(?:[0-9a-f]{1,4}:){1,4}(?::[0-9a-f]{1,4}){1,3}|(?:[0-9a-f]{1,4}:){1,3}(?::[0-9a-f]{1,4}){1,4}|(?:[0-9a-f]{1,4}:){1,2}(?::[0-9a-f]{1,4}){1,5}|[0-9a-f]{1,4}:(?::[0-9a-f]{1,4}){1,6}|:(?::[0-9a-f]{1,4}){1,7}|::)(?![0-9a-f:])')) {
+            $cand = $ip6.Value
+            # Skip bare :: and timestamps like 12:34:56 (no double-colon and fewer than 7 colons)
+            if ($cand -eq '::' -or $cand -eq '::1') { continue }
+            if (($cand.Split(':').Count - 1) -lt 2) { continue }
+            $parsedIp = $null
+            if ([System.Net.IPAddress]::TryParse($cand, [ref]$parsedIp) -and $parsedIp.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+                $norm = $parsedIp.ToString().ToLowerInvariant()
+                if ($norm -eq '::' -or $norm -eq '::1' -or $norm -match '^2001:(0?db8):') { continue }
+                "ipv6-address at $Path"
+                break
+            }
         }
     }
 }
