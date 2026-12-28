@@ -492,3 +492,112 @@ Describe 'CLI Export-AvdDiagram.ps1, determinism, and stale-view pruning' {
     { & $script:entry -PackagePath $pkg -OutputPath (Join-Path $script:root 'bad-diagrams-out') } | Should -Throw '*must not reside inside the script directory*'
   }
 }
+
+Describe 'Peering gateway transit, MG chain order, and SVG label Z-order & routing' {
+  It 'labels valid allowGatewayTransit + useRemoteGateways peering as Peered (GW Transit) without false mismatch' {
+    $pkg = Join-Path $TestDrive 'gw-transit-pkg'
+    $subId = '00000000-0000-0000-0000-000000000101'
+    $subDir = Join-Path $pkg 'sub-transit'
+    $resDir = Join-Path $subDir 'rebuild/resources'
+    $restDir = Join-Path $subDir 'rebuild/rest'
+    $hubId = "/subscriptions/$subId/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-hub"
+    $spokeId = "/subscriptions/$subId/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-spoke"
+    Write-DiagJson -Path (Join-Path $pkg 'manifest.json') -Data @{
+      PackageName  = 'avd-current-state-test'
+      GeneratedUtc = '2026-12-28T00:00:00Z'
+      TenantId     = '00000000-0000-0000-0000-000000000099'
+    }
+    Write-DiagJson -Path (Join-Path $resDir 'microsoft.resources-subscriptions.json') -Data @(
+      @{
+        id             = "/subscriptions/$subId"
+        subscriptionId = $subId
+        name           = 'Contoso Transit'
+        properties     = @{
+          managementGroupAncestorsChain = @(
+            @{ name = 'mg-avd'; displayName = 'AVD Workloads' },
+            @{ name = 'mg-root'; displayName = 'Contoso Root' }
+          )
+        }
+      }
+    )
+    Write-DiagJson -Path (Join-Path $resDir 'microsoft.network-virtualnetworks.json') -Data @(
+      @{
+        id         = $hubId
+        name       = 'vnet-hub'
+        location   = 'eastus'
+        properties = @{
+          addressSpace           = @{ addressPrefixes = @('10.10.0.0/16') }
+          subnets                = @(@{ id = "$hubId/subnets/GatewaySubnet"; name = 'GatewaySubnet'; properties = @{ addressPrefix = '10.10.0.0/27' } })
+          virtualNetworkPeerings = @(
+            @{ name = 'hub-to-spoke'; properties = @{ remoteVirtualNetwork = @{ id = $spokeId }; peeringState = 'Connected'; allowForwardedTraffic = $true; allowGatewayTransit = $true; useRemoteGateways = $false } }
+          )
+        }
+      },
+      @{
+        id         = $spokeId
+        name       = 'vnet-spoke'
+        location   = 'eastus'
+        properties = @{
+          addressSpace           = @{ addressPrefixes = @('10.20.0.0/16') }
+          subnets                = @(@{ id = "$spokeId/subnets/snet-avd"; name = 'snet-avd'; properties = @{ addressPrefix = '10.20.1.0/24' } })
+          virtualNetworkPeerings = @(
+            @{ name = 'spoke-to-hub'; properties = @{ remoteVirtualNetwork = @{ id = $hubId }; peeringState = 'Connected'; allowForwardedTraffic = $true; allowGatewayTransit = $false; useRemoteGateways = $true } }
+          )
+        }
+      }
+    )
+    Write-DiagJson -Path (Join-Path $subDir 'avd-session-hosts.json') -Data @()
+    Write-DiagJson -Path (Join-Path $restDir 'private-dns-zone-groups.json') -Data @{ status = 'ok'; items = @() }
+
+    $ir = Build-AvdTopologyModel -PackageRoot $pkg
+    $p = $ir.peerings[0]
+    $p.state | Should -Be 'Reciprocal'
+    $p.gatewayTransit | Should -BeTrue
+    $p.asymmetryNote | Should -BeNullOrEmpty
+
+    $outDir = Join-Path $TestDrive 'gw-transit-out'
+    $null = Export-AvdDiagramBundle -PackagePath $pkg -OutputPath $outDir -Mode Unredacted -Views @('network-topology', 'estate-hierarchy') -Format @('Svg') -Deterministic
+    $netSvg = [System.IO.File]::ReadAllText((Join-Path $outDir 'network-topology.svg'))
+    $netSvg | Should -Match 'Peered \(GW Transit\)'
+
+    # Estate hierarchy reverses ARG nearest-parent-first chain to root -> child -> subscription
+    $estSvg = [System.IO.File]::ReadAllText((Join-Path $outDir 'estate-hierarchy.svg'))
+    $rootPos = $estSvg.IndexOf('>Contoso Root</text>')
+    $childPos = $estSvg.IndexOf('>AVD Workloads</text>')
+    $rootPos | Should -BeGreaterThan 0
+    $childPos | Should -BeGreaterThan $rootPos
+    # Root (y=98) sits directly above Child (y=182) with downward edge y1=152 -> y2=182
+    $estSvg | Should -Match 'y1="152" x2="172" y2="182"'
+  }
+
+  It 'places SVG edge label pills after all node cards and routes upward/skip-row same-column edges cleanly' {
+    $pkg = New-RichTopologyPackage -BaseDir (Join-Path $TestDrive 'zorder-pkg') -MultiSub
+    $res1 = Join-Path $pkg 'sub-contoso-avd/rebuild/resources'
+    $sub1Guid = '00000000-0000-0000-0000-000000000001'
+    $hpId = "/subscriptions/$sub1Guid/resourceGroups/rg-contoso-avd/providers/Microsoft.DesktopVirtualization/hostPools/hp-contoso-pooled"
+    $ag1Id = "/subscriptions/$sub1Guid/resourceGroups/rg-contoso-avd/providers/Microsoft.DesktopVirtualization/applicationGroups/ag-contoso-desktop"
+    $ag2Id = "/subscriptions/$sub1Guid/resourceGroups/rg-contoso-avd/providers/Microsoft.DesktopVirtualization/applicationGroups/ag-contoso-apps"
+    $wsId = "/subscriptions/$sub1Guid/resourceGroups/rg-contoso-avd/providers/Microsoft.DesktopVirtualization/workspaces/ws-contoso"
+    Write-DiagJson -Path (Join-Path $res1 'microsoft.desktopvirtualization-applicationgroups.json') -Data @(
+      @{ id = $ag1Id; name = 'ag-contoso-desktop'; location = 'eastus'; properties = @{ applicationGroupType = 'Desktop'; hostPoolArmPath = $hpId } },
+      @{ id = $ag2Id; name = 'ag-contoso-apps'; location = 'eastus'; properties = @{ applicationGroupType = 'RemoteApp'; hostPoolArmPath = $hpId } }
+    )
+    Write-DiagJson -Path (Join-Path $res1 'microsoft.desktopvirtualization-workspaces.json') -Data @(
+      @{ id = $wsId; name = 'ws-contoso'; location = 'eastus'; properties = @{ publicNetworkAccess = 'Enabled'; applicationGroupReferences = @($ag1Id, $ag2Id) } }
+    )
+
+    $outDir = Join-Path $TestDrive 'zorder-out'
+    $null = Export-AvdDiagramBundle -PackagePath $pkg -OutputPath $outDir -Mode Unredacted -Views @('avd-logical') -Format @('Svg') -Deterministic
+    $avdSvg = [System.IO.File]::ReadAllText((Join-Path $outDir 'avd-logical.svg'))
+
+    $lastNodePos = $avdSvg.LastIndexOf('<g transform="translate(')
+    $scalesLabelPos = $avdSvg.IndexOf('>Scales</text>')
+    $scalesLabelPos | Should -BeGreaterThan $lastNodePos
+
+    # Skip-row same-column edge (ws -> ag desktop) uses an orthogonal path in the right gutter
+    $avdSvg | Should -Match '<path d="M \d+ \d+ L \d+ \d+ L \d+ \d+ L \d+ \d+" fill="none"'
+
+    # Upward same-column edge (sp at y=182 -> hp at y=98) starts at top of sp (182) and ends at bottom of hp (152)
+    $avdSvg | Should -Match 'y1="182" x2="1028" y2="152"'
+  }
+}

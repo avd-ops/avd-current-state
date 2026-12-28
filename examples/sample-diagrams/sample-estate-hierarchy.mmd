@@ -3,8 +3,8 @@ flowchart TD
   sub_0["contoso-avd-legacy - Status Skipped"]:::resource
   mg_unknown["Unknown / Uncollected MG - Missing chain evidence"]:::resource
   sub_1["contoso-avd-platform - Locks=0 Policies=0"]:::resource
-  mg_0["Platform - Management Group"]:::resource
-  mg_1["Contoso Root - Management Group"]:::resource
+  mg_0["Contoso Root - Management Group"]:::resource
+  mg_1["Platform - Management Group"]:::resource
   sub_2["contoso-avd-prod - Locks=0 Policies=0"]:::resource
   mg_2["AVD Workloads - Management Group"]:::resource
   rg_0["rg-avd-prod - AVD=6 Net=2 Comp=2 Stor=1 Ops=0"]:::resource
@@ -14,8 +14,8 @@ flowchart TD
   mg_unknown -. "Partial RBAC" .-> sub_0
   mg_0 --> mg_1
   mg_1 --> sub_1
-  mg_2 --> mg_1
-  mg_1 --> sub_2
+  mg_0 --> mg_2
+  mg_2 --> sub_2
   sub_2 --> rg_0
   sub_2 --> rg_1
   sub_1 --> rg_2
