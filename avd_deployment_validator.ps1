@@ -432,6 +432,236 @@ function Get-PolicyDefinitionEffect {
     return "$effect".Trim()
 }
 
+function Get-AvdBuiltInPolicyCategory {
+    <#
+    .SYNOPSIS
+        Classifies an official Microsoft Azure Policy AVD built-in definition or
+        initiative by DisplayName (never GUIDs) across commercial and usgov clouds.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)][string]$DisplayName,
+        [Parameter(Mandatory = $false)][ValidateSet('commercial', 'usgov')][string]$TargetCloud = 'commercial',
+        [switch]$AsObject
+    )
+    if ([string]::IsNullOrWhiteSpace($DisplayName)) { return $null }
+    $key = $DisplayName.Trim()
+
+    $desktopVirtualization = @(
+        'Configure Azure Virtual Desktop hostpool resources to use private DNS zones',
+        'Configure Azure Virtual Desktop hostpools with private endpoints',
+        'Azure Virtual Desktop hostpools should disable public network access only on session hosts',
+        'Configure Azure Virtual Desktop hostpools to disable public network access only for session hosts',
+        'Configure Azure Virtual Desktop workspace resources to use private DNS zones',
+        'Configure Azure Virtual Desktop workspaces with private endpoints',
+        'Azure Virtual Desktop workspaces should disable public network access',
+        'Azure Virtual Desktop hostpools should disable public network access',
+        'Configure Azure Virtual Desktop hostpools to disable public network access',
+        'Azure Virtual Desktop service should use private link',
+        'Configure Azure Virtual Desktop workspaces to disable public network access'
+    )
+    $monitoringDineShared = @(
+        'Enable logging by category group for Application group (microsoft.desktopvirtualization/applicationgroups) to Log Analytics',
+        'Enable logging by category group for Host pool (microsoft.desktopvirtualization/hostpools) to Log Analytics',
+        'Enable logging by category group for Workspace (microsoft.desktopvirtualization/workspaces) to Log Analytics'
+    )
+    $monitoringDineCommercialOnly = @(
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Event Hub',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Event Hub',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Event Hub',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Event Hub',
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Log Analytics',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Log Analytics',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Log Analytics',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Log Analytics',
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Storage',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Storage',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Storage',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Storage'
+    )
+    $mission = @(
+        'Azure Virtual Desktop Host Pools should restrict RDP property configurations',
+        'Azure Virtual Desktop Host Pools should not allow links to external private endpoints',
+        'Azure Virtual Desktop Workspaces should not allow links to external private endpoints'
+    )
+    $initiativesShared = @(
+        'Control the use of AVD for Cloud in Mission Platforms'
+    )
+    $initiativesCommercialOnly = @(
+        'Enable allLogs category group resource logging for supported resources to Event Hub',
+        'Enable allLogs category group resource logging for supported resources to Log Analytics',
+        'Enable allLogs category group resource logging for supported resources to storage'
+    )
+
+    $map = @{}
+    foreach ($n in $desktopVirtualization) { $map[$n] = @{ Category = 'DesktopVirtualization'; DisplayName = $n } }
+    foreach ($n in $monitoringDineShared) { $map[$n] = @{ Category = 'MonitoringDine'; DisplayName = $n } }
+    if ($TargetCloud -eq 'commercial') {
+        foreach ($n in $monitoringDineCommercialOnly) { $map[$n] = @{ Category = 'MonitoringDine'; DisplayName = $n } }
+    }
+    foreach ($n in $mission) { $map[$n] = @{ Category = 'Mission'; DisplayName = $n } }
+    foreach ($n in $initiativesShared) { $map[$n] = @{ Category = 'Initiative'; DisplayName = $n } }
+    if ($TargetCloud -eq 'commercial') {
+        foreach ($n in $initiativesCommercialOnly) { $map[$n] = @{ Category = 'Initiative'; DisplayName = $n } }
+    }
+
+    if ($map.ContainsKey($key)) {
+        $entry = $map[$key]
+        if ($AsObject) {
+            return [pscustomobject]@{
+                Category      = $entry.Category
+                CanonicalName = $entry.DisplayName
+            }
+        }
+        return $entry.Category
+    }
+    return $null
+}
+
+function Get-AvdBuiltInPolicyCoverage {
+    <#
+    .SYNOPSIS
+        Evaluates official Microsoft AVD built-in policy and initiative coverage from
+        assignments by DisplayName/BuiltInDefinitionName only (never GUIDs), failing open
+        if policy definition cmdlets or permissions are absent.
+    #>
+    [CmdletBinding()]
+    param(
+        [object[]]$Assignments = @(),
+        [ValidateSet('commercial', 'usgov')][string]$TargetCloud = 'commercial',
+        [int]$LookupCap = 200
+    )
+
+    # Expected counts derive from Azure/azure-policy directory layout (commercial vs Azure Government);
+    # verify sovereign availability of Desktop Virtualization definitions in the target environment.
+    $expectedTotal = if ($TargetCloud -eq 'usgov') { 18 } else { 33 }
+    $matchedByCat = [ordered]@{
+        DesktopVirtualization = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
+        MonitoringDine        = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
+        Mission               = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
+        Initiative            = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
+    }
+    $matchedAll = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $defCache = @{}
+    $setCache = @{}
+    $lookups = 0
+    $doNotEnforceCount = 0
+
+    $canGetDef = $null -ne (Get-Command Get-AzPolicyDefinition -ErrorAction SilentlyContinue)
+    $canGetSet = $null -ne (Get-Command Get-AzPolicySetDefinition -ErrorAction SilentlyContinue)
+
+    foreach ($assignment in @($Assignments)) {
+        if ($null -eq $assignment) { continue }
+        $enforcement = "$(Get-FirstProp $assignment @('EnforcementMode', 'Properties.EnforcementMode') 'Default')"
+        $assignType = "$(Get-FirstProp $assignment @('PolicyType', 'Properties.PolicyType') '')".Trim()
+        if ($assignType -and $assignType -ine 'BuiltIn') { continue }
+
+        $assignmentMatched = $false
+        $preResolved = "$(Get-FirstProp $assignment @('BuiltInDefinitionName', 'Properties.BuiltInDefinitionName') '')".Trim()
+        if (-not [string]::IsNullOrWhiteSpace($preResolved)) {
+            $matchInfo = Get-AvdBuiltInPolicyCategory -DisplayName $preResolved -TargetCloud $TargetCloud -AsObject
+            if ($null -ne $matchInfo) {
+                [void]$matchedByCat[$matchInfo.Category].Add($matchInfo.CanonicalName)
+                [void]$matchedAll.Add($matchInfo.CanonicalName)
+                $assignmentMatched = $true
+            }
+        }
+
+        $defId = "$(Get-FirstProp $assignment @('PolicyDefinitionId', 'Properties.PolicyDefinitionId') '')".Trim()
+        if (-not [string]::IsNullOrWhiteSpace($defId)) {
+            if ($defId -match '(?i)^/providers/Microsoft\.Authorization/policySetDefinitions/' -or ($assignType -ieq 'BuiltIn' -and $defId -like '*/policySetDefinitions/*')) {
+                if (-not $setCache.ContainsKey($defId)) {
+                    if ($lookups -lt $LookupCap -and $canGetSet) {
+                        $lookups++
+                        try { $setCache[$defId] = Get-AzPolicySetDefinition -Id $defId -ErrorAction Stop }
+                        catch { $setCache[$defId] = $null }
+                    } else {
+                        $setCache[$defId] = $null
+                    }
+                }
+                $setObj = $setCache[$defId]
+                if ($null -ne $setObj) {
+                    $setType = "$(Get-FirstProp $setObj @('PolicyType', 'Properties.PolicyType') '')".Trim()
+                    if (-not $setType -or $setType -ieq 'BuiltIn') {
+                        $setName = "$(Get-FirstProp $setObj @('DisplayName', 'Properties.DisplayName') '')".Trim()
+                        $setInfo = Get-AvdBuiltInPolicyCategory -DisplayName $setName -TargetCloud $TargetCloud -AsObject
+                        if ($null -ne $setInfo) {
+                            [void]$matchedByCat[$setInfo.Category].Add($setInfo.CanonicalName)
+                            [void]$matchedAll.Add($setInfo.CanonicalName)
+                            $assignmentMatched = $true
+                        }
+                        foreach ($member in @(Get-FirstProp $setObj @('PolicyDefinition', 'PolicyDefinitions', 'Properties.PolicyDefinitions') @())) {
+                            $mId = "$(Get-FirstProp $member @('policyDefinitionId', 'PolicyDefinitionId') '')".Trim()
+                            if ([string]::IsNullOrWhiteSpace($mId)) { continue }
+                            if ($mId -notmatch '(?i)^/providers/Microsoft\.Authorization/policyDefinitions/') { continue }
+                            if (-not $defCache.ContainsKey($mId)) {
+                                if ($lookups -ge $LookupCap -or -not $canGetDef) { $defCache[$mId] = $null; continue }
+                                $lookups++
+                                try { $defCache[$mId] = Get-AzPolicyDefinition -Id $mId -ErrorAction Stop }
+                                catch { $defCache[$mId] = $null }
+                            }
+                            $mDef = $defCache[$mId]
+                            if ($null -eq $mDef) { continue }
+                            $mType = "$(Get-FirstProp $mDef @('PolicyType', 'Properties.PolicyType') '')".Trim()
+                            if ($mType -and $mType -ine 'BuiltIn') { continue }
+                            $mName = "$(Get-FirstProp $mDef @('DisplayName', 'Properties.DisplayName') '')".Trim()
+                            $mInfo = Get-AvdBuiltInPolicyCategory -DisplayName $mName -TargetCloud $TargetCloud -AsObject
+                            if ($null -ne $mInfo) {
+                                [void]$matchedByCat[$mInfo.Category].Add($mInfo.CanonicalName)
+                                [void]$matchedAll.Add($mInfo.CanonicalName)
+                                $assignmentMatched = $true
+                            }
+                        }
+                    }
+                }
+            } elseif ($defId -match '(?i)^/providers/Microsoft\.Authorization/policyDefinitions/' -or ($assignType -ieq 'BuiltIn' -and $defId -like '*/policyDefinitions/*')) {
+                if (-not $defCache.ContainsKey($defId)) {
+                    if ($lookups -lt $LookupCap -and $canGetDef) {
+                        $lookups++
+                        try { $defCache[$defId] = Get-AzPolicyDefinition -Id $defId -ErrorAction Stop }
+                        catch { $defCache[$defId] = $null }
+                    } else {
+                        $defCache[$defId] = $null
+                    }
+                }
+                $defObj = $defCache[$defId]
+                if ($null -ne $defObj) {
+                    $dType = "$(Get-FirstProp $defObj @('PolicyType', 'Properties.PolicyType') '')".Trim()
+                    if (-not $dType -or $dType -ieq 'BuiltIn') {
+                        $dName = "$(Get-FirstProp $defObj @('DisplayName', 'Properties.DisplayName') '')".Trim()
+                        $dInfo = Get-AvdBuiltInPolicyCategory -DisplayName $dName -TargetCloud $TargetCloud -AsObject
+                        if ($null -ne $dInfo) {
+                            [void]$matchedByCat[$dInfo.Category].Add($dInfo.CanonicalName)
+                            [void]$matchedAll.Add($dInfo.CanonicalName)
+                            $assignmentMatched = $true
+                        }
+                    }
+                }
+            }
+        }
+
+        if ($assignmentMatched -and $enforcement -eq 'DoNotEnforce') {
+            $doNotEnforceCount++
+        }
+    }
+
+    $counts = [ordered]@{
+        DesktopVirtualization = [int]$matchedByCat['DesktopVirtualization'].Count
+        MonitoringDine        = [int]$matchedByCat['MonitoringDine'].Count
+        Mission               = [int]$matchedByCat['Mission'].Count
+        Initiative            = [int]$matchedByCat['Initiative'].Count
+    }
+    return [pscustomobject]@{
+        Cloud             = $TargetCloud
+        ExpectedTotal     = $expectedTotal
+        MatchedTotal      = [int]$matchedAll.Count
+        MatchedNames      = @($matchedAll | Sort-Object)
+        CategoryCounts    = $counts
+        DoNotEnforceCount = [int]$doNotEnforceCount
+        Status            = $(if ($matchedAll.Count -gt 0) { 'PASS' } else { 'INFO' })
+    }
+}
+
 function ConvertTo-DisplayString {
     <#
     .SYNOPSIS Flattens a value into a single-line, CSV-safe string.
@@ -1595,6 +1825,29 @@ function Invoke-PreflightValidation {
             Add-Check -Category 'Policy' -Check 'Policy lookup cap' -Status 'INFO' `
                 -Detail "Stopped after $definitionLookupCap definition reads; $skipped assignment(s) were not inspected or only partly read." `
                 -Recommendation 'Review the remaining assignments in the portal, or run a what-if deployment.'
+        }
+    }
+
+    Invoke-Check -Category 'Policy' -Check 'AVD built-in policy coverage' -Scope $script:SubscriptionScope -Body {
+        $targetCloud = if ($Cloud -eq 'usgov') { 'usgov' } else { 'commercial' }
+        $assignments = @(Get-AzPolicyAssignment -ErrorAction SilentlyContinue)
+        $coverage = Get-AvdBuiltInPolicyCoverage -Assignments $assignments -TargetCloud $targetCloud
+        if ($coverage.MatchedTotal -gt 0) {
+            $detail = "Matched $($coverage.MatchedTotal) of $($coverage.ExpectedTotal) official AVD built-in policy/initiative name(s) ($targetCloud): " +
+                "DesktopVirtualization=$($coverage.CategoryCounts.DesktopVirtualization), " +
+                "MonitoringDine=$($coverage.CategoryCounts.MonitoringDine), " +
+                "Mission=$($coverage.CategoryCounts.Mission), " +
+                "Initiative=$($coverage.CategoryCounts.Initiative)."
+            if ($coverage.DoNotEnforceCount -gt 0) {
+                $detail += " $($coverage.DoNotEnforceCount) matched assignment(s) use DoNotEnforce."
+            }
+            Add-Check -Category 'Policy' -Check 'AVD built-in policy coverage' -Status 'PASS' `
+                -Detail $detail `
+                -Recommendation 'Compare assigned built-in policies against your target cloud governance baseline (Private Link/DNS, Monitoring DINE, Mission, Initiatives).'
+        } else {
+            Add-Check -Category 'Policy' -Check 'AVD built-in policy coverage' -Status 'INFO' `
+                -Detail "0 of $($coverage.ExpectedTotal) official AVD built-in policy/initiative name(s) matched ($targetCloud scope)." `
+                -Recommendation 'Consider assigning official Azure Policy built-in AVD guardrails across DesktopVirtualization (Private Link/DNS), MonitoringDine, Mission, and Initiatives.'
         }
     }
 

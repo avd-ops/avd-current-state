@@ -83,6 +83,12 @@
     under governance (never raw tag keys, tag values, or file paths). When omitted, governance is
     omitted from the snapshot.
 
+.PARAMETER SchemaPath
+    Optional path to the C11 current-state-facts.schema.json file used to gate optional
+    built-in Azure Policy definition-name output (policy.builtInDefinitions). Defaults to the
+    vendored contracts/current-state-facts.schema.json; suppressed automatically when the schema
+    does not declare that field (such as pinned v5.8.0).
+
 .EXAMPLE
     .\avd_current_state_facts.ps1 -PackagePath .\avd-current-state-20261015T091500, .\avd-validation-20261016T100000.zip -KeyPath ..\avd-brain\.brain\facts.key -NewKey
 
@@ -103,7 +109,8 @@ param(
     [switch]$StatusReport,
     [string[]]$EmergencyAccessIds = @(),
     [string]$EstateIndexRoot,
-    [string[]]$CafBindingPath = @()
+    [string[]]$CafBindingPath = @(),
+    [string]$SchemaPath = ''
 )
 
 Set-StrictMode -Version Latest
@@ -472,8 +479,124 @@ function Add-KnownNamesFrom {
 
 # region Facts
 
+function Get-AvdBuiltInPolicyDefinitionNames {
+    <#
+    .SYNOPSIS
+        Returns sorted unique allowlisted official Microsoft AVD built-in policy/initiative
+        DisplayNames from collected policy assignments ONLY when the target C11 schema
+        declares properties.subscriptions.items.properties.policy.properties.builtInDefinitions.
+        Returns $null when suppressed by the schema (e.g., pinned v5.8.0). Zero GUIDs.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Required contract helper name Get-AvdBuiltInPolicyDefinitionNames')]
+    [CmdletBinding()]
+    param(
+        [object[]]$PolicyAssignments = @(),
+        [string]$SchemaPath = $(if ($PSScriptRoot) { Join-Path $PSScriptRoot 'contracts/current-state-facts.schema.json' } else { 'contracts/current-state-facts.schema.json' })
+    )
+
+    $schemaHasField = $false
+    if (-not [string]::IsNullOrWhiteSpace($SchemaPath) -and (Test-Path -LiteralPath $SchemaPath -PathType Leaf)) {
+        try {
+            $schemaText = [System.IO.File]::ReadAllText($SchemaPath)
+            if (-not [string]::IsNullOrWhiteSpace($schemaText)) {
+                $node = $schemaText | ConvertFrom-Json
+                $ok = $true
+                foreach ($seg in @('properties', 'subscriptions', 'items', 'properties', 'policy', 'properties', 'builtInDefinitions')) {
+                    if ($null -eq $node) { $ok = $false; break }
+                    if ($node -is [System.Collections.IDictionary]) {
+                        if (-not $node.Contains($seg) -or $null -eq $node[$seg]) { $ok = $false; break }
+                        $node = $node[$seg]
+                    } else {
+                        $p = $node.PSObject.Properties[$seg]
+                        if ($null -eq $p -or $null -eq $p.Value) { $ok = $false; break }
+                        $node = $p.Value
+                    }
+                }
+                $schemaHasField = $ok
+            }
+        } catch {
+            $schemaHasField = $false
+        }
+    }
+    if (-not $schemaHasField) { return $null }
+
+    $officialNames = @(
+        # Desktop Virtualization (11)
+        'Configure Azure Virtual Desktop hostpool resources to use private DNS zones',
+        'Configure Azure Virtual Desktop hostpools with private endpoints',
+        'Azure Virtual Desktop hostpools should disable public network access only on session hosts',
+        'Configure Azure Virtual Desktop hostpools to disable public network access only for session hosts',
+        'Configure Azure Virtual Desktop workspace resources to use private DNS zones',
+        'Configure Azure Virtual Desktop workspaces with private endpoints',
+        'Azure Virtual Desktop workspaces should disable public network access',
+        'Azure Virtual Desktop hostpools should disable public network access',
+        'Configure Azure Virtual Desktop hostpools to disable public network access',
+        'Azure Virtual Desktop service should use private link',
+        'Configure Azure Virtual Desktop workspaces to disable public network access',
+        # Monitoring DINE (15 Commercial + 3 Azure Government sharing singular Log Analytics names)
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Event Hub',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Event Hub',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Event Hub',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Event Hub',
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Log Analytics',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Log Analytics',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Log Analytics',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Log Analytics',
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Storage',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Storage',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Storage',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Storage',
+        'Enable logging by category group for Application group (microsoft.desktopvirtualization/applicationgroups) to Log Analytics',
+        'Enable logging by category group for Host pool (microsoft.desktopvirtualization/hostpools) to Log Analytics',
+        'Enable logging by category group for Workspace (microsoft.desktopvirtualization/workspaces) to Log Analytics',
+        # Mission (3 Commercial + 3 Azure Government)
+        'Azure Virtual Desktop Host Pools should restrict RDP property configurations',
+        'Azure Virtual Desktop Host Pools should not allow links to external private endpoints',
+        'Azure Virtual Desktop Workspaces should not allow links to external private endpoints',
+        # Initiatives (4 commercial allLogs/Mission + 1 Azure Gov Mission sharing displayName)
+        'Enable allLogs category group resource logging for supported resources to Event Hub',
+        'Enable allLogs category group resource logging for supported resources to Log Analytics',
+        'Enable allLogs category group resource logging for supported resources to storage',
+        'Control the use of AVD for Cloud in Mission Platforms'
+    )
+    $allowlist = @{}
+    foreach ($n in $officialNames) { $allowlist[$n] = $n }
+
+    $matched = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($row in @($PolicyAssignments)) {
+        if ($null -eq $row) { continue }
+        $candidate = ''
+        if ($row -is [System.Collections.IDictionary]) {
+            if ($row.Contains('BuiltInDefinitionName') -and $null -ne $row['BuiltInDefinitionName']) {
+                $candidate = "$($row['BuiltInDefinitionName'])".Trim()
+            } elseif ($row.Contains('Properties') -and $row['Properties'] -is [System.Collections.IDictionary] -and $row['Properties'].Contains('BuiltInDefinitionName') -and $null -ne $row['Properties']['BuiltInDefinitionName']) {
+                $candidate = "$($row['Properties']['BuiltInDefinitionName'])".Trim()
+            }
+        } else {
+            $p = $row.PSObject.Properties['BuiltInDefinitionName']
+            if ($null -ne $p -and $null -ne $p.Value) {
+                $candidate = "$($p.Value)".Trim()
+            } else {
+                $propsObj = $row.PSObject.Properties['Properties']
+                if ($null -ne $propsObj -and $null -ne $propsObj.Value) {
+                    $nested = $propsObj.Value.PSObject.Properties['BuiltInDefinitionName']
+                    if ($null -ne $nested -and $null -ne $nested.Value) {
+                        $candidate = "$($nested.Value)".Trim()
+                    }
+                }
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($candidate) -and $allowlist.ContainsKey($candidate)) {
+            [void]$matched.Add($allowlist[$candidate])
+        }
+    }
+
+    $sorted = @($matched | Sort-Object)
+    return , $sorted
+}
+
 function Get-SubscriptionFact {
-    param([string]$Directory, [string]$SubscriptionId, [string]$CollectedUtc, [object[]]$ManagedDevices = $null, [hashtable]$AzureLocalAccumulator = $null)
+    param([string]$Directory, [string]$SubscriptionId, [string]$CollectedUtc, [object[]]$ManagedDevices = $null, [hashtable]$AzureLocalAccumulator = $null, [string]$SchemaPath = '')
 
     $ds = @{}
     foreach ($n in @('resource-groups', 'arm-resources', 'virtual-networks', 'subnets', 'nsgs', 'nsg-rules',
@@ -1581,6 +1704,19 @@ function Get-SubscriptionFact {
         $bastionCount = [int]$bastionRows.Count
     }
 
+    $policyFact = [ordered]@{
+        assignments  = $ds['policy-assignments'].Count
+        doNotEnforce = @($ds['policy-assignments'] | Where-Object { "$(Get-Prop $_ 'EnforcementMode' '')" -eq 'DoNotEnforce' }).Count
+    }
+    $builtInDefs = if ([string]::IsNullOrWhiteSpace($SchemaPath)) {
+        Get-AvdBuiltInPolicyDefinitionNames -PolicyAssignments $ds['policy-assignments']
+    } else {
+        Get-AvdBuiltInPolicyDefinitionNames -PolicyAssignments $ds['policy-assignments'] -SchemaPath $SchemaPath
+    }
+    if ($null -ne $builtInDefs) {
+        $policyFact.builtInDefinitions = @($builtInDefs)
+    }
+
     $result = [ordered]@{
         id              = Get-Pseudonym 'sub' $SubscriptionId
         collectedUtc    = $CollectedUtc
@@ -1608,10 +1744,7 @@ function Get-SubscriptionFact {
         }
         keyVaults       = $kvFact
         logAnalytics    = $laFact
-        policy          = [ordered]@{
-            assignments  = $ds['policy-assignments'].Count
-            doNotEnforce = @($ds['policy-assignments'] | Where-Object { "$(Get-Prop $_ 'EnforcementMode' '')" -eq 'DoNotEnforce' }).Count
-        }
+        policy          = $policyFact
         roleAssignments = [ordered]@{
             roles       = Get-CountMap $roles '^[A-Za-z][A-Za-z ]{1,63}$'
             objectTypes = Get-CountMap @($ds['role-assignments'] | ForEach-Object { Get-Prop $_ 'ObjectType' }) '^[A-Za-z]{2,40}$'
@@ -2917,7 +3050,7 @@ try {
         $folder = Join-Path $p.Directory ($subName -replace '[^\w\-\.\s]', '_' -replace '\s+', '_')
         if (-not (Test-Path -LiteralPath $folder)) { Write-FactsLog "A subscription folder is missing from $($p.Name); skipped." -Level WARN; continue }
         $subDirs[$id] = $folder
-        $facts = Get-SubscriptionFact -Directory $folder -SubscriptionId $id -CollectedUtc $p.GeneratedUtc -ManagedDevices $managedDevices -AzureLocalAccumulator $azureLocalTotals
+        $facts = Get-SubscriptionFact -Directory $folder -SubscriptionId $id -CollectedUtc $p.GeneratedUtc -ManagedDevices $managedDevices -AzureLocalAccumulator $azureLocalTotals -SchemaPath $SchemaPath
         if ($null -ne $cafReqTags) {
             $subTagCounts = Get-AvdSubscriptionDirectTagCount -SubscriptionDirectory $folder -RequiredTagKeys $cafReqTags.requiredTagKeys
             $govTotalResources += [int]$subTagCounts.total
