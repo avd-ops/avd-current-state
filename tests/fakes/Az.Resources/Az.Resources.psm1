@@ -2,4 +2,6 @@
 function Get-AzResourceGroup { param($Name, $ErrorAction) }
 function Get-AzRoleAssignment { param($Scope, $ErrorAction) }
 function Get-AzPolicyAssignment { param($Scope, $ErrorAction) }
+function Get-AzPolicyDefinition { param($Id, $Name, $BuiltIn, $ErrorAction) }
+function Get-AzPolicySetDefinition { param($Id, $Name, $BuiltIn, $ErrorAction) }
 Export-ModuleMember -Function *

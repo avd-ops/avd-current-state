@@ -270,6 +270,123 @@ function Sanitize-FolderName {
     $Name -replace '[^\w\-\.\s]', '_' -replace '\s+', '_'
 }
 
+function Get-AvdBuiltInPolicyAllowlist {
+    <#
+    .SYNOPSIS
+        Returns a case-insensitive map of the 40 official Microsoft Azure Policy AVD
+        built-in definitions and initiatives (33 unique DisplayNames; zero GUIDs).
+    #>
+    $names = @(
+        # Desktop Virtualization (11)
+        'Configure Azure Virtual Desktop hostpool resources to use private DNS zones',
+        'Configure Azure Virtual Desktop hostpools with private endpoints',
+        'Azure Virtual Desktop hostpools should disable public network access only on session hosts',
+        'Configure Azure Virtual Desktop hostpools to disable public network access only for session hosts',
+        'Configure Azure Virtual Desktop workspace resources to use private DNS zones',
+        'Configure Azure Virtual Desktop workspaces with private endpoints',
+        'Azure Virtual Desktop workspaces should disable public network access',
+        'Azure Virtual Desktop hostpools should disable public network access',
+        'Configure Azure Virtual Desktop hostpools to disable public network access',
+        'Azure Virtual Desktop service should use private link',
+        'Configure Azure Virtual Desktop workspaces to disable public network access',
+        # Monitoring DINE (15 Commercial + 3 Azure Government sharing singular Log Analytics names)
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Event Hub',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Event Hub',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Event Hub',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Event Hub',
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Log Analytics',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Log Analytics',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Log Analytics',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Log Analytics',
+        'Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Storage',
+        'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Storage',
+        'Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Storage',
+        'Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Storage',
+        'Enable logging by category group for Application group (microsoft.desktopvirtualization/applicationgroups) to Log Analytics',
+        'Enable logging by category group for Host pool (microsoft.desktopvirtualization/hostpools) to Log Analytics',
+        'Enable logging by category group for Workspace (microsoft.desktopvirtualization/workspaces) to Log Analytics',
+        # Mission (3 Commercial + 3 Azure Government)
+        'Azure Virtual Desktop Host Pools should restrict RDP property configurations',
+        'Azure Virtual Desktop Host Pools should not allow links to external private endpoints',
+        'Azure Virtual Desktop Workspaces should not allow links to external private endpoints',
+        # Initiatives (4 commercial allLogs/Mission + 1 Azure Gov Mission sharing displayName)
+        'Enable allLogs category group resource logging for supported resources to Event Hub',
+        'Enable allLogs category group resource logging for supported resources to Log Analytics',
+        'Enable allLogs category group resource logging for supported resources to storage',
+        'Control the use of AVD for Cloud in Mission Platforms'
+    )
+    $map = @{}
+    foreach ($n in $names) { $map[$n] = $n }
+    return $map
+}
+
+function Resolve-AvdBuiltInPolicyDefinitionName {
+    <#
+    .SYNOPSIS
+        Resolves an assignment's official Microsoft AVD built-in DisplayName (never GUIDs
+        or customer assignment names) via bounded/cached lookup, failing open when cmdlets
+        or permissions are absent.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object]$Assignment,
+        [hashtable]$DefinitionCache = @{},
+        [hashtable]$LookupState = $null,
+        [int]$LookupCap = 200,
+        [hashtable]$Allowlist = $null
+    )
+    if ($null -eq $Allowlist) { $Allowlist = Get-AvdBuiltInPolicyAllowlist }
+
+    $preResolved = "$(Get-PropValue $Assignment @('BuiltInDefinitionName', 'Properties.BuiltInDefinitionName') '')".Trim()
+    $assignPolicyType = "$(Get-PropValue $Assignment @('PolicyType', 'Properties.PolicyType') '')".Trim()
+    if (-not [string]::IsNullOrWhiteSpace($preResolved)) {
+        if ($assignPolicyType -and $assignPolicyType -ine 'BuiltIn') { return '' }
+        if ($Allowlist.ContainsKey($preResolved)) { return $Allowlist[$preResolved] }
+        return ''
+    }
+
+    if ($assignPolicyType -and $assignPolicyType -ine 'BuiltIn') { return '' }
+
+    $definitionId = "$(Get-PropValue $Assignment @('PolicyDefinitionId', 'Properties.PolicyDefinitionId') '')".Trim()
+    if ([string]::IsNullOrWhiteSpace($definitionId)) { return '' }
+    $isSet = $definitionId -match '(?i)^/providers/Microsoft\.Authorization/policySetDefinitions/'
+    $isDef = $definitionId -match '(?i)^/providers/Microsoft\.Authorization/policyDefinitions/'
+    if (-not $isSet -and -not $isDef) {
+        if ($assignPolicyType -ine 'BuiltIn') { return '' }
+        if ($definitionId -like '*/policySetDefinitions/*') { $isSet = $true }
+        elseif ($definitionId -like '*/policyDefinitions/*') { $isDef = $true }
+        else { return '' }
+    }
+
+    $cacheKey = $definitionId.ToLowerInvariant()
+    if (-not $DefinitionCache.ContainsKey($cacheKey)) {
+        $used = if ($null -ne $LookupState -and $LookupState.ContainsKey('Count')) { [int]$LookupState['Count'] } else { 0 }
+        if ($used -ge $LookupCap) { return '' }
+        if ($null -ne $LookupState) { $LookupState['Count'] = $used + 1 }
+
+        $resolvedObj = $null
+        try {
+            if ($isSet -and (Get-Command Get-AzPolicySetDefinition -ErrorAction SilentlyContinue)) {
+                $resolvedObj = Get-AzPolicySetDefinition -Id $definitionId -ErrorAction Stop
+            } elseif ($isDef -and (Get-Command Get-AzPolicyDefinition -ErrorAction SilentlyContinue)) {
+                $resolvedObj = Get-AzPolicyDefinition -Id $definitionId -ErrorAction Stop
+            }
+        } catch {
+            $resolvedObj = $null
+        }
+        $DefinitionCache[$cacheKey] = $resolvedObj
+    }
+
+    $def = $DefinitionCache[$cacheKey]
+    if ($null -eq $def) { return '' }
+    $policyType = "$(Get-PropValue $def @('PolicyType', 'Properties.PolicyType') '')".Trim()
+    if ($policyType -ine 'BuiltIn') { return '' }
+    $defDisplayName = "$(Get-PropValue $def @('DisplayName', 'Properties.DisplayName') '')".Trim()
+    if (-not [string]::IsNullOrWhiteSpace($defDisplayName) -and $Allowlist.ContainsKey($defDisplayName)) {
+        return $Allowlist[$defDisplayName]
+    }
+    return ''
+}
+
 function Get-PropValue {
     <#
     .SYNOPSIS
@@ -1314,9 +1431,13 @@ foreach ($sub in $targetSubs) {
 
     # -- Policy Assignments --
     $policyAssignments = Safe-Collect 'PolicyAssignments' {
+        $policyDefCache = @{}
+        $policyLookupState = @{ Count = 0 }
+        $policyAllowlist = Get-AvdBuiltInPolicyAllowlist
         Get-AzPolicyAssignment -ErrorAction SilentlyContinue |
             Select-Object @{N='DisplayName';E={ Get-PropValue $_ @('DisplayName','Properties.DisplayName') '' }},
                 @{N='PolicyDefinitionId';E={ Get-PropValue $_ @('PolicyDefinitionId','Properties.PolicyDefinitionId') '' }},
+                @{N='BuiltInDefinitionName';E={ Resolve-AvdBuiltInPolicyDefinitionName -Assignment $_ -DefinitionCache $policyDefCache -LookupState $policyLookupState -Allowlist $policyAllowlist }},
                 @{N='Scope';E={ Get-PropValue $_ @('Scope','Properties.Scope') '' }},
                 @{N='EnforcementMode';E={ Get-PropValue $_ @('EnforcementMode','Properties.EnforcementMode') '' }},
                 @{N='AssignmentName';E={ $_.Name }},
