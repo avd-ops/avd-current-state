@@ -437,7 +437,7 @@ function Test-CollectorRootCandidate {
     if (Test-Path -LiteralPath (Join-Path $Dir 'summary.md') -PathType Leaf) { return $true }
     if (Test-Path -LiteralPath (Join-Path $Dir 'rebuild/blueprint.json') -PathType Leaf) { return $true }
     foreach ($sub in @(Get-ChildItem -LiteralPath $Dir -Directory -Force -ErrorAction SilentlyContinue)) {
-        if ($sub.Name -match '^(as-built|.*-as-built|\.as-built-staging-.*)$') { continue }
+        if ($sub.Name -match '^(as-built|.*-as-built|\.as-built-staging-.*|diagrams|.*-diagrams|\.diagram-staging-.*)$') { continue }
         if (Test-Path -LiteralPath (Join-Path $sub.FullName 'avd-host-pools.json') -PathType Leaf) { return $true }
         if (Test-Path -LiteralPath (Join-Path $sub.FullName 'avd-host-pools.csv') -PathType Leaf) { return $true }
         if (Test-Path -LiteralPath (Join-Path $sub.FullName 'virtual-networks.json') -PathType Leaf) { return $true }
@@ -463,7 +463,7 @@ function Resolve-AvdAsBuiltPackageRoot {
         return ([System.IO.Path]::GetFullPath($Path))
     }
     $childDirs = @(Get-ChildItem -LiteralPath $Path -Directory -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notmatch '^(as-built|.*-as-built|\.as-built-staging-.*|__MACOSX)$' })
+        Where-Object { $_.Name -notmatch '^(as-built|.*-as-built|\.as-built-staging-.*|diagrams|.*-diagrams|\.diagram-staging-.*|__MACOSX)$' })
     $rootMatches = @($childDirs | Where-Object { Test-CollectorRootCandidate -Dir $_.FullName })
     if ($rootMatches.Count -eq 1) {
         return ([System.IO.Path]::GetFullPath($rootMatches[0].FullName))
@@ -566,7 +566,7 @@ function Test-AvdAsBuiltDocumentSecrets {
         }
         foreach ($blk in @(Get-AvdAsBuiltProp $sec 'blocks' @())) {
             $bType = "$(Get-AvdAsBuiltProp $blk 'type' '')"
-            foreach ($field in @('text', 'title', 'emptyText', 'truncationNote', 'mermaid')) {
+            foreach ($field in @('text', 'title', 'caption', 'emptyText', 'truncationNote', 'mermaid')) {
                 $v = Get-AvdAsBuiltProp $blk $field ''
                 if ($v) {
                     foreach ($h in @(Get-AsBuiltSecretFinding -Text "$v")) {
@@ -590,31 +590,46 @@ function Test-AvdAsBuiltDocumentSecrets {
     return $findings.ToArray()
 }
 
-function Test-AvdAsBuiltSvg {
+function ConvertTo-SvgDimensionInt {
+    param([AllowNull()][string]$Raw)
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return 0 }
+    $s = $Raw.Trim()
+    if ($s.EndsWith('%')) { return 0 }
+    if ($s -match '(?i)^([+-]?\d+(?:\.\d+)?)(?:px)?$') {
+        $d = 0.0
+        if ([double]::TryParse($Matches[1], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) {
+            if ($d -gt 0) {
+                return [int][Math]::Max(1, [Math]::Round($d))
+            }
+        }
+    }
+    return 0
+}
+
+function Test-AvdAsBuiltSvgBytes {
     <#
     .SYNOPSIS
-        Validates an operator-supplied static SVG diagram against strict namespace, element,
-        attribute, URI-scheme, nesting-depth, XML reader limit, and raw-text secret rules.
-        Returns a Base64 data URI when valid; throws on any violation.
+        Validates static SVG bytes against strict namespace, element, attribute, URI-scheme,
+        nesting-depth, XML reader limit, and raw + XML-decoded text/attribute secret rules.
+        Returns a Base64 data URI, byte count, dimensions, and raw bytes when valid; throws on violation.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '')]
     [CmdletBinding()]
     [OutputType([hashtable])]
-    param([Parameter(Mandatory = $true)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        throw "SVG diagram file not found: $Path"
+    param(
+        [Parameter(Mandatory = $true)][AllowNull()][byte[]]$Bytes,
+        [string]$Name = 'diagram.svg'
+    )
+    if ($null -eq $Bytes -or $Bytes.Length -eq 0) {
+        throw 'SVG diagram file is empty.'
     }
-    Assert-NoReparseChain -Path $Path
-    $safe = ConvertTo-SafeLongPath -Path $Path
-    $fi = New-Object System.IO.FileInfo ($safe)
-    if ($fi.Length -eq 0) { throw 'SVG diagram file is empty.' }
-    if ($fi.Length -gt $script:MaxSvgBytes) {
-        throw "SVG diagram exceeds 5 MiB limit ($($fi.Length) > $($script:MaxSvgBytes) bytes)."
+    if ($Bytes.Length -gt $script:MaxSvgBytes) {
+        throw "SVG diagram exceeds 5 MiB limit ($($Bytes.Length) > $($script:MaxSvgBytes) bytes)."
     }
-    $bytes = [System.IO.File]::ReadAllBytes($safe)
-    $rawText = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
-        [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
+    $rawText = if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $Bytes.Length - 3)
     } else {
-        [System.Text.Encoding]::UTF8.GetString($bytes)
+        [System.Text.Encoding]::UTF8.GetString($Bytes)
     }
 
     # Layer-3 secret scan on raw SVG text BEFORE Base64 encoding
@@ -630,7 +645,13 @@ function Test-AvdAsBuiltSvg {
     $settings.MaxCharactersInDocument = $script:MaxSvgBytes
     $settings.MaxCharactersFromEntities = 1024
 
-    $ms = New-Object System.IO.MemoryStream (,$bytes)
+    $textSb = New-Object System.Text.StringBuilder
+    $attrSb = New-Object System.Text.StringBuilder
+    $viewBox = ''
+    $widthAttr = ''
+    $heightAttr = ''
+
+    $ms = New-Object System.IO.MemoryStream (,$Bytes)
     try {
         $reader = [System.Xml.XmlReader]::Create($ms, $settings)
         try {
@@ -649,11 +670,25 @@ function Test-AvdAsBuiltSvg {
                     ([System.Xml.XmlNodeType]::EntityReference) {
                         throw 'SVG diagram contains disallowed entity reference.'
                     }
+                    ([System.Xml.XmlNodeType]::Text) {
+                        [void]$textSb.Append($reader.Value)
+                    }
+                    ([System.Xml.XmlNodeType]::CDATA) {
+                        [void]$textSb.Append($reader.Value)
+                    }
+                    ([System.Xml.XmlNodeType]::SignificantWhitespace) {
+                        [void]$textSb.Append($reader.Value)
+                    }
+                    ([System.Xml.XmlNodeType]::Whitespace) {
+                        [void]$textSb.Append($reader.Value)
+                    }
                     ([System.Xml.XmlNodeType]::Element) {
                         $ln = $reader.LocalName
                         $ns = $reader.NamespaceURI
+                        $isCurrentRoot = $false
                         if (-not $sawRoot) {
                             $sawRoot = $true
+                            $isCurrentRoot = $true
                             if ($ln -cne 'svg' -or $ns -cne $script:SvgNs) {
                                 throw "SVG root element must be <svg> in namespace '$($script:SvgNs)'."
                             }
@@ -669,6 +704,8 @@ function Test-AvdAsBuiltSvg {
                                 $aName = $reader.Name
                                 $aLocal = $reader.LocalName
                                 $aVal = $reader.Value
+                                if ($attrSb.Length -gt 0) { [void]$attrSb.Append(' ') }
+                                [void]$attrSb.Append($aVal)
                                 if ($aName -eq 'xmlns' -or $aName -eq 'xmlns:svg') {
                                     if ($aVal -cne $script:SvgNs) { throw "Disallowed xmlns URI in SVG: $aVal" }
                                     continue
@@ -689,6 +726,11 @@ function Test-AvdAsBuiltSvg {
                                         throw "SVG attribute '$aLocal' contains non-fragment url() reference."
                                     }
                                 }
+                                if ($isCurrentRoot) {
+                                    if ($aLocal -ceq 'viewBox') { $viewBox = $aVal }
+                                    elseif ($aLocal -ceq 'width') { $widthAttr = $aVal }
+                                    elseif ($aLocal -ceq 'height') { $heightAttr = $aVal }
+                                }
                             }
                             [void]$reader.MoveToElement()
                         }
@@ -703,10 +745,157 @@ function Test-AvdAsBuiltSvg {
         $ms.Dispose()
     }
 
+    $decodedText = $textSb.ToString()
+    if ($decodedText) {
+        $decodedTextHits = @(Get-AsBuiltSecretFinding -Text $decodedText)
+        if ($decodedTextHits.Count -gt 0) {
+            throw "SVG diagram rejected by secret scan on XML-decoded text (rules: $($decodedTextHits -join ', '))."
+        }
+    }
+    $decodedAttrs = $attrSb.ToString()
+    if ($decodedAttrs) {
+        $decodedAttrHits = @(Get-AsBuiltSecretFinding -Text $decodedAttrs)
+        if ($decodedAttrHits.Count -gt 0) {
+            throw "SVG diagram rejected by secret scan on XML-decoded attributes (rules: $($decodedAttrHits -join ', '))."
+        }
+    }
+
+    $width = 0
+    $height = 0
+    if (-not [string]::IsNullOrWhiteSpace($viewBox)) {
+        $vbTokens = @($viewBox.Trim() -split '[\s,]+' | Where-Object { $_ -ne '' })
+        if ($vbTokens.Count -ge 4) {
+            $vw = 0.0
+            $vh = 0.0
+            $okW = [double]::TryParse($vbTokens[2], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$vw)
+            $okH = [double]::TryParse($vbTokens[3], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$vh)
+            if ($okW -and $okH -and $vw -gt 0 -and $vh -gt 0) {
+                $width = [int][Math]::Max(1, [Math]::Round($vw))
+                $height = [int][Math]::Max(1, [Math]::Round($vh))
+            }
+        }
+    }
+    if ($width -le 0 -or $height -le 0) {
+        $aw = ConvertTo-SvgDimensionInt -Raw $widthAttr
+        $ah = ConvertTo-SvgDimensionInt -Raw $heightAttr
+        if ($aw -gt 0 -and $ah -gt 0) {
+            $width = $aw
+            $height = $ah
+        } else {
+            $width = 960
+            $height = 540
+        }
+    }
+
     return @{
-        DataUri = 'data:image/svg+xml;base64,' + [Convert]::ToBase64String($bytes)
-        Bytes   = [long]$bytes.Length
-        Name    = $fi.Name
+        DataUri  = 'data:image/svg+xml;base64,' + [Convert]::ToBase64String($Bytes)
+        Bytes    = [long]$Bytes.Length
+        Name     = $Name
+        SvgBytes = [byte[]]$Bytes
+        Width    = [int]$width
+        Height   = [int]$height
+        ViewBox  = $viewBox
+    }
+}
+
+function Test-AvdAsBuiltSvg {
+    <#
+    .SYNOPSIS
+        Validates an operator-supplied static SVG diagram file via Test-AvdAsBuiltSvgBytes.
+        Returns a Base64 data URI and metadata when valid; throws on any violation.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "SVG diagram file not found: $Path"
+    }
+    Assert-NoReparseChain -Path $Path
+    $safe = ConvertTo-SafeLongPath -Path $Path
+    $fi = New-Object System.IO.FileInfo ($safe)
+    if ($fi.Length -eq 0) { throw 'SVG diagram file is empty.' }
+    if ($fi.Length -gt $script:MaxSvgBytes) {
+        throw "SVG diagram exceeds 5 MiB limit ($($fi.Length) > $($script:MaxSvgBytes) bytes)."
+    }
+    $bytes = [System.IO.File]::ReadAllBytes($safe)
+    return (Test-AvdAsBuiltSvgBytes -Bytes $bytes -Name $fi.Name)
+}
+
+function Get-AvdAsBuiltVnetRole {
+    <#
+    .SYNOPSIS
+        Classifies a VNet as 'Hub' or 'Spoke' using reserved hub subnets (GatewaySubnet,
+        AzureFirewallSubnet, RouteServerSubnet) or hosted VirtualNetworkGateway / AzureFirewall
+        IP configuration references.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)][object]$Vnet,
+        [AllowNull()][object[]]$VirtualNetworkGateways = @(),
+        [AllowNull()][object[]]$AzureFirewalls = @()
+    )
+    $evidence = New-Object 'System.Collections.Generic.List[string]'
+    $vnetId = ("$(Get-AvdAsBuiltProp $Vnet 'id' '')").Trim().ToLowerInvariant()
+    $subnets = @(Get-AvdAsBuiltProp $Vnet 'properties.subnets' @())
+    $subnetIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($sb in $subnets) {
+        if ($null -eq $sb) { continue }
+        $sbn = ("$(Get-AvdAsBuiltProp $sb 'name' '')").Trim()
+        $sbid = ("$(Get-AvdAsBuiltProp $sb 'id' '')").Trim().ToLowerInvariant()
+        if ($sbid) {
+            [void]$subnetIds.Add($sbid)
+        } elseif ($vnetId -and $sbn) {
+            [void]$subnetIds.Add("$vnetId/subnets/$($sbn.ToLowerInvariant())")
+        }
+        if ($sbn -ieq 'GatewaySubnet' -and ($evidence -notcontains 'GatewaySubnet')) {
+            $evidence.Add('GatewaySubnet')
+        } elseif ($sbn -ieq 'AzureFirewallSubnet' -and ($evidence -notcontains 'AzureFirewallSubnet')) {
+            $evidence.Add('AzureFirewallSubnet')
+        } elseif ($sbn -ieq 'RouteServerSubnet' -and ($evidence -notcontains 'RouteServerSubnet')) {
+            $evidence.Add('RouteServerSubnet')
+        }
+    }
+
+    foreach ($gw in @($VirtualNetworkGateways)) {
+        if ($null -eq $gw) { continue }
+        $matched = $false
+        foreach ($ipc in @(Get-AvdAsBuiltProp $gw 'properties.ipConfigurations' @())) {
+            $ipcSubId = ("$(Get-AvdAsBuiltProp $ipc 'properties.subnet.id' '')").Trim().ToLowerInvariant()
+            if (-not $ipcSubId) { continue }
+            if ($subnetIds.Contains($ipcSubId) -or ($vnetId -and $ipcSubId.StartsWith("$vnetId/subnets/", [System.StringComparison]::OrdinalIgnoreCase))) {
+                $matched = $true
+                break
+            }
+        }
+        if ($matched) {
+            if ($evidence -notcontains 'VirtualNetworkGateway') { $evidence.Add('VirtualNetworkGateway') }
+            break
+        }
+    }
+
+    foreach ($fw in @($AzureFirewalls)) {
+        if ($null -eq $fw) { continue }
+        $matched = $false
+        foreach ($ipc in @(Get-AvdAsBuiltProp $fw 'properties.ipConfigurations' @())) {
+            $ipcSubId = ("$(Get-AvdAsBuiltProp $ipc 'properties.subnet.id' '')").Trim().ToLowerInvariant()
+            if (-not $ipcSubId) { continue }
+            if ($subnetIds.Contains($ipcSubId) -or ($vnetId -and $ipcSubId.StartsWith("$vnetId/subnets/", [System.StringComparison]::OrdinalIgnoreCase))) {
+                $matched = $true
+                break
+            }
+        }
+        if ($matched) {
+            if ($evidence -notcontains 'AzureFirewall') { $evidence.Add('AzureFirewall') }
+            break
+        }
+    }
+
+    $role = if ($evidence.Count -gt 0) { 'Hub' } else { 'Spoke' }
+    return [pscustomobject]@{
+        Role     = $role
+        Evidence = [string[]]$evidence.ToArray()
     }
 }
 
@@ -798,7 +987,7 @@ function Get-DirectoryMetric {
     while ($stack.Count -gt 0) {
         $cur = $stack.Pop()
         foreach ($d in @(Get-ChildItem -LiteralPath $cur -Directory -Force -ErrorAction SilentlyContinue)) {
-            if ($d.Name -match '^(as-built|.*-as-built|\.as-built-staging-.*)$') { continue }
+            if ($d.Name -match '^(as-built|.*-as-built|\.as-built-staging-.*|diagrams|.*-diagrams|\.diagram-staging-.*)$') { continue }
             if (Test-AvdAsBuiltReparsePoint -Path $d.FullName) {
                 throw "Refusing reparse point inside package directory: $($d.FullName)"
             }
@@ -1020,6 +1209,8 @@ function New-AvdAsBuiltDocument {
         [string]$ValidationPath = '',
         [string]$LocalPath = '',
         [hashtable]$SvgInfo = $null,
+        [object]$DiagramBundle = $null,
+        [AllowNull()][byte[]]$DiagramPngBytes = $null,
         [switch]$Deterministic
     )
     $null = Get-DirectoryMetric -RootDir $PackageRoot
@@ -1050,11 +1241,11 @@ function New-AvdAsBuiltDocument {
     $blueprint = Read-AvdAsBuiltJsonFile -Path (Join-Path $PackageRoot 'rebuild/blueprint.json')
 
     # Discover subscription subdirectories (exclude control planes and generated dirs)
-    $reservedDirs = @('rebuild', 'entra', 'intune', 'm365', 'power-platform', 'as-built')
+    $reservedDirs = @('rebuild', 'entra', 'intune', 'm365', 'power-platform', 'as-built', 'diagrams')
     $subDirs = @(Get-ChildItem -LiteralPath $PackageRoot -Directory -Force -ErrorAction SilentlyContinue |
         Where-Object {
             $reservedDirs -notcontains $_.Name.ToLowerInvariant() -and
-            $_.Name -notmatch '^(.*-as-built|\.as-built-staging-.*)$' -and
+            $_.Name -notmatch '^(.*-as-built|\.as-built-staging-.*|.*-diagrams|\.diagram-staging-.*)$' -and
             (
                 (Test-Path -LiteralPath (Join-Path $_.FullName 'avd-host-pools.json')) -or
                 (Test-Path -LiteralPath (Join-Path $_.FullName 'avd-host-pools.csv')) -or
@@ -1402,6 +1593,8 @@ function New-AvdAsBuiltDocument {
         }
 
         # Networking & Security
+        $dsGw = Read-SubDataset -SubDir $sPath -Name 'virtual-network-gateways' -RebuildType 'microsoft.network/virtualnetworkgateways'
+        $dsFw = Read-SubDataset -SubDir $sPath -Name 'azure-firewalls' -RebuildType 'microsoft.network/azurefirewalls'
         $ds = Read-SubDataset -SubDir $sPath -Name 'virtual-networks' -RebuildType 'microsoft.network/virtualnetworks'
         Set-DatasetState 'vnet' $ds.State
         foreach ($vn in $ds.Rows) {
@@ -1411,11 +1604,8 @@ function New-AvdAsBuiltDocument {
             $dns = (@(Get-AvdAsBuiltProp $vn 'properties.dhcpOptions.dnsServers' @()) -join ', ')
             $ddos = "$(Get-AvdAsBuiltProp $vn 'properties.enableDdosProtection' 'false')"
             $subs = @(Get-AvdAsBuiltProp $vn 'properties.subnets' @())
-            $hasGw = $false; $hasFw = $false
             foreach ($sb in $subs) {
                 $sbn = "$(Get-AvdAsBuiltProp $sb 'name' '')"
-                if ($sbn -ieq 'GatewaySubnet') { $hasGw = $true }
-                if ($sbn -ieq 'AzureFirewallSubnet') { $hasFw = $true }
                 $subnetRows.Add(@(
                     $subName, $vnName, $sbn,
                     "$(Get-AvdAsBuiltProp $sb 'properties.addressPrefix' '')",
@@ -1425,7 +1615,8 @@ function New-AvdAsBuiltDocument {
                     "$(Get-AvdAsBuiltProp $sb 'properties.defaultOutboundAccess' '')"
                 ))
             }
-            $roleHint = if ($hasGw -or $hasFw) { 'Inferred hub (' + (@($(if ($hasGw) { 'GatewaySubnet' }), $(if ($hasFw) { 'AzureFirewallSubnet' })) | Where-Object { $_ }) -join ', ' + ')' } else { 'Spoke / standalone' }
+            $roleObj = Get-AvdAsBuiltVnetRole -Vnet $vn -VirtualNetworkGateways $dsGw.Rows -AzureFirewalls $dsFw.Rows
+            $roleHint = if ($roleObj.Role -eq 'Hub') { 'Inferred hub (' + ($roleObj.Evidence -join ', ') + ')' } else { 'Spoke / standalone' }
             $vnetRows.Add(@($subName, $vnName, $prefixes, $dns, $ddos, "$($subs.Count)", $roleHint))
             $brownfieldVnets.Add($vn)
             $brownfieldAllRows['microsoft.network/virtualnetworks'].Add($vn)
@@ -1991,20 +2182,89 @@ function New-AvdAsBuiltDocument {
     if ($activeSections -contains 'topology') {
         $b = New-Object 'System.Collections.Generic.List[object]'
         $b.Add((New-AsBuiltTableBlock -Title 'VNet Peering Matrix (evidence-qualified)' -Columns @('Subscription', 'Local VNet', 'Peering', 'Remote VNet', 'Peering State', 'Allow Forwarded', 'Use Remote GW') -AllRows $peeringTableSorted -RowCap $rowCap -SourcePath 'virtual-networks.json' -DatasetState ($dsStates['vnet'] -as [string]) -EmptyCollectedText 'No VNet peerings discovered.' -DocTableCountRef $docTables -DocRowCountRef $docRows))
-        $b.Add([pscustomobject]@{
-            type    = 'mermaid'
-            title   = 'Topology Flowchart (Markdown)'
-            mermaid = $mermaidText
-        })
-        if ($null -ne $SvgInfo -and $SvgInfo.DataUri) {
+        if ($null -ne $DiagramBundle -and @($DiagramBundle.Views).Count -gt 0) {
+            $bundleSvgFiles = New-Object 'System.Collections.Generic.List[string]'
+            $bundleMmdFiles = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($dv in @($DiagramBundle.Views)) {
+                $dvDataUri = "$(Get-AvdAsBuiltProp $dv 'DataUri' '')"
+                $dvSvgBytes = Get-AvdAsBuiltProp $dv 'SvgBytes' $null
+                $dvSvgBytesArr = if ($null -ne $dvSvgBytes) { [byte[]]$dvSvgBytes } else { [byte[]]@() }
+                if (-not $dvDataUri -and $dvSvgBytesArr.Length -gt 0) {
+                    $dvDataUri = 'data:image/svg+xml;base64,' + [Convert]::ToBase64String($dvSvgBytesArr)
+                }
+                $dvSvgFile = "$(Get-AvdAsBuiltProp $dv 'SvgFileName' "$($dv.Id).svg")"
+                $dvMmdFile = "$(Get-AvdAsBuiltProp $dv 'MmdFileName' "$($dv.Id).mmd")"
+                $dvTitle = "$(Get-AvdAsBuiltProp $dv 'Title' $dv.Id)"
+                $dvCaption = "$(Get-AvdAsBuiltProp $dv 'Caption' $dvTitle)"
+                $dvWidth = [int](Get-AvdAsBuiltProp $dv 'SvgWidth' 960)
+                $dvHeight = [int](Get-AvdAsBuiltProp $dv 'SvgHeight' 540)
+                if ($dvDataUri) {
+                    $b.Add([pscustomobject]@{
+                        type    = 'svg'
+                        caption = $dvCaption
+                        dataUri = $dvDataUri
+                    })
+                    $bundleSvgFiles.Add("diagrams/$dvSvgFile")
+                }
+                if ($dvSvgBytesArr.Length -gt 0) {
+                    $b.Add([pscustomobject]@{
+                        type      = 'diagram'
+                        title     = $dvTitle
+                        caption   = "$dvCaption (companion: diagrams/$dvSvgFile)"
+                        svgBytes  = $dvSvgBytesArr
+                        svgWidth  = $dvWidth
+                        svgHeight = $dvHeight
+                        pngBytes  = $DiagramPngBytes
+                    })
+                }
+                $dvMmd = "$(Get-AvdAsBuiltProp $dv 'MmdText' '')"
+                if ($dvMmd) {
+                    $b.Add([pscustomobject]@{
+                        type    = 'mermaid'
+                        title   = "$dvTitle (Mermaid)"
+                        mermaid = $dvMmd
+                        svgFile = "diagrams/$dvSvgFile"
+                        mmdFile = "diagrams/$dvMmdFile"
+                    })
+                    $bundleMmdFiles.Add("diagrams/$dvMmdFile")
+                }
+            }
+            $b.Add([pscustomobject]@{
+                type       = 'diagramNote'
+                text       = 'Companion vector diagrams, Mermaid sources, editable multi-tab Draw.io workbook (diagrams/estate-diagrams.drawio), and coverage report (diagrams/diagram-report.json) are published under diagrams/.'
+                drawioPath = 'diagrams/estate-diagrams.drawio'
+                reportPath = 'diagrams/diagram-report.json'
+                svgFiles   = $bundleSvgFiles.ToArray()
+                mmdFiles   = $bundleMmdFiles.ToArray()
+            })
+        } elseif ($null -ne $SvgInfo -and $SvgInfo.DataUri) {
+            $b.Add([pscustomobject]@{
+                type    = 'mermaid'
+                title   = 'Topology Flowchart (Markdown)'
+                mermaid = $mermaidText
+            })
             $b.Add([pscustomobject]@{
                 type    = 'svg'
                 caption = "Operator-supplied topology diagram: $($SvgInfo.Name)"
                 dataUri = $SvgInfo.DataUri
             })
+            $svgBytesArr = if ($SvgInfo.ContainsKey('SvgBytes') -and $null -ne $SvgInfo.SvgBytes) { [byte[]]$SvgInfo.SvgBytes } else { [byte[]]@() }
+            if ($svgBytesArr.Length -gt 0) {
+                $b.Add([pscustomobject]@{
+                    type      = 'diagram'
+                    title     = "Topology Diagram ($($SvgInfo.Name))"
+                    caption   = "Operator-supplied topology diagram: $($SvgInfo.Name)"
+                    svgBytes  = $svgBytesArr
+                    svgWidth  = $(if ($SvgInfo.ContainsKey('Width') -and $SvgInfo.Width -gt 0) { [int]$SvgInfo.Width } else { 960 })
+                    svgHeight = $(if ($SvgInfo.ContainsKey('Height') -and $SvgInfo.Height -gt 0) { [int]$SvgInfo.Height } else { 540 })
+                    pngBytes  = $DiagramPngBytes
+                })
+            }
+        } else {
             $b.Add([pscustomobject]@{
-                type = 'diagramNote'
-                text = "Static topology diagram '$($SvgInfo.Name)' is embedded in as-built.html (omitted inline in .docx v1)."
+                type    = 'mermaid'
+                title   = 'Topology Flowchart (Markdown)'
+                mermaid = $mermaidText
             })
         }
         $builtSections.Add([pscustomobject]@{ number = 9; id = 'topology'; slug = (ConvertTo-AsBuiltSlug 9 'Architecture Topology'); anchor = (ConvertTo-AsBuiltGitHubAnchor 9 'Architecture Topology'); title = 'Architecture & Topology Matrix'; blocks = $b.ToArray() })
@@ -2225,6 +2485,28 @@ function ConvertTo-AvdAsBuiltMarkdown {
                     $lines.Add('*' + (ConvertTo-AsBuiltMarkdownSafe $blk.caption) + ' (embedded in `as-built.html`).*')
                     $lines.Add('')
                 }
+                'diagram' {
+                    # Embedded inline as DrawingML in as-built.docx; intentionally omitted in Markdown.
+                }
+                'diagramNote' {
+                    $svgLinks = @(Get-AvdAsBuiltProp $blk 'svgFiles' @())
+                    $drawioRel = "$(Get-AvdAsBuiltProp $blk 'drawioPath' '')"
+                    if ($svgLinks.Count -gt 0 -or $drawioRel) {
+                        $lines.Add('### Companion Diagram Files')
+                        $lines.Add('')
+                        foreach ($sf in $svgLinks) {
+                            $sfEsc = ("$sf" -replace '[\r\n()]', '')
+                            $lines.Add("- SVG: [$sfEsc]($sfEsc)")
+                        }
+                        if ($drawioRel) {
+                            $drEsc = ($drawioRel -replace '[\r\n()]', '')
+                            $lines.Add("- Draw.io: [$drEsc]($drEsc)")
+                        }
+                        $lines.Add('')
+                    }
+                    $lines.Add('*' + (ConvertTo-AsBuiltMarkdownSafe $blk.text) + '*')
+                    $lines.Add('')
+                }
                 'table' {
                     if ($blk.title) {
                         $lines.Add('### ' + (ConvertTo-AsBuiltMarkdownSafe $blk.title))
@@ -2343,6 +2625,12 @@ function ConvertTo-AvdAsBuiltHtml {
                 'svg' {
                     [void]$bodySb.Append('<figure class="ab-svg"><img src="' + (& $esc $blk.dataUri) + '" alt="' + (& $esc $blk.caption) + '"><figcaption>' + (& $esc $blk.caption) + '</figcaption></figure>')
                 }
+                'diagram' {
+                    # Embedded inline as DrawingML in as-built.docx; HTML renders the 'svg' block.
+                }
+                'diagramNote' {
+                    # Companion links for Markdown/.docx; intentionally omitted in HTML.
+                }
                 'mermaid' {
                     [void]$bodySb.Append('<h3>' + (& $esc $blk.title) + '</h3><p class="ab-empty">Mermaid flowchart source is emitted in <code>as-built.md</code>.</p>')
                 }
@@ -2417,20 +2705,29 @@ function Write-AvdAsBuiltLogEntry {
 function Publish-AvdAsBuiltStagedFiles {
     <#
     .SYNOPSIS
-        Same-volume recoverable best-effort replacement: moves every validated staged file into
-        -DestinationDir using PS 5.1-safe delete-then-move with .bak rollback on error.
-        Not an OS-level multi-file atomic commit.
+        Same-volume recoverable best-effort replacement: moves every validated staged file (and
+        optional staged directories such as 'diagrams') into -DestinationDir using PS 5.1-safe
+        delete-then-move with .bak rollback on error. Optionally prunes stale managed files listed
+        in -PruneFiles that are absent from -FileNames. Not an OS-level multi-file atomic commit.
     #>
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '')]
 [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$StagingDir,
         [Parameter(Mandatory = $true)][string]$DestinationDir,
-        [Parameter(Mandatory = $true)][string[]]$FileNames
+        [Parameter(Mandatory = $true)][string[]]$FileNames,
+        [string[]]$PruneFiles = @(),
+        [string[]]$DirectoryNames = @()
     )
     $backedUp = New-Object 'System.Collections.Generic.List[hashtable]'
     $published = New-Object 'System.Collections.Generic.List[string]'
+    $backedUpDirs = New-Object 'System.Collections.Generic.List[hashtable]'
+    $publishedDirs = New-Object 'System.Collections.Generic.List[string]'
     $bakSuffix = '.bak-' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $stagedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($fn in $FileNames) { [void]$stagedSet.Add($fn) }
+    $prunedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $dirSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     try {
         foreach ($fn in $FileNames) {
             $src = Join-Path $StagingDir $fn
@@ -2447,18 +2744,65 @@ function Publish-AvdAsBuiltStagedFiles {
             [System.IO.File]::Move($src, $dst)
             $published.Add($dst)
         }
+        foreach ($dn in @($DirectoryNames)) {
+            if ([string]::IsNullOrWhiteSpace($dn)) { continue }
+            if ($dn.IndexOfAny([char[]]@('\', '/', ':')) -ge 0 -or $dn -eq '.' -or $dn -eq '..') {
+                throw "Invalid directory name: $dn"
+            }
+            if (-not $dirSet.Add($dn)) { continue }
+            $srcDir = Join-Path $StagingDir $dn
+            $dstDir = Join-Path $DestinationDir $dn
+            if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) {
+                throw "Staged directory missing prior to publication: $dn"
+            }
+            Assert-NoReparseChain -Path $srcDir
+            if (Test-Path -LiteralPath $dstDir) {
+                Assert-NoReparseChain -Path $dstDir
+                $bakDir = $dstDir + $bakSuffix
+                [System.IO.Directory]::Move($dstDir, $bakDir)
+                $backedUpDirs.Add(@{ Dest = $dstDir; Backup = $bakDir })
+            }
+            [System.IO.Directory]::Move($srcDir, $dstDir)
+            $publishedDirs.Add($dstDir)
+        }
+        foreach ($pf in @($PruneFiles)) {
+            if ([string]::IsNullOrWhiteSpace($pf)) { continue }
+            if ($pf.IndexOfAny([char[]]@('\', '/', ':')) -ge 0 -or $pf -eq '.' -or $pf -eq '..') {
+                throw "Invalid prune file name: $pf"
+            }
+            if ($stagedSet.Contains($pf)) { continue }
+            if (-not $prunedSet.Add($pf)) { continue }
+            $pruneDst = Join-Path $DestinationDir $pf
+            if (Test-Path -LiteralPath $pruneDst -PathType Leaf) {
+                Assert-NoReparseChain -Path $pruneDst
+                $bak = $pruneDst + $bakSuffix
+                [System.IO.File]::Move($pruneDst, $bak)
+                $backedUp.Add(@{ Dest = $pruneDst; Backup = $bak })
+            }
+        }
         foreach ($b in $backedUp) {
             if (Test-Path -LiteralPath $b.Backup) {
                 [System.IO.File]::Delete($b.Backup)
             }
         }
+        foreach ($bd in $backedUpDirs) {
+            if (Test-Path -LiteralPath $bd.Backup) {
+                [System.IO.Directory]::Delete($bd.Backup, $true)
+            }
+        }
     } catch {
-        # Best-effort rollback of published files and restoration of backups
+        # Best-effort rollback of published files/directories and restoration of backups
         foreach ($p in $published) {
             try { if (Test-Path -LiteralPath $p) { [System.IO.File]::Delete($p) } } catch { $null = $_ }
         }
+        foreach ($pd in $publishedDirs) {
+            try { if (Test-Path -LiteralPath $pd) { [System.IO.Directory]::Delete($pd, $true) } } catch { $null = $_ }
+        }
         foreach ($b in $backedUp) {
             try { if (Test-Path -LiteralPath $b.Backup) { [System.IO.File]::Move($b.Backup, $b.Dest) } } catch { $null = $_ }
+        }
+        foreach ($bd in $backedUpDirs) {
+            try { if (Test-Path -LiteralPath $bd.Backup) { [System.IO.Directory]::Move($bd.Backup, $bd.Dest) } } catch { $null = $_ }
         }
         throw
     }
@@ -2470,6 +2814,7 @@ Export-ModuleMember -Function `
     Resolve-AvdAsBuiltFormats, `
     Resolve-AvdAsBuiltSections, `
     Test-AvdAsBuiltReparsePoint, `
+    Assert-NoReparseChain, `
     New-AvdAsBuiltPrivateDir, `
     Read-AvdAsBuiltJsonFile, `
     Read-AvdAsBuiltCsvFile, `
@@ -2478,7 +2823,9 @@ Export-ModuleMember -Function `
     Get-AsBuiltSecretFinding, `
     Test-AvdAsBuiltTextSecrets, `
     Test-AvdAsBuiltDocumentSecrets, `
+    Test-AvdAsBuiltSvgBytes, `
     Test-AvdAsBuiltSvg, `
+    Get-AvdAsBuiltVnetRole, `
     Expand-AvdRdpProperties, `
     New-AvdAsBuiltDocument, `
     ConvertTo-AvdAsBuiltMarkdown, `

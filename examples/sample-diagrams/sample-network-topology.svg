@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg width="920" height="404" viewBox="0 0 920 404" role="img" aria-label="Hub-Spoke and On-Premises Network Topology (PRIVATE — UNREDACTED)" xmlns="http://www.w3.org/2000/svg">
+  <title>Hub-Spoke and On-Premises Network Topology</title>
+  <desc>Offline avd-current-state diagram (PRIVATE — UNREDACTED) generated 2020-01-01T00:00:00Z</desc>
+  <defs>
+    <marker id="arrow-normal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M 0 1 L 7 4 L 0 7 z" fill="#4e5e62" />
+    </marker>
+    <marker id="arrow-broken" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M 0 1 L 7 4 L 0 7 z" fill="#b42323" />
+    </marker>
+    <marker id="arrow-remote" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M 0 1 L 7 4 L 0 7 z" fill="#b8c3c5" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="920" height="404" fill="#f5f7f7" />
+  <rect x="0" y="0" width="920" height="60" fill="#ffffff" />
+  <line x1="0" y1="60" x2="920" y2="60" stroke="#dae1e2" stroke-width="1" />
+  <text x="24" y="28" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#0f1c1e">Hub-Spoke and On-Premises Network Topology</text>
+  <text x="24" y="47" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">Nodes: 7 | Edges: 2</text>
+  <rect x="726" y="16" width="174" height="26" rx="13" fill="#fbe7e7" stroke="#b42323" stroke-width="1" />
+  <text x="813" y="33" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#b42323">PRIVATE — UNREDACTED</text>
+  <text x="36" y="84" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="700" fill="#4e5e62">1. On-Premises &amp; Hybrid</text>
+  <text x="312" y="84" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="700" fill="#4e5e62">2. Connectivity Hubs</text>
+  <text x="588" y="84" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="700" fill="#4e5e62">3. Spoke VNets &amp; Subnets</text>
+  <rect x="312" y="98" width="244" height="212" rx="8" fill="#e1f2ef" stroke="#0b7a6e" stroke-width="1.5" />
+  <text x="322" y="118" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" font-weight="700" fill="#0f1c1e">vnet-contoso-hub [Hub | /16 | DDoS]</text>
+  <rect x="588" y="98" width="244" height="212" rx="8" fill="#ffffff" stroke="#b8c3c5" stroke-width="1.5" />
+  <text x="598" y="118" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" font-weight="700" fill="#0f1c1e">vnet-contoso-avd [Spoke | /16]</text>
+  <line x1="542" y1="155" x2="602" y2="155" stroke="#4e5e62" stroke-width="1.5" marker-end="url(#arrow-normal)" />
+  <text x="572" y="151" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" text-anchor="middle" fill="#4e5e62">Reciprocal (UseRemoteGw m...</text>
+  <line x1="266" y1="125" x2="326" y2="155" stroke="#4e5e62" stroke-width="1.5" marker-end="url(#arrow-normal)" />
+  <text x="296" y="136" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" text-anchor="middle" fill="#4e5e62">IPsec (Connected)</text>
+  <g transform="translate(50,98)">
+    <rect x="0" y="0" width="216" height="54" rx="6" fill="#ffffff" stroke="#b8c3c5" stroke-width="1.2" />
+    <g transform="translate(8,14)"><path d="M3 8H13M9.5 4.5L13 8L9.5 11.5M6.5 4.5L3 8L6.5 11.5" fill="none" stroke="#0b7a6e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text x="30" y="21" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#0f1c1e">lgw-contoso-hq</text>
+    <text x="30" y="37" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">192.168.0.0/16</text>
+  </g>
+  <g transform="translate(326,132)">
+    <rect x="0" y="0" width="216" height="46" rx="6" fill="#e1f2ef" stroke="#0b7a6e" stroke-width="1.2" />
+    <g transform="translate(8,14)"><circle cx="8" cy="8" r="2.5" fill="none" stroke="#0b7a6e" stroke-width="1.5"/><path d="M8 1.5V5.5M8 10.5V14.5M1.5 8H5.5M10.5 8H14.5" fill="none" stroke="#0b7a6e" stroke-width="1.5" stroke-linecap="round"/></g>
+    <text x="30" y="21" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#0f1c1e">vnet-contoso-hub</text>
+    <text x="30" y="37" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">Hub | /16 | DDoS</text>
+  </g>
+  <g transform="translate(326,188)">
+    <rect x="0" y="0" width="216" height="46" rx="6" fill="#ffffff" stroke="#b8c3c5" stroke-width="1.2" />
+    <g transform="translate(8,14)"><rect x="2" y="2.5" width="12" height="11" rx="1" fill="none" stroke="#0b7a6e" stroke-width="1.5" stroke-dasharray="2.5 1.5"/><line x1="5" y1="8" x2="11" y2="8" stroke="#0b7a6e" stroke-width="1.5" stroke-linecap="round"/></g>
+    <text x="30" y="21" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#0f1c1e">AzureFirewallSubnet</text>
+    <text x="30" y="37" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">/26</text>
+  </g>
+  <g transform="translate(326,244)">
+    <rect x="0" y="0" width="216" height="46" rx="6" fill="#ffffff" stroke="#b8c3c5" stroke-width="1.2" />
+    <g transform="translate(8,14)"><rect x="2" y="2.5" width="12" height="11" rx="1" fill="none" stroke="#0b7a6e" stroke-width="1.5" stroke-dasharray="2.5 1.5"/><line x1="5" y1="8" x2="11" y2="8" stroke="#0b7a6e" stroke-width="1.5" stroke-linecap="round"/></g>
+    <text x="30" y="21" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#0f1c1e">GatewaySubnet</text>
+    <text x="30" y="37" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">/27</text>
+  </g>
+  <g transform="translate(602,132)">
+    <rect x="0" y="0" width="216" height="46" rx="6" fill="#ffffff" stroke="#b8c3c5" stroke-width="1.2" />
+    <g transform="translate(8,14)"><rect x="2" y="4" width="12" height="8" rx="1.5" fill="none" stroke="#0b7a6e" stroke-width="1.5"/><circle cx="5.5" cy="8" r="1.2" fill="#0b7a6e"/><circle cx="10.5" cy="8" r="1.2" fill="#0b7a6e"/></g>
+    <text x="30" y="21" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#0f1c1e">vnet-contoso-avd</text>
+    <text x="30" y="37" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">Spoke | /16</text>
+  </g>
+  <g transform="translate(602,188)">
+    <rect x="0" y="0" width="216" height="46" rx="6" fill="#ffffff" stroke="#b8c3c5" stroke-width="1.2" />
+    <g transform="translate(8,14)"><rect x="2" y="2.5" width="12" height="11" rx="1" fill="none" stroke="#0b7a6e" stroke-width="1.5" stroke-dasharray="2.5 1.5"/><line x1="5" y1="8" x2="11" y2="8" stroke="#0b7a6e" stroke-width="1.5" stroke-linecap="round"/></g>
+    <text x="30" y="21" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#0f1c1e">snet-avd-hosts</text>
+    <text x="30" y="37" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">/24 [NSG] [UDR-&gt;FW] AVD: hp-...</text>
+  </g>
+  <g transform="translate(602,244)">
+    <rect x="0" y="0" width="216" height="46" rx="6" fill="#ffffff" stroke="#b8c3c5" stroke-width="1.2" />
+    <g transform="translate(8,14)"><rect x="2" y="2.5" width="12" height="11" rx="1" fill="none" stroke="#0b7a6e" stroke-width="1.5" stroke-dasharray="2.5 1.5"/><line x1="5" y1="8" x2="11" y2="8" stroke="#0b7a6e" stroke-width="1.5" stroke-linecap="round"/></g>
+    <text x="30" y="21" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#0f1c1e">snet-private-endpoints</text>
+    <text x="30" y="37" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">/24 [PE]</text>
+  </g>
+  <rect x="0" y="340" width="920" height="64" fill="#ffffff" />
+  <line x1="0" y1="340" x2="920" y2="340" stroke="#dae1e2" stroke-width="1" />
+  <rect x="24" y="352" width="12" height="12" rx="2" fill="#e1f2ef" stroke="#0b7a6e" stroke-width="1.2" />
+  <text x="42" y="362" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#0f1c1e">Hub</text>
+  <rect x="104" y="352" width="12" height="12" rx="2" fill="#edf1f1" stroke="#b8c3c5" stroke-width="1.2" />
+  <text x="122" y="362" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#0f1c1e">Spoke</text>
+  <rect x="196" y="352" width="12" height="12" rx="2" fill="#e4edfb" stroke="#1d4785" stroke-width="1.2" />
+  <text x="214" y="362" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#0f1c1e">AVD</text>
+  <rect x="276" y="352" width="12" height="12" rx="2" fill="#fbe7e7" stroke="#b42323" stroke-width="1.2" />
+  <text x="294" y="362" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#0f1c1e">MissingReciprocal / NonConnected (dashed)</text>
+  <text x="24" y="386" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="11" fill="#4e5e62">Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft. | Generated (UTC): 2020-01-01T00:00:00Z</text>
+</svg>

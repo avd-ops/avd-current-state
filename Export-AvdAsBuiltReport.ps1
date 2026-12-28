@@ -66,7 +66,18 @@
 
 .PARAMETER DiagramSvgPath
     Optional path to an operator-supplied static .svg diagram (max 5 MiB) validated against
-    a strict namespace/element/attribute allowlist and embedded in as-built.html only.
+    a strict namespace/element/attribute allowlist and embedded in both as-built.html and
+    as-built.docx (using DrawingML asvg:svgBlip with a fallback PNG).
+
+.PARAMETER DiagramPngPath
+    Optional path to a raster .png fallback image (max 5 MiB, <= 4096x4096, clean chunk
+    allowlist) paired with -DiagramSvgPath for older Word or LibreOffice viewers. Invalid
+    without -DiagramSvgPath.
+
+.PARAMETER NoDiagram
+    Disables automatic multi-view diagram generation and the companion diagrams/ directory
+    when the topology section is rendered. Mutually exclusive with -DiagramSvgPath and
+    -DiagramPngPath.
 
 .PARAMETER MaxRows
     Per-table row cap (10-10000, default: 250). Executive caps at min(50, MaxRows);
@@ -120,6 +131,8 @@ param(
     [string]$ValidationPath = '',
     [string]$LocalPath = '',
     [string]$DiagramSvgPath = '',
+    [string]$DiagramPngPath = '',
+    [switch]$NoDiagram,
 
     [ValidateRange(10, 10000)]
     [int]$MaxRows = 250,
@@ -133,8 +146,9 @@ $ErrorActionPreference = 'Stop'
 
 $script:ScriptRoot = $PSScriptRoot
 Import-Module (Join-Path $script:ScriptRoot 'lib/AvdReport.psm1') -Force -ErrorAction Stop
-Import-Module (Join-Path $script:ScriptRoot 'lib/AvdDocx.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $script:ScriptRoot 'lib/AvdAsBuilt.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $script:ScriptRoot 'lib/AvdDocx.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $script:ScriptRoot 'lib/AvdDiagram.psm1') -Force -ErrorAction Stop
 
 $resolvedPkg = (Resolve-Path -LiteralPath $PackagePath -ErrorAction Stop).ProviderPath
 $isZip = (Test-Path -LiteralPath $resolvedPkg -PathType Leaf) -and $resolvedPkg.EndsWith('.zip', [System.StringComparison]::OrdinalIgnoreCase)
@@ -169,6 +183,18 @@ $activeSections = @(Resolve-AvdAsBuiltSections -Sections $Sections)
 $maxRowsExplicit = $PSBoundParameters.ContainsKey('MaxRows')
 $maxFormatBytes = [long](50 * 1048576)
 
+$hasSvgPath = -not [string]::IsNullOrWhiteSpace($DiagramSvgPath)
+$hasPngPath = -not [string]::IsNullOrWhiteSpace($DiagramPngPath)
+if ($NoDiagram -and ($hasSvgPath -or $hasPngPath)) {
+    throw '-NoDiagram cannot be combined with -DiagramSvgPath or -DiagramPngPath.'
+}
+if ($hasPngPath -and -not $hasSvgPath) {
+    throw '-DiagramPngPath requires -DiagramSvgPath.'
+}
+if (($hasSvgPath -or $hasPngPath) -and ($activeSections -notcontains 'topology')) {
+    throw '-DiagramSvgPath and -DiagramPngPath require the topology section to be included in -Sections.'
+}
+
 $tempExtractDir = ''
 $stagingDir = ''
 $logPath = ''
@@ -196,12 +222,59 @@ try {
     }
     $packageRoot = Resolve-AvdAsBuiltPackageRoot -Path $workRoot
 
-    # Optional SVG strict allowlist validation + Layer-3 raw secret scan
+    # Optional SVG + PNG override validation OR automatic multi-view diagram generation
     $svgInfo = $null
-    if ($DiagramSvgPath) {
+    $diagramPngBytes = $null
+    $diagramBundle = $null
+    if ($hasSvgPath) {
         $svgInfo = Test-AvdAsBuiltSvg -Path $DiagramSvgPath
         if ($logPath) {
             Write-AvdAsBuiltLogEntry -LogPath $logPath -EventCode 'SVG_OK' -Detail "bytes=$($svgInfo.Bytes)" -Deterministic:$Deterministic
+        }
+        if ($hasPngPath) {
+            if (-not (Test-Path -LiteralPath $DiagramPngPath -PathType Leaf)) {
+                throw "PNG fallback diagram file not found: $DiagramPngPath"
+            }
+            Assert-NoReparseChain -Path $DiagramPngPath
+            $pngSafe = ConvertTo-SafeLongPath -Path $DiagramPngPath
+            $pngFi = New-Object System.IO.FileInfo ($pngSafe)
+            if ($pngFi.Length -eq 0) {
+                throw 'PNG fallback diagram file is empty.'
+            }
+            if ($pngFi.Length -gt [long](5 * 1048576)) {
+                throw "PNG fallback diagram exceeds 5 MiB limit ($($pngFi.Length) bytes)."
+            }
+            $diagramPngBytes = [System.IO.File]::ReadAllBytes($pngSafe)
+            $pngCheck = Test-AvdDocxPng -Bytes $diagramPngBytes
+            if (-not $pngCheck.Valid) {
+                throw "Invalid PNG fallback diagram '$DiagramPngPath': $($pngCheck.Errors -join '; ')"
+            }
+            if ($logPath) {
+                Write-AvdAsBuiltLogEntry -LogPath $logPath -EventCode 'PNG_OK' -Detail "bytes=$($diagramPngBytes.Length) width=$($pngCheck.Width) height=$($pngCheck.Height)" -Deterministic:$Deterministic
+            }
+        }
+    } elseif (($activeSections -contains 'topology') -and (-not $NoDiagram)) {
+        if ($env:ACC_CLOUD -or $env:CLOUDSHELL_HOST) {
+            Write-Information -MessageData 'Azure Cloud Shell detected: ~/clouddrive persists unredacted reports and diagrams/ on billed Azure Files storage. Pass -NoDiagram to omit diagrams/ or remove outputs after review.' -InformationAction Continue
+        }
+        $diagramStageDir = Join-Path $stagingDir 'diagrams'
+        try {
+            $diagramBundle = Export-AvdDiagramBundle `
+                -PackageRoot $packageRoot `
+                -OutputPath $diagramStageDir `
+                -Mode 'Unredacted' `
+                -Deterministic:$Deterministic `
+                -StageOnly `
+                -RepoRoot $script:ScriptRoot
+        } catch {
+            $errDetail = $_.Exception.Message
+            if ($errDetail -match '(?i)secret|redaction|rejected') {
+                throw "Fail-closed secret scan rejected auto-generated diagrams ($errDetail). Re-run with -NoDiagram to omit diagrams."
+            }
+            throw "Auto-generated diagram generation failed ($errDetail). Re-run with -NoDiagram to omit diagrams."
+        }
+        if ($logPath) {
+            Write-AvdAsBuiltLogEntry -LogPath $logPath -EventCode 'DIAGRAM_OK' -Detail "views=$(@($diagramBundle.Views).Count) files=$(@($diagramBundle.Files).Count) bytes=$($diagramBundle.TotalBytes)" -Deterministic:$Deterministic
         }
     }
 
@@ -220,6 +293,8 @@ try {
         -ValidationPath $ValidationPath `
         -LocalPath $LocalPath `
         -SvgInfo $svgInfo `
+        -DiagramBundle $diagramBundle `
+        -DiagramPngBytes $diagramPngBytes `
         -Deterministic:$Deterministic
 
     # Layer-1 fail-closed secret scan over raw unformatted model strings
@@ -254,25 +329,60 @@ try {
         }
     }
 
-    # Render & scan HTML (exempt ONLY exact pinned MarkUri + WOFF2 asset URIs)
+    # Render & scan HTML (exempt ONLY exact pinned MarkUri + WOFF2 asset URIs + validated SVG data URIs)
     if ($formats -contains 'Html') {
         $asset = Get-AvdcsReportAsset -Root $script:ScriptRoot
         if ($null -eq $asset) {
             throw "Required HTML design system assets not found under '$($script:ScriptRoot)'."
         }
         $extraCss = Get-AvdcsAsBuiltCss -Root $script:ScriptRoot
+
+        # Pre-check remaining 50 MiB HTML headroom before Base64-embedding SVGs
+        $svgEmbedBytes = [long]0
+        if ($null -ne $diagramBundle) {
+            foreach ($dv in @($diagramBundle.Views)) {
+                if ($dv.DataUri) { $svgEmbedBytes += $utf8NoBom.GetByteCount([string]$dv.DataUri) }
+            }
+        } elseif ($null -ne $svgInfo -and $svgInfo.DataUri) {
+            $svgEmbedBytes += $utf8NoBom.GetByteCount([string]$svgInfo.DataUri)
+        }
+        if ($svgEmbedBytes -gt 0) {
+            $assetBytes = [long]($utf8NoBom.GetByteCount([string]$asset.Css) + $utf8NoBom.GetByteCount([string]$extraCss) + $utf8NoBom.GetByteCount([string]$asset.MarkUri))
+            $modelTextBytes = [long]0
+            foreach ($sec in @($doc.sections)) {
+                foreach ($blk in @($sec.blocks)) {
+                    foreach ($row in @(Get-AvdAsBuiltProp $blk 'rows' @())) {
+                        foreach ($cell in @($row)) {
+                            if ($null -ne $cell) { $modelTextBytes += ("$cell").Length }
+                        }
+                    }
+                }
+            }
+            $remainingHeadroom = $maxFormatBytes - $assetBytes - $modelTextBytes
+            if ($svgEmbedBytes -gt $remainingHeadroom) {
+                throw "Embedded SVG diagrams ($svgEmbedBytes bytes) exceed remaining 50 MiB HTML headroom ($remainingHeadroom bytes). Re-run with -NoDiagram, a narrower -DetailLevel, or a smaller -MaxRows."
+            }
+        }
+
         $htmlText = ConvertTo-AvdAsBuiltHtml -Document $doc -Asset $asset -ExtraCss $extraCss
         $htmlBytes = $utf8NoBom.GetBytes($htmlText)
         if ($htmlBytes.Length -gt $maxFormatBytes) {
-            throw "as-built.html exceeded 50 MiB ceiling ($($htmlBytes.Length) bytes). Narrow -Sections, -DetailLevel, or -MaxRows."
+            throw "as-built.html exceeded 50 MiB ceiling ($($htmlBytes.Length) bytes). Re-run with -NoDiagram, a narrower -DetailLevel, or a smaller -MaxRows."
         }
         $exempt = New-Object 'System.Collections.Generic.List[string]'
         $exempt.Add($asset.MarkUri)
         foreach ($fm in [regex]::Matches($asset.Css, 'data:font/woff2;base64,[A-Za-z0-9+/=]+')) {
             $exempt.Add($fm.Value)
         }
-        if ($null -ne $svgInfo -and $svgInfo.DataUri) {
-            # Raw SVG already passed Layer-3 secret scan before Base64 encoding
+        if ($null -ne $diagramBundle) {
+            foreach ($dv in @($diagramBundle.Views)) {
+                if ($dv.DataUri) {
+                    # Auto-generated SVGs already passed Test-AvdAsBuiltSvgBytes XML-decoded secret scan
+                    $exempt.Add([string]$dv.DataUri)
+                }
+            }
+        } elseif ($null -ne $svgInfo -and $svgInfo.DataUri) {
+            # Raw SVG already passed XML-decoded secret scan before Base64 encoding
             $exempt.Add($svgInfo.DataUri)
         }
         $htmlHits = @(Test-AvdAsBuiltTextSecrets -Text $htmlText -ExemptLiterals $exempt.ToArray() -DecodeHtml)
@@ -319,13 +429,16 @@ try {
     }
 
     # Same-volume recoverable best-effort publication (all staged artifacts passed pre-publication gate)
-    Publish-AvdAsBuiltStagedFiles -StagingDir $stagingDir -DestinationDir $resolvedOut -FileNames $stagedFiles.ToArray()
+    $publishDirNames = if ($null -ne $diagramBundle) { @('diagrams') } else { @() }
+    $diagramRelFiles = if ($null -ne $diagramBundle) { @($diagramBundle.Files | ForEach-Object { "diagrams/$_" }) } else { @() }
+    Publish-AvdAsBuiltStagedFiles -StagingDir $stagingDir -DestinationDir $resolvedOut -FileNames $stagedFiles.ToArray() -DirectoryNames $publishDirNames
 
     Write-Output ([pscustomobject]@{
-        OutputPath = $resolvedOut
-        Files      = $stagedFiles.ToArray()
-        Tables     = $doc.stats.tablesRendered
-        Rows       = $doc.stats.rowsRendered
+        OutputPath   = $resolvedOut
+        Files        = $stagedFiles.ToArray()
+        DiagramFiles = $diagramRelFiles
+        Tables       = $doc.stats.tablesRendered
+        Rows         = $doc.stats.rowsRendered
     })
 } finally {
     if ($stagingDir -and (Test-Path -LiteralPath $stagingDir)) {

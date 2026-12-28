@@ -383,6 +383,7 @@ Describe 'Security negative tests (ZIP, SVG, Markdown/Mermaid)' {
       @{ Name = 'onload'; Content = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>' }
       @{ Name = 'ext-url'; Content = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://example.invalid/x)"/></svg>' }
       @{ Name = 'secret'; Content = '<svg xmlns="http://www.w3.org/2000/svg"><title>Password=SuperSecret123!</title></svg>' }
+      @{ Name = 'split-tspan-ws'; Content = '<svg xmlns="http://www.w3.org/2000/svg"><text>Bearer<tspan> </tspan>eyJhbGciOiJIUzI1NiJ9_abcdef12345</text></svg>' }
       @{ Name = 'deep'; Content = '<svg xmlns="http://www.w3.org/2000/svg">' + ('<g>' * 40) + ('</g>' * 40) + '</svg>' }
     )
     foreach ($c in $cases) {
@@ -390,6 +391,8 @@ Describe 'Security negative tests (ZIP, SVG, Markdown/Mermaid)' {
       [System.IO.File]::WriteAllText($sp, $c.Content, (New-Object System.Text.UTF8Encoding($false)))
       { Test-AvdAsBuiltSvg -Path $sp } | Should -Throw -Because $c.Name
     }
+    $splitWsBytes = [System.Text.Encoding]::UTF8.GetBytes('<svg xmlns="http://www.w3.org/2000/svg"><text>Bearer<tspan> </tspan>eyJhbGciOiJIUzI1NiJ9_abcdef12345</text></svg>')
+    { Test-AvdAsBuiltSvgBytes -Bytes $splitWsBytes -Name 'split-ws.svg' } | Should -Throw '*secret scan*'
     $okSvg = Join-Path $TestDrive 'ok.svg'
     [System.IO.File]::WriteAllText($okSvg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><clipPath id="c1"><rect x="0" y="0" width="50" height="50"/></clipPath></defs><rect x="0" y="0" width="50" height="50" fill="#0b7a6e" clip-path="url(#c1)"/></svg>', (New-Object System.Text.UTF8Encoding($false)))
     (Test-AvdAsBuiltSvg -Path $okSvg).DataUri | Should -Match '^data:image/svg\+xml;base64,'
@@ -411,5 +414,202 @@ Describe 'Security negative tests (ZIP, SVG, Markdown/Mermaid)' {
     $out = & $exe -NoProfile -Command "Import-Module '$modPath' -Force; (Get-AvdcsDisclaimer).SummaryLong"
     $LASTEXITCODE | Should -Be 0
     ($out -join "`n").Trim() | Should -Be 'Read-only community tool. Use at your own risk. No warranty.'
+  }
+}
+
+Describe 'Phase 2 auto-diagram and DrawingML integration' {
+  It 'auto-generates multi-view diagrams by default and embeds inline DrawingML SVGs in as-built.docx' {
+    $pkg = New-SyntheticPackage -BaseDir (Join-Path $TestDrive 'p2-default')
+    $out = Join-Path $TestDrive 'p2-default-out'
+
+    $res = & $script:entry -PackagePath $pkg -OutputPath $out -Format All -Deterministic
+    $res.Files | Should -Contain 'as-built.html'
+    $res.Files | Should -Contain 'as-built.md'
+    $res.Files | Should -Contain 'as-built.docx'
+    $res.DiagramFiles | Should -Contain 'diagrams/avd-logical.svg'
+    $res.DiagramFiles | Should -Contain 'diagrams/network-topology.svg'
+    $res.DiagramFiles | Should -Contain 'diagrams/estate-diagrams.drawio'
+    $res.DiagramFiles | Should -Contain 'diagrams/diagram-report.json'
+
+    (Join-Path $out 'diagrams/avd-logical.svg') | Should -Exist
+    (Join-Path $out 'diagrams/network-topology.svg') | Should -Exist
+    (Join-Path $out 'diagrams/estate-diagrams.drawio') | Should -Exist
+    (Join-Path $out 'diagrams/diagram-report.json') | Should -Exist
+
+    $dx = Test-AvdDocxPackage -Path (Join-Path $out 'as-built.docx')
+    $dx.Valid | Should -BeTrue -Because ($dx.Errors -join '; ')
+
+    $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $out 'as-built.docx'))
+    try {
+      $names = @($zip.Entries | ForEach-Object { $_.FullName })
+      $names | Should -Contain 'word/media/diagram-1.png'
+      $names | Should -Contain 'word/media/diagram-1.svg'
+      $names | Should -Contain 'word/media/diagram-2.png'
+      $names | Should -Contain 'word/media/diagram-2.svg'
+    } finally {
+      $zip.Dispose()
+    }
+
+    $md = [System.IO.File]::ReadAllText((Join-Path $out 'as-built.md'))
+    $md | Should -Match 'diagrams/avd-logical\.svg'
+    $md | Should -Match 'diagrams/estate-diagrams\.drawio'
+    $md | Should -Not -Match 'omitted inline in \.docx v1'
+  }
+
+  It 'honors -NoDiagram opt-out without creating diagrams/' {
+    $pkg = New-SyntheticPackage -BaseDir (Join-Path $TestDrive 'p2-nodiag')
+    $out = Join-Path $TestDrive 'p2-nodiag-out'
+
+    $res = & $script:entry -PackagePath $pkg -OutputPath $out -Format All -NoDiagram -Deterministic
+    $res.DiagramFiles | Should -BeNullOrEmpty
+    Test-Path (Join-Path $out 'diagrams') | Should -BeFalse
+
+    $dx = Test-AvdDocxPackage -Path (Join-Path $out 'as-built.docx')
+    $dx.Valid | Should -BeTrue -Because ($dx.Errors -join '; ')
+    $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $out 'as-built.docx'))
+    try {
+      @($zip.Entries | Where-Object { $_.FullName -like 'word/media/*' }) | Should -BeNullOrEmpty
+    } finally {
+      $zip.Dispose()
+    }
+  }
+
+  It 'embeds custom -DiagramSvgPath and -DiagramPngPath inline in .docx and rejects invalid PNG or conflicting flags' {
+    $pkg = New-SyntheticPackage -BaseDir (Join-Path $TestDrive 'p2-override')
+    $out = Join-Path $TestDrive 'p2-override-out'
+    $svg = Join-Path $TestDrive 'custom.svg'
+    $svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect x="4" y="4" width="192" height="92" fill="#0b7a6e"/><text x="20" y="55" font-size="14" fill="#ffffff">Custom</text></svg>'
+    [System.IO.File]::WriteAllText($svg, $svgText, (New-Object System.Text.UTF8Encoding($false)))
+
+    $png = Join-Path $TestDrive 'custom.png'
+    $pngBytes = New-AvdDocxFallbackPng -Title 'CUSTOM FALLBACK' -WidthPx 320 -HeightPx 120
+    [System.IO.File]::WriteAllBytes($png, $pngBytes)
+
+    $res = & $script:entry -PackagePath $pkg -OutputPath $out -Format All -DiagramSvgPath $svg -DiagramPngPath $png -Deterministic
+    $res.DiagramFiles | Should -BeNullOrEmpty
+    Test-Path (Join-Path $out 'diagrams') | Should -BeFalse
+
+    $md = [System.IO.File]::ReadAllText((Join-Path $out 'as-built.md'))
+    $md | Should -Not -Match 'omitted inline in \.docx v1'
+
+    $dx = Test-AvdDocxPackage -Path (Join-Path $out 'as-built.docx')
+    $dx.Valid | Should -BeTrue -Because ($dx.Errors -join '; ')
+    $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $out 'as-built.docx'))
+    try {
+      $pe = $zip.GetEntry('word/media/diagram-1.png')
+      $pe | Should -Not -BeNullOrEmpty
+      $ms = New-Object System.IO.MemoryStream
+      $s = $pe.Open()
+      try { $s.CopyTo($ms) } finally { $s.Dispose() }
+      [System.BitConverter]::ToString($ms.ToArray()) | Should -Be ([System.BitConverter]::ToString($pngBytes))
+      $ms.Dispose()
+    } finally {
+      $zip.Dispose()
+    }
+
+    $badPng = Join-Path $TestDrive 'bad.png'
+    [System.IO.File]::WriteAllBytes($badPng, [byte[]]@(1, 2, 3, 4, 5, 6, 7, 8))
+    { & $script:entry -PackagePath $pkg -OutputPath (Join-Path $TestDrive 'p2-badpng') -DiagramSvgPath $svg -DiagramPngPath $badPng } | Should -Throw '*Invalid PNG*'
+
+    { & $script:entry -PackagePath $pkg -OutputPath (Join-Path $TestDrive 'p2-x1') -NoDiagram -DiagramSvgPath $svg } | Should -Throw '*cannot be combined*'
+    { & $script:entry -PackagePath $pkg -OutputPath (Join-Path $TestDrive 'p2-x2') -NoDiagram -DiagramPngPath $png } | Should -Throw '*cannot be combined*'
+    { & $script:entry -PackagePath $pkg -OutputPath (Join-Path $TestDrive 'p2-x3') -DiagramPngPath $png } | Should -Throw '*requires -DiagramSvgPath*'
+    { & $script:entry -PackagePath $pkg -OutputPath (Join-Path $TestDrive 'p2-x4') -Sections @('executive', 'avd') -DiagramSvgPath $svg } | Should -Throw '*require the topology section*'
+  }
+
+  It 'preserves previously published diagrams/ on staging rollback and prunes stale views on replacement' {
+    $pkg2Sub = New-SyntheticPackage -BaseDir (Join-Path $TestDrive 'p2-2sub')
+    $sub2Res = Join-Path $pkg2Sub 'contoso-sub-2/rebuild/resources'
+    Write-JsonUtf8 -Path (Join-Path $sub2Res 'microsoft.network-virtualnetworks.json') -Data @(
+      @{ id = '/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/rg-2/providers/Microsoft.Network/virtualNetworks/vnet-2'; name = 'vnet-2'; properties = @{ addressSpace = @{ addressPrefixes = @('10.2.0.0/16') }; subnets = @(@{ name = 'snet-2'; properties = @{ addressPrefix = '10.2.1.0/24' } }) } }
+    )
+
+    $out = Join-Path $TestDrive 'p2-rb-out'
+    $null = & $script:entry -PackagePath $pkg2Sub -OutputPath $out -Format Html,Markdown -Deterministic
+    (Join-Path $out 'diagrams/estate-hierarchy.svg') | Should -Exist
+    $origSvg = [System.IO.File]::ReadAllText((Join-Path $out 'diagrams/avd-logical.svg'))
+
+    # Late secret failure must preserve prior as-built.* AND diagrams/
+    { & $script:entry -PackagePath $pkg2Sub -OutputPath $out -Format Html,Markdown -CompanyName 'Password=VerySecretPass123!' } | Should -Throw '*secret scan*'
+    [System.IO.File]::ReadAllText((Join-Path $out 'diagrams/avd-logical.svg')) | Should -Be $origSvg
+    (Join-Path $out 'diagrams/estate-hierarchy.svg') | Should -Exist
+
+    # Replacing with a 1-sub package prunes stale estate-hierarchy.* views cleanly
+    $pkg1Sub = New-SyntheticPackage -BaseDir (Join-Path $TestDrive 'p2-1sub')
+    $null = & $script:entry -PackagePath $pkg1Sub -OutputPath $out -Format Html,Markdown -Deterministic
+    (Join-Path $out 'diagrams/avd-logical.svg') | Should -Exist
+    Test-Path (Join-Path $out 'diagrams/estate-hierarchy.svg') | Should -BeFalse
+    Test-Path (Join-Path $out 'diagrams/estate-hierarchy.mmd') | Should -BeFalse
+  }
+
+  It 'excludes diagrams and .diagram-staging-* directories from package discovery and Get-DirectoryMetric' {
+    $pkg = New-SyntheticPackage -BaseDir (Join-Path $TestDrive 'p2-excl')
+    $diagDir = Join-Path $pkg 'diagrams'
+    $stgDir = Join-Path $pkg '.diagram-staging-123456'
+    Write-JsonUtf8 -Path (Join-Path $diagDir 'virtual-networks.json') -Data @(@{ name = 'SHOULD_NEVER_APPEAR_DIAG_VNET' })
+    Write-JsonUtf8 -Path (Join-Path $stgDir 'avd-host-pools.json') -Data @(@{ name = 'SHOULD_NEVER_APPEAR_STG_HP' })
+
+    $resolved = Resolve-AvdAsBuiltPackageRoot -Path $pkg
+    $resolved | Should -Be ([System.IO.Path]::GetFullPath($pkg))
+    $doc = New-AvdAsBuiltDocument -PackageRoot $pkg -Sections @('avd', 'networking') -Deterministic
+    $md = ConvertTo-AvdAsBuiltMarkdown -Document $doc
+    $md | Should -Not -Match 'SHOULD_NEVER_APPEAR_DIAG_VNET'
+    $md | Should -Not -Match 'SHOULD_NEVER_APPEAR_STG_HP'
+  }
+
+  It 'classifies AzureFirewall and VirtualNetworkGateway VNets as Hubs consistently across Section 5 and Get-AvdAsBuiltVnetRole' {
+    $pkg = Join-Path $TestDrive 'p2-hub-parity'
+    $res = Join-Path $pkg 'sub-fw/rebuild/resources'
+    $vnId = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-fw-only'
+    $sbId = "$vnId/subnets/snet-nva"
+    $vnObj = [pscustomobject]@{
+      id         = $vnId
+      name       = 'vnet-fw-only'
+      properties = [pscustomobject]@{
+        addressSpace = [pscustomobject]@{ addressPrefixes = @('10.30.0.0/16') }
+        subnets      = @([pscustomobject]@{ id = $sbId; name = 'snet-nva'; properties = [pscustomobject]@{ addressPrefix = '10.30.1.0/24' } })
+      }
+    }
+    $fwObj = [pscustomobject]@{
+      id         = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-net/providers/Microsoft.Network/azureFirewalls/afw-1'
+      name       = 'afw-1'
+      properties = [pscustomobject]@{ ipConfigurations = @([pscustomobject]@{ properties = [pscustomobject]@{ subnet = [pscustomobject]@{ id = $sbId } } }) }
+    }
+    Write-JsonUtf8 -Path (Join-Path $res 'microsoft.network-virtualnetworks.json') -Data @($vnObj)
+    Write-JsonUtf8 -Path (Join-Path $res 'microsoft.network-azurefirewalls.json') -Data @($fwObj)
+
+    $role = Get-AvdAsBuiltVnetRole -Vnet $vnObj -AzureFirewalls @($fwObj)
+    $role.Role | Should -Be 'Hub'
+    $role.Evidence | Should -Contain 'AzureFirewall'
+
+    $doc = New-AvdAsBuiltDocument -PackageRoot $pkg -Sections @('networking') -Deterministic
+    $netSec = @($doc.sections | Where-Object id -eq 'networking')[0]
+    $vnetTbl = @($netSec.blocks | Where-Object title -eq 'Virtual Networks')[0]
+    $vnetTbl.rows[0][6] | Should -Match 'Inferred hub \(AzureFirewall\)'
+  }
+
+  It 'enforces 50 MiB HTML headroom pre-check when Html is in -Format while allowing Markdown-only runs' {
+    $pkg = Join-Path $TestDrive 'p2-headroom'
+    $res = Join-Path $pkg 'sub-big/rebuild/resources'
+    [void][System.IO.Directory]::CreateDirectory($res)
+
+    # Build ~48.4 MiB of table content across 1,480 rows (8 allowlisted columns x ~4 KB each = ~32.7 KB/row)
+    $pad = ('x y ' * 1020)
+    $rowObj = "{`"name`":`"hp-$pad`",`"location`":`"us-$pad`",`"properties`":{`"hostPoolType`":`"Pooled-$pad`",`"loadBalancerType`":`"BreadthFirst-$pad`",`"maxSessionLimit`":`"12-$pad`",`"validationEnvironment`":`"false-$pad`",`"startVMOnConnect`":`"true-$pad`",`"publicNetworkAccess`":`"Disabled-$pad`"}}"
+    $jsonPayload = '[' + ([string]::Join(',', [System.Linq.Enumerable]::Repeat($rowObj, 1480))) + ']'
+    [System.IO.File]::WriteAllText((Join-Path $res 'microsoft.desktopvirtualization-hostpools.json'), $jsonPayload, (New-Object System.Text.UTF8Encoding($false)))
+
+    # Build ~4.25 MiB valid SVG (~5.67 MiB Base64 DataUri -> exceeds remaining ~3.9 MiB HTML headroom)
+    $bigSvg = Join-Path $TestDrive 'big.svg'
+    $bigPathD = 'M1 1 L9 9 ' * 425000
+    $bigSvgContent = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><path d="' + $bigPathD + '" fill="none" stroke="#0b7a6e"/></svg>'
+    [System.IO.File]::WriteAllText($bigSvg, $bigSvgContent, (New-Object System.Text.UTF8Encoding($false)))
+
+    { & $script:entry -PackagePath $pkg -OutputPath (Join-Path $TestDrive 'p2-hr-html') -Format Html -Sections @('avd', 'topology') -MaxRows 2000 -DiagramSvgPath $bigSvg } |
+      Should -Throw '*50 MiB HTML headroom*'
+
+    # Markdown-only run does NOT run the HTML headroom check and succeeds
+    $mdRes = & $script:entry -PackagePath $pkg -OutputPath (Join-Path $TestDrive 'p2-hr-md') -Format Markdown -Sections @('avd', 'topology') -MaxRows 2000 -DiagramSvgPath $bigSvg
+    $mdRes.Files | Should -Contain 'as-built.md'
   }
 }

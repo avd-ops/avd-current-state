@@ -25,6 +25,7 @@ Describe 'PowerShell AST read-only guard' {
       'Compare-AvdAssessment.ps1',
       'Export-AvdAsBuiltReport.ps1',
       'Export-AvdBenchmarkEvidence.ps1',
+      'Export-AvdDiagram.ps1',
       'Export-AvdInsightsUsage.ps1',
       'Test-AvdPlantedDrift.ps1'
     )
@@ -125,11 +126,14 @@ Describe 'PowerShell AST read-only guard' {
 }
 
 Describe 'Offline execution and no-network AST guards on As-Built files' {
-  It 'bans dynamic execution, process spawning, and network APIs across Export-AvdAsBuiltReport.ps1, lib/AvdAsBuilt.psm1, and lib/AvdDocx.psm1' {
+  It 'bans dynamic execution, process spawning, and network APIs across Export-AvdAsBuiltReport.ps1, Export-AvdDiagram.ps1, lib/AvdAsBuilt.psm1, lib/AvdDiagram.psm1, lib/AvdDocx.psm1, and lib/AvdPseudonym.psm1' {
     $asBuiltFiles = @(
       (Join-Path $script:root 'Export-AvdAsBuiltReport.ps1'),
+      (Join-Path $script:root 'Export-AvdDiagram.ps1'),
       (Join-Path $script:root 'lib/AvdAsBuilt.psm1'),
-      (Join-Path $script:root 'lib/AvdDocx.psm1')
+      (Join-Path $script:root 'lib/AvdDiagram.psm1'),
+      (Join-Path $script:root 'lib/AvdDocx.psm1'),
+      (Join-Path $script:root 'lib/AvdPseudonym.psm1')
     )
     $bannedCmds = @('Invoke-Expression', 'iex', 'Start-Process', 'Start-BitsTransfer', 'Invoke-WebRequest', 'Invoke-RestMethod', 'Invoke-AzRestMethod', 'iwr', 'curl', 'wget')
     foreach ($fp in $asBuiltFiles) {

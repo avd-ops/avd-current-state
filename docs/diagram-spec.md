@@ -1,8 +1,8 @@
-# Spec: a redacted estate diagram (Mermaid with icons)
+# Spec: Offline AVD Estate Architecture Diagrams
 
-Status: draft, 2026-10-20. Nothing is built. No Azure, no spend.
+Status: **Phase 2 implemented** (`feat/phase2-architecture-diagrams`). Offline multi-format diagram engine (`Export-AvdDiagram.ps1`, `lib/AvdDiagram.psm1`, `lib/AvdPseudonym.psm1`) and Word DrawingML `asvg:svgBlip` integration (`lib/AvdDocx.psm1`, `Export-AvdAsBuiltReport.ps1`). Zero live Azure calls, zero spend.
 
-This is an **opt-in, offline step** in avd-current-state that draws a shareable diagram of what is deployed, from the rows the collector already saved. It writes Mermaid with Azure-style icons. The collector, the validator and the facts snapshot (contract C11) never need it. [Azure Resource Inventory](https://github.com/microsoft/ARI) (ARI, MIT) is prior art and a parity checklist only. It is never the inventory or the diagram engine (avd-second-brain v1 review, decision D18, as the owner restated it on 2026-10-20).
+This is an **offline step** in `avd-current-state` that draws multi-view architecture diagrams of what is deployed from the rows the collector already saved. It writes **static SVG** (zero JavaScript), **editable Draw.io XML** (`.drawio`), **plain Mermaid** (`.mmd`), and a **7-state coverage report** (`diagram-report.json`). Standalone `Export-AvdDiagram.ps1` defaults to `-Mode Redacted` (safe-by-default for sharing); `Export-AvdAsBuiltReport.ps1` auto-generates private unredacted diagrams by default unless `-NoDiagram` is passed. The collector, the validator, and the facts snapshot (contract C11) never depend on the diagram engine. [Azure Resource Inventory](https://github.com/microsoft/ARI) (ARI, MIT) is prior art and a parity checklist only. It is never the inventory or the diagram engine (avd-second-brain v1 review, decision D18).
 
 ## 1. How we got here
 
@@ -43,11 +43,12 @@ ARI's Advisor cost page is not carried over, because it isn't topology.
 
 ## 2. Where it lives and how it is invoked
 
-- A new entry point, `avd_current_state_diagram.ps1`, with pure functions in `AvdCurrentStateDiagram.psm1` (`Get-` for functions that only build data) and the notice at the top of both.
-- **Windows PowerShell 5.1 and PowerShell 7.** It writes text only, so there is no reason to drop 5.1 the way the ARI route had to.
-- **Offline only.** It reads a collector package and the estate key, and makes no Azure call and no network call. There is no `-Collect` mode: if a package lacks rows (section 3), the step says which ones and asks for a collector run.
-- `-KeyPath` is the facts script's estate key, so `hp-`, `sub-` and `st-` match the C11 snapshot.
-- Nothing reads avd-second-brain or avd-swarm. The landing zone and current-state pair stays self-contained.
+- Standalone CLI entry point `Export-AvdDiagram.ps1` backed by `lib/AvdDiagram.psm1` and shared `lib/AvdPseudonym.psm1` (imported `-Global` by `avd_current_state_facts.ps1` so C11 pseudonyms match byte-for-byte).
+- Integrated by default into `Export-AvdAsBuiltReport.ps1` when `topology` is in `-Sections` (opt out with `-NoDiagram`, or override with `-DiagramSvgPath` and optional `-DiagramPngPath`).
+- **Windows PowerShell 5.1 and PowerShell 7+.** Pure PowerShell + built-in .NET XML, cryptography, and `DeflateStream` only; zero external PowerShell modules, zero native binaries, zero JavaScript.
+- **Offline only.** Reads a collector directory or `.zip` package (reusing `Expand-AvdAsBuiltArchive` safe extraction) and an optional estate key; makes zero Azure or network calls.
+- **`-Mode Redacted` (default) vs `-Mode Unredacted`:** Standalone `Export-AvdDiagram.ps1` defaults to `-Mode Redacted` (using `-KeyPath` to match C11 `facts.json` or an ephemeral 32-byte CSPRNG key in memory when `-KeyPath` is omitted; pairing `-KeyPath`/`-NewKey` with `-Mode Unredacted` fails closed).
+- Nothing reads `avd-second-brain` or `avd-swarm`. The landing zone and current-state pair stays self-contained.
 
 ## 3. What it reads
 
@@ -57,47 +58,26 @@ Files are `<subscription>/rebuild/resources/<type>.json`, one per Resource Graph
 
 ## 4. Redaction
 
-Runs on the rows before anything is drawn. Same HMAC as the facts script: `<kind>-<8 hex>` over `"<kind>|<lowercased resource ID>"` with the estate key. `Get-Pseudonym` moves into one shared file that both scripts load, with a test that both give the same pseudonym for the same ID.
+Runs on the canonical topology IR (`ConvertTo-AvdRedactedTopologyModel`) before anything is rendered in `-Mode Redacted`. Same HMAC as `avd_current_state_facts.ps1`: `<kind>-<8 hex>` over `"<kind>|<lowercased resource ID>"` with the estate key. `Get-AvdcsPseudonym` and `Resolve-AvdcsEstateKey` live in `lib/AvdPseudonym.psm1`, tested for byte-identical parity with C11 `facts.json`.
 
-- **Kinds:** existing `sub`, `hp`, `st`; new `mg`, `rg`, `vnet`, `snet`, `nic`, `vm`, `vmss`, `pe`, `peer`, `gw`, `conn`, `lgw`, `er`, `vwan`, `vhub`, `fw`, `lb`, `agw`, `nsg`, `rt`, `pip`, `aks`, `ag`, `ws`, `sh`, `sp` (scaling plan), and `res` for anything else.
-- **Kept as is (public Azure values):** region, VM size, image publisher, offer and SKU, OS type, peering state and flags, host pool type, app group type, and Azure's reserved subnet names (`GatewaySubnet`, `AzureFirewallSubnet`, `AzureFirewallManagementSubnet`, `AzureBastionSubnet`, `RouteServerSubnet`). The hub rule depends on them.
-- **Address prefixes become their length** (`10.1.0.0/16` becomes `/16`), following avd-assess's collection method, step 3 (no addresses in facts).
-- **Dropped:** tags, DNS server addresses, NIC and public IP addresses, descriptions and other free text, and any property not on the allowlist.
-- **Fails closed.** Before writing, scan every output for a GUID, an email address, a UNC path, an FQDN, a non-documentation IPv4 address, or any original name of four or more characters from the rows. On a hit, write nothing, and report the kind of hit and the node it was in, never the value.
-
-There is no unredacted mode. An operator who wants real names draws from the collector's own datasets in their private package.
+- **Kinds (37):** `est`, `mg`, `sub`, `rg`, `vnet`, `snet`, `nic`, `vm`, `vmss`, `pe`, `peer`, `gw`, `conn`, `lgw`, `er`, `vwan`, `vhub`, `fw`, `lb`, `agw`, `nsg`, `rt`, `pip`, `nat`, `bastion`, `dnsr`, `aks`, `hp`, `ag`, `ws`, `sh`, `sp`, `st`, `anf`, `kv`, `la`, `res`.
+- **Kept as is (public Azure values):** region, VM size, SKU/enum allowlist, peering state and flags, host pool type, app group type, and Azure's reserved subnet names (`GatewaySubnet`, `AzureFirewallSubnet`, `AzureFirewallManagementSubnet`, `AzureBastionSubnet`, `RouteServerSubnet`, `AzureNetAppFiles`, `ApplicationGatewaySubnet`). Hub classification (`Get-AvdAsBuiltVnetRole` in `lib/AvdAsBuilt.psm1`) checks hub subnets plus hosted `virtualnetworkgateways` / `azurefirewalls`.
+- **Address prefixes become their length** (`10.1.0.0/16` becomes `/16`), and custom DNS server IPs become `Custom DNS (N)`.
+- **Dropped:** tags, DNS server addresses, NIC and public IP addresses, IPv4/IPv6 addresses, UPNs/emails, GUIDs, FQDNs, local workstation paths, and any property outside the explicit per-object field allowlist.
+- **Fails closed.** `Test-AvdDiagramRedaction` scans every output (`.svg`, `.drawio`, `.mmd`, `diagram-report.json`, and optional `-Log`) over both raw text and XML-decoded concatenated text/attributes. In `Redacted` mode it rejects GUIDs, emails, UNC/workstation paths, non-allowlisted FQDNs, non-mask IPv4, IPv6, raw source names (across all 37 kinds, session hosts, tags, tenant IDs, and friendly names), and Layer-3 secret patterns (`Get-AsBuiltSecretFinding`). In `Unredacted` mode it runs Layer-3 secret scanning across raw and XML-decoded text/attributes and stamps `PRIVATE — UNREDACTED` in diagram headers.
 
 ## 5. Output
 
-Three files in `output/diagram/<timestamp>/` (git-ignored):
+Up to three architectural views (`avd-logical`, `network-topology`, and conditional `estate-hierarchy` when multiple subscriptions or `managementGroupAncestorsChain` data exist) written via destination-adjacent staging with recoverable `.bak` rollback and stale-view pruning:
 
 | File | What | Renders where |
 |---|---|---|
-| `estate.mmd` | A plain Mermaid flowchart: subgraphs for VNets and subnets, text nodes, classes for hub, spoke, broken and AVD. **No icon syntax.** | GitHub, any Mermaid viewer, and as a text diff |
-| `estate.icons.mmd` | The same graph with Mermaid icon shapes (`node@{ icon: "azure:hostpool", label: "...", pos: "b" }`, Mermaid 11.3 or later) | Only where an icon pack is registered |
-| `estate.html` | One self-contained page holding a pinned Mermaid build, the icon pack and the diagram, styled with avd-ops tokens for light and dark, with a "Save SVG" button | Any browser, offline (Cloud Shell can download it) |
+| `<view>.svg` | Self-contained static SVG using `avd-ops` light design tokens (`Get-AvdcsDesignToken`) and 19 MIT-native inline geometric glyphs (`Test-AvdAsBuiltSvgBytes`-compliant, zero JS/CSS `<style>`) | `as-built.html`, `as-built.docx` (DrawingML `asvg:svgBlip` + pure-PS PNG fallback), browsers |
+| `estate-diagrams.drawio` | Multi-tab uncompressed `<mxfile>` XML with Draw.io `img/lib/azure2/...` shape style references and `html=0` plain-text labels | Diagrams.net / Draw.io desktop & VS Code extension |
+| `<view>.mmd` | Plain GitHub-compatible Mermaid `flowchart` with strict label/ID sanitization and `Get-AvdcsMermaidTheme().Init` | GitHub Markdown, `as-built.md`, Azure DevOps Wiki |
+| `diagram-report.json` | Schema `avd-current-state-diagram-report/v1`: mode, `pseudonymKeySource`, views, overflow counts, 7-state dataset coverage, SHA-256 hashes, `readonly` notice | Tooling, audits, and CI verification |
 
-One writer builds the graph once and emits both texts, so the plain and icon versions can't drift. Node IDs come from pseudonyms and every list is sorted, so the same rows give the same bytes. Pester compares against golden files.
-
-### 5.1 Icons: what GitHub can show
-
-GitHub renders Mermaid with its own build, and a repository can't register an icon pack there. Icon packs are registered by page JavaScript (`mermaid.registerIconPacks`), which GitHub doesn't run. In the spike, an icon shape whose pack isn't registered rendered as a grey "?" box (Mermaid 11.4.1). Whether GitHub's build accepts the icon-shape syntax at all wasn't verified. So **icons show only where we render**: `estate.html`, an avd-ops page that vendors Mermaid and the pack, or an SVG saved from either. `estate.mmd` is the GitHub copy.
-
-### 5.2 Icons: which set
-
-Microsoft's terms for the [Azure architecture icons](https://learn.microsoft.com/azure/architecture/icons/) (set V24, page updated 2026-10-09) allow their use in architecture diagrams, training and documentation: "You can copy, distribute, and display the icons only for the permitted use unless granted explicit permission by Microsoft. Microsoft reserves all other rights." They also say not to crop, flip, rotate or distort them, to use them only for the Microsoft product they stand for, and to put the product name near each icon. That isn't an open license, so **the Azure SVGs are never committed to an MIT repo**: not here, not in avd-ops.
-
-- **Azure icons, operator-supplied.** `-AzureIconsPath` points at the zip the operator downloaded from that page, accepting the terms there. The step converts the needed SVGs into a local Mermaid icon pack in `output/`. The SVG markup is unchanged except that IDs inside each icon are prefixed, so gradients from different icons don't collide. A diagram drawn with them is an architecture diagram, which is the permitted use. Each icon node carries its label below it.
-- **Open icons by default.** Without `-AzureIconsPath`, the step uses a small subset of [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT) for network, subnet, server, desktop, apps, router and broken link. These can be vendored here and on avd-ops with their license.
-- avd-ops pages that show sample diagrams use the open set, unless the owner decides to host Azure icons on the site under Microsoft's documentation terms.
-
-The spike rendered all three on the fake estate: Azure icons, Tabler icons, and no pack ("?" boxes).
-
-### 5.3 Styling
-
-The page uses avd-ops tokens: hub `--accent-soft`/`--accent`, spoke `--sunken`/`--line-strong`, broken `--bad-soft`/`--bad` dashed, AVD `--s-design-bg`/`--s-design-fg`, light and dark. Two spike findings to fix in phase 1: a `class` on a subgraph didn't apply its fill in Mermaid 11.4.1 (use `style <subgraph> ...` lines instead), and the default theme's label backgrounds clash with the tokens (set `themeVariables`).
-
-The writer takes all of this from `Get-AvdcsMermaidTheme` (`lib/AvdReport.psm1`), which reads the tokens from the pinned `site/assets/avd-ops.css`, so a design system bump restyles the diagrams with no change here. It returns an init directive with colors and spacing only, for `estate.mmd` and `estate.icons.mmd`; the `mermaid.initialize()` config for `estate.html`, which adds the fonts (Source Sans 3 for labels, Schibsted Grotesk for container titles) and the shapes (8px corners on nodes like the design system's cards, 14px on containers); a `classDef` line per class (`resource`, `hub`, `spoke`, `avd`, `broken`); the same strings for subgraph `style` lines; and the dashed `linkStyle` for a broken link. Two findings from rendering it with Mermaid 11.4.1: the init directive turns quotes inside a value into a broken config, so fonts and CSS go only in the page config; and `estate.html` must load its fonts before it calls `mermaid.run()`, or labels are measured in a fallback font and cut off. Every result still carries a word (a broken peering is labeled, not only red).
+Operator-supplied Microsoft Azure V24 icon zip ingestion (`-AzureIconsPath`) and JS-bundled Mermaid HTML (`estate.html`) are deferred out of Phase 2 so offline HTML keeps strict zero-JS CSP (`default-src 'none'`) and zero copyrighted Microsoft icons are committed.
 
 ## 6. Checks
 
@@ -120,11 +100,9 @@ Nothing goes to microsoft/ARI now. The spoke-held broken peering and the private
 
 | Phase | What | Azure | Cost |
 |---|---|---|---|
-| 0 | This spec | None | $0 |
-| 1 | Writer, redaction, icon pack converter, `estate.html`, checks, Pester on the fake estate | None | $0 |
-| 2 | Collector scope additions for the parity types: done in #15 (`inventory:diagram`); DNS Private Resolver still to add | None | $0 |
-| 3 | Draw from a sandbox collector run. Needs a written cost estimate and the owner's go first | Read only, through the collector | Estimate first |
-| 4 | avd-ops page with a sample diagram (open icons) | None | $0 |
+| 0–2 | Spec, collector `inventory:diagram` scope, shared `AvdPseudonym.psm1`, `AvdDiagram.psm1` / `Export-AvdDiagram.ps1`, Word DrawingML `asvg:svgBlip` + PNG fallback, `Export-AvdAsBuiltReport.ps1` auto-diagrams, synthetic samples, offline Pester & PS 5.1 tests (**complete**) | None | $0 |
+| 3 | Draw from a sandbox collector run. Needs a written cost estimate and the owner's `go batch <id> $<total>` first | Read only, through the collector | Estimate first |
+| 4 | avd-ops page with a sample diagram (MIT-native glyphs / open icons) | None | $0 |
 
 ## 10. Open questions
 
