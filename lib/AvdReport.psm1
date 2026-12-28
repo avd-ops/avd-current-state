@@ -77,8 +77,14 @@ function ConvertTo-AvdcsHtmlText {
 }
 
 function ConvertTo-AvdcsEscaped {
-    param([string]$Text)
-    $Text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;')
+    param(
+        [AllowEmptyString()][AllowNull()][string]$Text,
+        [switch]$EscapeSingleQuote
+    )
+    if ($null -eq $Text) { return '' }
+    $escaped = $Text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;')
+    if ($EscapeSingleQuote) { $escaped = $escaped.Replace("'", '&#39;') }
+    return $escaped
 }
 
 function Split-AvdcsTableRow {
@@ -620,4 +626,80 @@ function Format-AvdcsProvenanceMarkdown {
     return $lines.ToArray()
 }
 
-Export-ModuleMember -Function Get-AvdcsReportAsset, ConvertTo-AvdcsReportHtml, ConvertTo-AvdcsStatusMarkdown, Format-AvdcsProvenanceMarkdown, Get-AvdcsDesignToken, Get-AvdcsMermaidTheme
+function Get-AvdcsAsBuiltCss {
+    <#
+    .SYNOPSIS
+        Reads the As-Built report stylesheet (lib/report/as-built.css) separately from report.css so
+        legacy HTML reports remain byte-identical. Returns empty string when missing.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)][string]$Root
+    )
+    $resolved = Resolve-Path -LiteralPath $Root -ErrorAction SilentlyContinue
+    if (-not $resolved) { return '' }
+    $cssPath = Join-Path $resolved.ProviderPath 'lib/report/as-built.css'
+    if (-not (Test-Path -LiteralPath $cssPath)) { return '' }
+    return [System.IO.File]::ReadAllText($cssPath, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function ConvertTo-AvdcsAsBuiltShellHtml {
+    <#
+    .SYNOPSIS
+        Wraps pre-escaped As-Built HTML body content and sticky TOC markup in the branded avd-ops
+        offline report shell with the strict zero-JS Content-Security-Policy meta tag.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)][string]$Title,
+        [Parameter(Mandatory = $true)][string]$Kind,
+        [Parameter(Mandatory = $true)][hashtable]$Asset,
+        [AllowEmptyString()][string]$TocHtml = '',
+        [Parameter(Mandatory = $true)][string]$BodyHtml,
+        [AllowEmptyString()][string]$ExtraCss = ''
+    )
+    $docTitle = (ConvertTo-AvdcsEscaped -Text $Title -EscapeSingleQuote) + ' | avd-current-state'
+    $kindEsc = ConvertTo-AvdcsEscaped -Text $Kind -EscapeSingleQuote
+    $css = if ($ExtraCss) { $Asset.Css + "`n" + $ExtraCss } else { $Asset.Css }
+    $versionEsc = ConvertTo-AvdcsEscaped -Text "$($Asset.Version)" -EscapeSingleQuote
+    $lines = @(
+        '<!doctype html>'
+        ('<!-- avd-current-state As-Built report in the avd-ops look (design system ' + $versionEsc + '). Personal project, not for production, as is; not affiliated with the author''s employer or Microsoft. -->')
+        '<html lang="en">'
+        '<head>'
+        '<meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<meta http-equiv="Content-Security-Policy" content="' + $script:Csp + '">'
+        '<meta name="color-scheme" content="light dark">'
+        "<title>$docTitle</title>"
+        '<link rel="icon" href="' + $Asset.MarkUri + '">'
+        '<style>'
+        $css
+        '</style>'
+        '</head>'
+        '<body class="shell report asbuilt">'
+        '<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="' + $Asset.MarkUri + '" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">Deploy quietly</span></span></a><span class="what">avd-current-state &middot; ' + $kindEsc + '</span></div></header>'
+        '<details class="notice"><summary><strong class="long">Personal project. Research and learning only. Not for production. No warranty.</strong><strong class="short">Research project, not for production.</strong><span class="more">Read the notice</span></summary>'
+        '<div class="full"><ul><li>Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.</li>'
+        '<li>This report is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.</li>'
+        '<li>Provided "as is", without warranty of any kind, under the MIT License. You use it at your own risk.</li>'
+        '<li>It holds unredacted details from your environment. Keep it in approved private storage only.</li></ul></div></details>'
+        '<div class="layout solo"><main id="main"><div class="col">'
+        '<div class="ab-layout">'
+        $TocHtml
+        '<div class="ab-body">'
+        $BodyHtml
+        '</div></div>'
+        '</div></main></div>'
+        '<footer class="foot"><div class="in"><p>Written by avd-current-state, part of the avd-ops family. The generator only reads local files; nothing in Azure was changed.</p>'
+        '<p>Every repo is open source, under MIT unless a folder says otherwise. Azure, Azure Virtual Desktop, Microsoft Entra, Intune and FSLogix are trademarks of Microsoft.</p>'
+        '<p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p></div></footer>'
+        '</body>'
+        '</html>'
+    )
+    $lines -join "`n"
+}
+
+Export-ModuleMember -Function Get-AvdcsReportAsset, Get-AvdcsAsBuiltCss, ConvertTo-AvdcsEscaped, ConvertTo-AvdcsReportHtml, ConvertTo-AvdcsAsBuiltShellHtml, ConvertTo-AvdcsStatusMarkdown, Format-AvdcsProvenanceMarkdown, Get-AvdcsDesignToken, Get-AvdcsMermaidTheme

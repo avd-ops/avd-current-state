@@ -346,5 +346,63 @@ Describe 'Committed synthetic sample reports (Phase 1.4)' {
       @($emails | Where-Object { $_ -notmatch '@contoso\.com$' }) | Should -BeNullOrEmpty
     }
   }
+
+  It 'ships offline strict-CSP HTML with provenance, private banner, and zero leaks in examples/sample-as-built.html' {
+    $path = Join-Path $script:root 'examples/sample-as-built.html'
+    $path | Should -Exist
+    $html = [System.IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding($false)))
+
+    $html | Should -Not -Match '<script'
+    $html | Should -Match ([regex]::Escape("content=""default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"""))
+    $html | Should -Not -Match '(src|url\()\s*=?\s*"?https?:'
+    $html | Should -Not -Match '<link rel="stylesheet"'
+    @([regex]::Matches($html, 'href="(https?://[^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) |
+      Should -Be @('https://avd-ops.dev/', 'https://prignano.ai/')
+
+    $html | Should -Match 'Report Provenance'
+    $html | Should -Match '<td>Generator Version</td><td>synthetic-sample</td>'
+    $html | Should -Match '<td>Generator PowerShell</td><td>7\.4\.6 \(Core\)</td>'
+    $html | Should -Match '<td>Generator Execution Host</td><td>CloudShell</td>'
+    $html | Should -Match 'Report Complete'
+    $html | Should -Match 'PRIVATE / UNREDACTED'
+    $html | Should -Match '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z'
+    $html | Should -Not -Match '(?i)C:\\Users\\|/home/'
+
+    $guids = @([regex]::Matches($html, '\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b') | ForEach-Object { $_.Value })
+    @($guids | Where-Object { $_ -notmatch '^00000000-0000-0000-0000-00000000000[0-9]$' }) | Should -BeNullOrEmpty
+
+    $emails = @([regex]::Matches($html, '\b[\w.+-]+@[\w-]+\.[\w.-]+\b') | ForEach-Object { $_.Value })
+    @($emails | Where-Object { $_ -notmatch '@contoso\.com$' }) | Should -BeNullOrEmpty
+
+    $ips = @([regex]::Matches($html, '\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+    $allowedIpRe = '^(0\.0\.0\.0|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|192\.0\.2\.\d{1,3}|198\.51\.100\.\d{1,3}|203\.0\.113\.\d{1,3})$'
+    @($ips | Where-Object { $_ -notmatch $allowedIpRe }) | Should -BeNullOrEmpty
+
+    Import-Module (Join-Path $script:root 'lib/AvdAsBuilt.psm1') -Force
+    $exempt = New-Object 'System.Collections.Generic.List[string]'
+    $exempt.Add($script:asset.MarkUri)
+    foreach ($fm in [regex]::Matches($script:asset.Css, 'data:font/woff2;base64,[A-Za-z0-9+/=]+')) {
+      $exempt.Add($fm.Value)
+    }
+    @(Test-AvdAsBuiltTextSecrets -Text $html -ExemptLiterals $exempt.ToArray() -DecodeHtml) | Should -BeNullOrEmpty
+  }
+}
+
+Describe 'As-Built shell helpers and legacy CSS isolation' {
+  It 'exports ConvertTo-AvdcsEscaped with opt-in -EscapeSingleQuote preserving default 4-char behavior' {
+    ConvertTo-AvdcsEscaped -Text "a<b>c&d`"e'f" | Should -Be "a&lt;b&gt;c&amp;d&quot;e'f"
+    ConvertTo-AvdcsEscaped -Text "a<b>c&d`"e'f" -EscapeSingleQuote | Should -Be 'a&lt;b&gt;c&amp;d&quot;e&#39;f'
+  }
+
+  It 'keeps legacy Asset.Css free of As-Built selectors so existing HTML stays byte-identical' {
+    $script:asset.Css | Should -Not -Match '\.ab-layout|\.ab-toc|details\.ab-sec'
+    $abCss = Get-AvdcsAsBuiltCss -Root $script:root
+    $abCss | Should -Match '\.ab-layout'
+    $abCss | Should -Match '\.ab-toc'
+    $shell = ConvertTo-AvdcsAsBuiltShellHtml -Title 'Test As-Built' -Kind 'As-Built' -Asset $script:asset -TocHtml '<nav class="ab-toc"></nav>' -BodyHtml '<p>ok</p>' -ExtraCss $abCss
+    $shell | Should -Not -Match '<script'
+    $shell | Should -Match ([regex]::Escape("content=""default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"""))
+    $shell | Should -Match '\.ab-layout'
+  }
 }
 

@@ -1,0 +1,70 @@
+/* As-Built Documentation Report styles (avd-current-state).
+   Kept separate from lib/report/report.css so legacy summary.html, validation-report.html,
+   and StatusReport output stays byte-identical. Uses avd-ops.css tokens only. */
+
+.asbuilt main > .col { max-width: 92rem }
+.ab-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--space-5); align-items: start }
+.ab-toc { position: sticky; top: calc(var(--bar) + var(--space-4)); max-height: calc(100vh - var(--bar) - var(--space-5)); overflow-y: auto; padding: var(--space-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius) }
+.ab-toc-title { font-family: var(--display); font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 var(--space-2) }
+.ab-toc ol { list-style: none; margin: 0; padding: 0 }
+.ab-toc li { margin: 0 }
+.ab-toc a { display: block; padding: 4px var(--space-2); border-radius: var(--radius-xs); color: var(--fg); text-decoration: none; font-size: var(--fs-xs); line-height: 1.35 }
+.ab-toc a:hover, .ab-toc a:focus-visible { background: var(--accent-soft); color: var(--accent) }
+.ab-body { min-width: 0 }
+
+.ab-banner { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); background: var(--warn-bg); border: 1px solid var(--warn-line); border-left: 4px solid var(--caution); border-radius: var(--radius); color: var(--warn-fg); font-size: var(--fs-sm); line-height: 1.45 }
+.ab-banner strong { display: block; margin-bottom: 2px; font-family: var(--display) }
+
+.ab-cover { margin: 0 0 var(--space-5); padding: var(--space-5); background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: var(--radius) }
+.ab-cover h1 { margin: var(--space-1) 0 var(--space-2); font-family: var(--display); font-size: var(--fs-3xl); line-height: 1.15 }
+.ab-cover .ab-sub { margin: 0 0 var(--space-4); color: var(--muted); font-size: var(--fs-md) }
+dl.ab-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-2) var(--space-4); margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--hairline) }
+dl.ab-meta > div { display: flex; flex-direction: column; gap: 2px }
+dl.ab-meta dt { font-family: var(--display); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted) }
+dl.ab-meta dd { margin: 0; font-family: var(--mono); font-size: var(--fs-sm); color: var(--fg); overflow-wrap: anywhere }
+
+.ab-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); margin: var(--space-3) 0 var(--space-4) }
+.ab-kpi { padding: var(--space-3); background: var(--sunken); border: 1px solid var(--line); border-radius: var(--radius-sm) }
+.ab-kpi .ab-kpi-val { display: block; font-family: var(--display); font-size: var(--fs-2xl); font-weight: 700; color: var(--fg); line-height: 1.15 }
+.ab-kpi .ab-kpi-lbl { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted) }
+
+details.ab-sec { margin: 0 0 var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden }
+details.ab-sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3) var(--space-4); background: var(--raised); border-bottom: 1px solid var(--hairline); font-family: var(--display); font-size: var(--fs-xl); font-weight: 700; color: var(--fg) }
+details.ab-sec > summary::-webkit-details-marker { display: none }
+details.ab-sec > summary::after { content: "−"; font-family: var(--mono); font-size: var(--fs-lg); color: var(--muted) }
+details.ab-sec:not([open]) > summary { border-bottom-color: transparent }
+details.ab-sec:not([open]) > summary::after { content: "+" }
+details.ab-sec > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
+.ab-sec-in { padding: var(--space-4) }
+.ab-sec-in > h3 { margin: var(--space-4) 0 var(--space-2); font-family: var(--display); font-size: var(--fs-lg); color: var(--fg) }
+.ab-sec-in > h3:first-child { margin-top: 0 }
+.ab-sec-in > h4 { margin: var(--space-3) 0 var(--space-1); font-family: var(--display); font-size: var(--fs-md); color: var(--muted) }
+.ab-sec-in > p { margin: 0 0 var(--space-2); max-width: var(--measure) }
+.ab-sec-in > ul { margin: 0 0 var(--space-3); padding-left: var(--space-5); max-width: var(--measure) }
+
+.ab-callout { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-left: 3px solid var(--info); border-radius: var(--radius-xs); background: var(--info-soft); color: var(--fg); font-size: var(--fs-sm) }
+.ab-callout.warn { border-left-color: var(--caution); background: var(--warn-bg); color: var(--warn-fg) }
+.ab-callout.bad { border-left-color: var(--bad); background: var(--bad-soft); color: var(--bad) }
+.ab-empty { margin: var(--space-2) 0 var(--space-3); padding: var(--space-2) var(--space-3); background: var(--sunken); border: 1px dashed var(--line-strong); border-radius: var(--radius-xs); color: var(--muted); font-size: var(--fs-sm); font-style: italic }
+.ab-trunc { margin: var(--space-1) 0 var(--space-3); color: var(--muted); font-size: var(--fs-xs) }
+.ab-svg { margin: var(--space-3) 0; padding: var(--space-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); text-align: center }
+.ab-svg img { max-width: 100%; height: auto; display: inline-block }
+.ab-svg figcaption { margin-top: var(--space-2); color: var(--muted); font-size: var(--fs-xs) }
+.ab-trailer { margin: var(--space-4) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--line); font-weight: 700; text-align: center; color: var(--fg) }
+
+@media (max-width: 1024px) {
+  .ab-layout { grid-template-columns: minmax(0, 1fr) }
+  .ab-toc { position: static; max-height: none }
+}
+
+@media print {
+  .asbuilt main > .col { max-width: none }
+  .ab-layout { display: block }
+  .ab-toc { display: none }
+  .ab-cover { break-after: page; page-break-after: always }
+  details.ab-sec { border: 1px solid var(--line); break-inside: auto }
+  details.ab-sec > summary::after { content: "" }
+  .ab-kpi, .ab-callout, .ab-banner, .ab-svg, .report .tbl tr { break-inside: avoid; page-break-inside: avoid }
+  details.ab-sec > summary { break-after: avoid; page-break-after: avoid }
+  .ab-sec-in > h3, .ab-sec-in > h4 { break-after: avoid; page-break-after: avoid }
+}

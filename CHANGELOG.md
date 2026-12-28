@@ -4,6 +4,11 @@ All notable changes, in the format of [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+### Added
+
+- Offline AVD As-Built documentation report engine (`Export-AvdAsBuiltReport.ps1`, `lib/AvdAsBuilt.psm1`, `lib/AvdDocx.psm1`, `lib/report/as-built.css`) generating Markdown (`as-built.md`), strict zero-JS offline HTML (`as-built.html`), and pure-PowerShell OOXML Word (`as-built.docx`) with fail-closed secret scrubbing, streaming ZIP/SVG containment, and zero external modules (`docs/as-built-report-spec.md`).
+- Collector integration (`avd_current_state_collector.ps1 -AsBuilt` invoked after `manifest.json` and ZIP creation with single non-duplicate output placement and fail-loud exit, plus `$script:CollectorVersion` provenance), unified front-door dispatch (`avd_current_state.ps1 -Routine asbuilt`), deterministic synthetic sample preview (`examples/sample-as-built.html` with automated leak scan), reference doc (`docs/reference/Export-AvdAsBuiltReport.md`), and threat-model coverage (`docs/threat-model.md`).
+
 ## [1.4.0] - 2026-12-23
 
 ### Added
