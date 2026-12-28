@@ -233,25 +233,35 @@ Describe 'ConvertTo-SafeLongPath and archive boundary hardening' {
     }
   }
 
-  It 'applies \\?\ prefix with -Force on paths >= 240 chars only after canonicalization' {
+  It 'applies \\?\ prefix with -Force on Windows paths >= 240 chars only after canonicalization' {
     $longSeg = ('a' * 80) + '\' + ('b' * 80) + '\' + ('c' * 80) + '\report.md'
     $res = ConvertTo-SafeLongPath -Path $longSeg -Root $script:sandboxRoot -Force
-    $res.StartsWith('\\?\', [System.StringComparison]::Ordinal) | Should -BeTrue
+    $isWin = ($PSVersionTable.PSEdition -eq 'Desktop') -or ([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows))
+    if ($isWin) {
+      $res.StartsWith('\\?\', [System.StringComparison]::Ordinal) | Should -BeTrue
+    } else {
+      $res.StartsWith('\\?\', [System.StringComparison]::Ordinal) | Should -BeFalse
+      $expectedPrefix = [System.IO.Path]::GetFullPath($script:sandboxRoot).TrimEnd('/') + '/'
+      $res.StartsWith($expectedPrefix, [System.StringComparison]::Ordinal) | Should -BeTrue
+    }
   }
 
   It 'rejects symlink/junction reparse-point escape under destination root' {
     $outside = Join-Path $TestDrive 'outside-target'
     New-Item -ItemType Directory -Path $outside -Force | Out-Null
     $linkPath = Join-Path $script:sandboxRoot 'linked-dir'
+    $isWin = ($PSVersionTable.PSEdition -eq 'Desktop') -or ([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows))
+    $linkType = if ($isWin) { 'Junction' } else { 'SymbolicLink' }
     $created = $false
     try {
-      New-Item -ItemType Junction -Path $linkPath -Target $outside -ErrorAction Stop | Out-Null
+      New-Item -ItemType $linkType -Path $linkPath -Target $outside -ErrorAction Stop | Out-Null
       $created = $true
     } catch {
-      Set-ItResult -Skipped -Because 'Junction creation not permitted in this environment.'
+      Set-ItResult -Skipped -Because "$linkType creation not permitted in this environment."
     }
     if ($created) {
       { Test-SafeArchiveEntry -EntryPath 'linked-dir\payload.txt' -DestinationRoot $script:sandboxRoot } | Should -Throw '*reparse*'
+      { Test-SafeArchiveEntry -EntryPath 'linked-dir/payload.txt' -DestinationRoot $script:sandboxRoot } | Should -Throw '*reparse*'
     }
   }
 }

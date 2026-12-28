@@ -404,7 +404,8 @@ function ConvertTo-SafeLongPath {
         $rootNorm = ($Root -replace '/', '\')
         if ($rootNorm -match '^\\\\[.?]\\') { throw "Rejected device root path: '$Root'." }
         $rootCanonical = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
-        $joined = Join-Path $rootCanonical $rawNorm
+        $relForOs = $rawNorm.Replace('\', [string][System.IO.Path]::DirectorySeparatorChar)
+        $joined = Join-Path $rootCanonical $relForOs
         $combined = if ($joined.Length -lt 248) { [System.IO.Path]::GetFullPath($joined) } else { $joined }
         $prefix = $rootCanonical + [System.IO.Path]::DirectorySeparatorChar
         if (-not $combined.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
