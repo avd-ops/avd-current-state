@@ -237,7 +237,7 @@ jobs:
           $scope = Get-Content -Raw ./rebuild/scope.json | ConvertFrom-Json
           if ($list.landingZoneCommit -ne $scope.landingZoneCommit) { throw "lz-parameters.json pins $($list.landingZoneCommit), scope.json pins $($scope.landingZoneCommit)." }
           function Get-BicepParameterName([string]$Ref) {
-            $text = (Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/avd-ops/avd-landing-zone/$Ref/bicep/main.bicep").Content
+            $text = (Invoke-WebRequest -UseBasicParsing -MaximumRetryCount 3 -RetryIntervalSec 2 "https://raw.githubusercontent.com/avd-ops/avd-landing-zone/$Ref/bicep/main.bicep").Content
             [regex]::Matches($text, '(?m)^param\s+(\w+)\s') | ForEach-Object { $_.Groups[1].Value }
           }
           $ours = @($list.parameters | ForEach-Object { $_.name })
@@ -248,6 +248,10 @@ jobs:
             throw 'rebuild/lz-parameters.json does not match the pinned landing zone.'
           }
           Write-Host "All $($ours.Count) parameters match the pinned commit."
-          $latest = @(Get-BicepParameterName 'master')
-          $drift = @(Compare-Object $pinned $latest)
-          if ($drift.Count) { Write-Host "::warning::The landing zone's master has $($drift.Count) parameter change(s) since the pin: $(($drift | ForEach-Object { $_.InputObject }) -join ', ')." }
+          try {
+            $latest = @(Get-BicepParameterName 'master')
+            $drift = @(Compare-Object $pinned $latest)
+            if ($drift.Count) { Write-Host "::warning::The landing zone's master has $($drift.Count) parameter change(s) since the pin: $(($drift | ForEach-Object { $_.InputObject }) -join ', ')." }
+          } catch {
+            Write-Host "::warning::Could not fetch landing zone master for advisory drift check: $($_.Exception.Message)"
+          }
