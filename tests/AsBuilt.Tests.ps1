@@ -221,6 +221,12 @@ Describe 'End-to-end offline As-Built generation (PR 1)' {
     $html | Should -Match ([regex]::Escape("content=""default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"""))
     $html | Should -Match '&lt;script&gt;alert\(&#39;x&#39;\)&lt;/script&gt;'
     $html | Should -Match 'PRIVATE / UNREDACTED'
+    $html | Should -Match 'See, then act'
+    $html | Should -Match 'Read-only community tool'
+    $html | Should -Not -Match 'Deploy quietly'
+    $html | Should -Not -Match 'Not for production'
+    $md | Should -Match 'Read-only community tool'
+    $md | Should -Not -Match 'Not for production'
     $html | Should -Match 'data:image/svg\+xml;base64,'
     $html | Should -Match 'Report Complete'
 
@@ -397,5 +403,13 @@ Describe 'Security negative tests (ZIP, SVG, Markdown/Mermaid)' {
     $md | Should -Match '\| Document Version \| 1\.0 \|'
     $mermaidBlock = [regex]::Match($md, '```mermaid(.*?)```', [System.Text.RegularExpressions.RegexOptions]::Singleline).Groups[1].Value
     $mermaidBlock | Should -Not -Match 'init:evil'
+  }
+
+  It 'resolves Get-AvdcsDisclaimer when imported standalone in a fresh PowerShell session' {
+    $modPath = Join-Path $script:root 'lib/AvdAsBuilt.psm1'
+    $exe = (Get-Process -Id $PID).Path
+    $out = & $exe -NoProfile -Command "Import-Module '$modPath' -Force; (Get-AvdcsDisclaimer).SummaryLong"
+    $LASTEXITCODE | Should -Be 0
+    ($out -join "`n").Trim() | Should -Be 'Read-only community tool. Use at your own risk. No warranty.'
   }
 }

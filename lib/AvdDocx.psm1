@@ -15,6 +15,10 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 }
 
+if (-not (Get-Command -Name Get-AvdcsDisclaimer -ErrorAction SilentlyContinue)) {
+    Import-Module (Join-Path $PSScriptRoot 'AvdReport.psm1') -Global -ErrorAction Stop
+}
+
 $script:NsW     = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 $script:NsR     = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 $script:NsRel   = 'http://schemas.openxmlformats.org/package/2006/relationships'
@@ -681,7 +685,11 @@ function Export-AvdAsBuiltDocx {
                 Write-DocxParagraph -W $w -Text 'PRIVATE / UNREDACTED - NOT FOR PUBLIC OR AI SHARING' -Bold -SizeHalfPt '18' -Color '4D3A07' -Fill 'FFF6E0' -BorderLeftColor '8A5A00' -SpaceBefore 40 -SpaceAfter 200
                 Write-DocxParagraph -W $w -Text 'avd-current-state | As-Built Documentation' -SizeHalfPt '20' -Color '0B7A6E' -Bold -SpaceBefore 400 -SpaceAfter 80
                 Write-DocxParagraph -W $w -Text $title -Style 'Heading1' -SpaceBefore 40 -SpaceAfter 120
-                Write-DocxParagraph -W $w -Text 'Personal project, research and learning only, provided as is, not for production, not affiliated with the author''s employer or Microsoft.' -Italic -SizeHalfPt '18' -Color '4E5E62' -SpaceAfter 280
+                if (-not (Get-Command -Name Get-AvdcsDisclaimer -ErrorAction SilentlyContinue)) {
+                    Import-Module (Join-Path $PSScriptRoot 'AvdReport.psm1') -Global -ErrorAction Stop
+                }
+                $disclaimer = Get-AvdcsDisclaimer
+                Write-DocxParagraph -W $w -Text $disclaimer.OneLine -Italic -SizeHalfPt '18' -Color '4E5E62' -SpaceAfter 280
 
                 $coverRows = @(
                     ,@('Company', $(if ($company) { $company } else { 'Not specified' }))

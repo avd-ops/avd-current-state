@@ -7,13 +7,16 @@ Commercial. The collector and validator read through Azure Resource Manager and 
 nothing. Their evidence packages feed [avd-second-brain](https://github.com/avd-ops/avd-second-brain), which turns them into a
 living knowledge base of the estate.
 
+<!-- generated:disclaimer begin -->
 > [!WARNING]
-> **Community research project. Use at your own risk. No warranty.**
+> **Read-only community tool. Use at your own risk. No warranty.**
 >
-> - This is my own personal project, built on my own time **for research and learning**. It is **not affiliated with, endorsed by or supported by my employer**, and it does not represent my employer's views, products or guidance. It is not an official Microsoft product, and it is not a certified or supported tool.
-> - The scripts only read, but review the code and try them on a lab subscription first, before pointing them at subscriptions that matter. Their output is not a production-readiness certification, a compliance attestation or a security audit.
-> - It is provided **"as is", without warranty of any kind**, under the [MIT License](LICENSE). You use it at your own risk. You are responsible for where you run it and for what you do with its output.
+> - Built on my own time as an open-source community tool. Not affiliated with, endorsed by or supported by my employer or Microsoft.
+> - Designed for read-only inspection of live or lab AVD estates. This output is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.
+> - Provided "as is", without warranty of any kind, under the [MIT License](LICENSE). You use it at your own risk and own any Azure charges incurred.
+> - Reports hold details read from your subscription. Share or store them only where that subscription's details may go.
 > - **Contributions and forks are welcome and encouraged.** See [Contributing](#contributing).
+<!-- generated:disclaimer end -->
 
 ## How it connects
 

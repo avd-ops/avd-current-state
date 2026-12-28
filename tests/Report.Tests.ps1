@@ -45,7 +45,10 @@ Describe 'ConvertTo-AvdcsReportHtml' {
   It 'carries the shell, the notice and the credit line' {
     foreach ($h in @($script:validation, $script:summary)) {
       $h | Should -Match '<body class="shell report">'
-      $h | Should -Match 'Personal project\. Research and learning only\. Not for production\. No warranty\.'
+      $h | Should -Match 'See, then act'
+      $h | Should -Match 'Read-only community tool\. Use at your own risk\. No warranty\.'
+      $h | Should -Not -Match 'Deploy quietly'
+      $h | Should -Not -Match 'Not for production'
       $h | Should -Match '<p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p>'
       $h | Should -Match 'trademarks of Microsoft'
     }
@@ -403,6 +406,57 @@ Describe 'As-Built shell helpers and legacy CSS isolation' {
     $shell | Should -Not -Match '<script'
     $shell | Should -Match ([regex]::Escape("content=""default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"""))
     $shell | Should -Match '\.ab-layout'
+    $shell | Should -Match 'See, then act'
+    $shell | Should -Match 'Read-only community tool\. Use at your own risk\. No warranty\.'
+    $shell | Should -Not -Match 'Deploy quietly'
+    $shell | Should -Not -Match 'Not for production'
+  }
+}
+
+Describe 'Get-AvdcsDisclaimer' {
+  It 'returns validated readonly profile fields and fails closed when missing or invalid (even after a warm call)' {
+    $warm = Get-AvdcsDisclaimer -Root $script:root
+    $warm.Tagline | Should -Be 'See, then act'
+    $warm.SummaryLong | Should -Be 'Read-only community tool. Use at your own risk. No warranty.'
+    $warm.ContributeUrl | Should -Match '^https://'
+
+    $emptyRoot = Join-Path $TestDrive 'no-disclaimer'
+    $null = New-Item -ItemType Directory -Path $emptyRoot -Force
+    { Get-AvdcsDisclaimer -Root $emptyRoot } | Should -Throw '*Disclaimer file not found*'
+
+    $badRoot = Join-Path $TestDrive 'bad-disclaimer'
+    $badAssets = Join-Path $badRoot 'site/assets'
+    $null = New-Item -ItemType Directory -Path $badAssets -Force
+    $badPath = Join-Path $badAssets 'disclaimer.json'
+
+    [System.IO.File]::WriteAllText($badPath, '{not json', (New-Object System.Text.UTF8Encoding($false)))
+    { Get-AvdcsDisclaimer -Root $badRoot } | Should -Throw '*Failed to parse*'
+
+    $httpObj = @{
+      schemaVersion = 2
+      tagline = 'See, then act'
+      contributeUrl = 'http://insecure.example/'
+      profiles = @{
+        readonly = @{
+          summaryLong = 'Read-only community tool. Use at your own risk. No warranty.'
+          summaryShort = 'Use at your own risk'
+          oneLine = 'Read-only community tool'
+          affiliation = 'a'
+          scope = 's'
+          warranty = 'w'
+          dataHandling = 'd'
+          dataHandlingUnredacted = 'du'
+          contribute = 'c'
+        }
+      }
+    }
+    [System.IO.File]::WriteAllText($badPath, ($httpObj | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+    { Get-AvdcsDisclaimer -Root $badRoot } | Should -Throw '*https://*'
+
+    $httpObj.contributeUrl = 'https://avd-ops.dev/'
+    $httpObj.profiles.readonly.oneLine = "bad`nline"
+    [System.IO.File]::WriteAllText($badPath, ($httpObj | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+    { Get-AvdcsDisclaimer -Root $badRoot } | Should -Throw '*control characters*'
   }
 }
 

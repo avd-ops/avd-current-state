@@ -447,6 +447,7 @@ Describe 'Synthetic profile tree, junction/reparse guard and bundle zip generati
     Test-Path -LiteralPath (Join-Path $stageDir 'examples/sample-summary.html') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'examples/sample-as-built.html') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'site/assets/avd-ops.css') -PathType Leaf | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $stageDir 'site/assets/disclaimer.json') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'LICENSE') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'tests') | Should -BeFalse
 

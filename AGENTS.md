@@ -58,7 +58,7 @@ These hold in every AVD repo. The repo's own rules below and in CLAUDE.md add to
 - **Hooks are Claude Code's; the steps are everyone's.** If `.claude/settings.json` wires hooks
   (open `handoff` issues at the start, the knowledge check at the end), other agents run the same
   scripts by hand.
-- **Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.** Keep the notices that say so.
+- **No warranty, non-affiliation notices from `site/assets/disclaimer.json` (`profiles.readonly`).** This repo is a read-only inspection tool — never emit `"Not for production"` or `"Deploy quietly"` in user-facing reports, portals, or docs; sync static surfaces via `node scripts/sync-disclaimer.mjs`.
 - **American English** in docs, output and comments.
 
 ## The family

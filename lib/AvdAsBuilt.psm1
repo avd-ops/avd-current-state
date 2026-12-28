@@ -2152,7 +2152,12 @@ function ConvertTo-AvdAsBuiltMarkdown {
     $lines.Add('')
     $lines.Add('> **PRIVATE / UNREDACTED - NOT FOR PUBLIC OR AI SHARING.** This As-Built report contains unredacted environment details. Keep it in approved private storage. For redacted external or AI sharing, use `avd_current_state_facts.ps1 -StatusReport`.')
     $lines.Add('')
-    $lines.Add('> Personal project, research and learning only, provided as is, not for production, not affiliated with the author''s employer or Microsoft.')
+    if (-not (Get-Command -Name Get-AvdcsDisclaimer -ErrorAction SilentlyContinue)) {
+        Import-Module (Join-Path $script:LibDir 'AvdReport.psm1') -Global -ErrorAction Stop
+    }
+    $disclaimer = Get-AvdcsDisclaimer
+    $oneLine = ($disclaimer.OneLine -replace '[\r\n]+', ' ').Trim()
+    $lines.Add('> ' + $oneLine)
     $lines.Add('')
     $lines.Add('| Field | Value |')
     $lines.Add('|---|---|')

@@ -2,7 +2,9 @@
 
 > Read-only PowerShell collector, preflight/post-deployment validator, redacted `C11` facts generator, `C21` assessment evaluator, drift checker, and static assessment portal for Azure Virtual Desktop.
 
-Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop. Personal community research project, provided "as is" under the MIT License without warranty of any kind, not for production use, and not affiliated with, endorsed by, or supported by the author's employer or Microsoft. Scripts perform read-only ARM/Resource Graph discovery and offline analysis; output is not a production-readiness certification, compliance attestation, or security audit.
+<!-- generated:disclaimer-line begin -->
+Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop. Read-only community tool. Use at your own risk. No warranty. Built on my own time as an open-source community tool. Not affiliated with, endorsed by or supported by my employer or Microsoft. Designed for read-only inspection of live or lab AVD estates. This output is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.
+<!-- generated:disclaimer-line end -->
 
 ## Entry points
 

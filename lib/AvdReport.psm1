@@ -50,10 +50,114 @@ function Get-AvdcsReportAsset {
     $version = ''
     $v = [regex]::Match($tokens, 'avd-ops design system v(\d+\.\d+\.\d+)')
     if ($v.Success) { $version = $v.Groups[1].Value }
+    $rawCss = $tokens + "`n" + [System.IO.File]::ReadAllText($files[1]) + "`n" + [System.IO.File]::ReadAllText($files[2])
+    $cleanCss = [regex]::Replace(
+        $rawCss,
+        '(?s)("(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')|/\*.*?\*/',
+        { param($m) if ($m.Groups[1].Success) { $m.Groups[1].Value } else { '' } }
+    ).Trim()
+    $headerComment = if ($version) { "/* avd-ops design system v$version (inlined) */`n" } else { "/* avd-ops design system (inlined) */`n" }
     @{
-        Css     = $tokens + "`n" + [System.IO.File]::ReadAllText($files[1]) + "`n" + [System.IO.File]::ReadAllText($files[2])
+        Css     = $headerComment + $cleanCss
         MarkUri = 'data:image/svg+xml;base64,' + [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($files[3]))
         Version = $version
+        Root    = $Root
+    }
+}
+
+function Get-AvdcsDisclaimer {
+    <#
+    .SYNOPSIS
+        Loads and validates a disclaimer profile from site/assets/disclaimer.json.
+        Fails closed if the file or required fields are missing or malformed.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [string]$Root = (Split-Path -Parent $PSScriptRoot),
+        [ValidateNotNullOrEmpty()][string]$ProfileName = 'readonly'
+    )
+    $path = Join-Path $Root 'site/assets/disclaimer.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Disclaimer file not found: $path"
+    }
+    try {
+        $raw = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+        $json = $raw | ConvertFrom-Json
+    } catch {
+        throw "Failed to parse disclaimer file '$path': $($_.Exception.Message)"
+    }
+    if ($null -eq $json) {
+        throw "Disclaimer file '$path' parsed to null."
+    }
+    $svProp = $json.PSObject.Properties['schemaVersion']
+    $svVal = if ($null -ne $svProp) { $svProp.Value } else { $null }
+    $svIsNum = ($svVal -is [int]) -or ($svVal -is [long]) -or ($svVal -is [double]) -or ($svVal -is [decimal])
+    if (-not $svIsNum -or [double]$svVal -lt 2) {
+        throw "Disclaimer file '$path' must declare numeric schemaVersion >= 2."
+    }
+
+    $getReq = {
+        param([object]$Obj, [string]$Name, [string]$Label, [switch]$SingleLine)
+        if ($null -eq $Obj) { throw "Disclaimer file '$path' is missing object for '$Label'." }
+        $prop = $Obj.PSObject.Properties[$Name]
+        if ($null -eq $prop -or -not ($prop.Value -is [string]) -or [string]::IsNullOrWhiteSpace($prop.Value)) {
+            throw "Disclaimer file '$path' is missing non-empty string '$Label'."
+        }
+        if ($SingleLine -and $prop.Value -match '[\x00-\x1F\x7F]') {
+            throw "Disclaimer file '$path' contains control characters in single-line field '$Label'."
+        }
+        return [string]$prop.Value
+    }
+
+    $tagline = & $getReq $json 'tagline' 'tagline' -SingleLine
+    $contributeUrl = & $getReq $json 'contributeUrl' 'contributeUrl' -SingleLine
+    if ($contributeUrl -notmatch '^https://\S+$') {
+        throw "Disclaimer file '$path' has invalid contributeUrl (must start with https://)."
+    }
+
+    $profilesProp = $json.PSObject.Properties['profiles']
+    if ($null -eq $profilesProp -or $null -eq $profilesProp.Value) {
+        throw "Disclaimer file '$path' is missing 'profiles' object."
+    }
+    $profileProp = $profilesProp.Value.PSObject.Properties[$ProfileName]
+    if ($null -eq $profileProp -or $null -eq $profileProp.Value) {
+        throw "Disclaimer file '$path' is missing profile '$ProfileName'."
+    }
+    $p = $profileProp.Value
+
+    $summaryLong = & $getReq $p 'summaryLong' "profiles.$ProfileName.summaryLong" -SingleLine
+    $summaryShort = & $getReq $p 'summaryShort' "profiles.$ProfileName.summaryShort" -SingleLine
+    $oneLine = & $getReq $p 'oneLine' "profiles.$ProfileName.oneLine" -SingleLine
+    $affiliation = & $getReq $p 'affiliation' "profiles.$ProfileName.affiliation"
+    $scope = & $getReq $p 'scope' "profiles.$ProfileName.scope"
+    $warranty = & $getReq $p 'warranty' "profiles.$ProfileName.warranty"
+    $contribute = & $getReq $p 'contribute' "profiles.$ProfileName.contribute"
+
+    $dataHandling = ''
+    $dataHandlingUnredacted = ''
+    if ($ProfileName -eq 'readonly') {
+        $dataHandling = & $getReq $p 'dataHandling' "profiles.$ProfileName.dataHandling"
+        $dataHandlingUnredacted = & $getReq $p 'dataHandlingUnredacted' "profiles.$ProfileName.dataHandlingUnredacted"
+    } else {
+        $dhProp = $p.PSObject.Properties['dataHandling']
+        if ($null -ne $dhProp -and $dhProp.Value -is [string]) { $dataHandling = [string]$dhProp.Value }
+        $dhuProp = $p.PSObject.Properties['dataHandlingUnredacted']
+        if ($null -ne $dhuProp -and $dhuProp.Value -is [string]) { $dataHandlingUnredacted = [string]$dhuProp.Value }
+    }
+
+    [pscustomobject]@{
+        Tagline                = $tagline
+        SummaryLong            = $summaryLong
+        SummaryShort           = $summaryShort
+        OneLine                = $oneLine
+        Affiliation            = $affiliation
+        Scope                  = $scope
+        Warranty               = $warranty
+        DataHandling           = $dataHandling
+        DataHandlingUnredacted = $dataHandlingUnredacted
+        Contribute             = $contribute
+        ContributeUrl          = $contributeUrl
     }
 }
 
@@ -226,10 +330,19 @@ function ConvertTo-AvdcsReportHtml {
         $i++
     }
 
+    $d = if ($Asset.ContainsKey('Root') -and -not [string]::IsNullOrWhiteSpace([string]$Asset.Root)) { Get-AvdcsDisclaimer -Root ([string]$Asset.Root) } else { Get-AvdcsDisclaimer }
+    $commentNotice = ($d.OneLine -replace '--', '-' -replace '>', '')
+    $taglineEsc = ConvertTo-AvdcsEscaped -Text $d.Tagline
+    $summaryLongEsc = ConvertTo-AvdcsEscaped -Text $d.SummaryLong
+    $summaryShortEsc = ConvertTo-AvdcsEscaped -Text $d.SummaryShort
+    $affiliationEsc = ConvertTo-AvdcsEscaped -Text $d.Affiliation
+    $scopeEsc = ConvertTo-AvdcsEscaped -Text $d.Scope
+    $warrantyEsc = ConvertTo-AvdcsEscaped -Text $d.Warranty
+    $dataHandlingEsc = ConvertTo-AvdcsEscaped -Text $d.DataHandling
     $docTitle = (ConvertTo-AvdcsHtmlText ($title -replace '\*', '')) + ' | avd-current-state'
     $lines = @(
         '<!doctype html>'
-        '<!-- avd-current-state report in the avd-ops look (design system ' + $Asset.Version + '). Personal project, not for production, as is; not affiliated with the author''s employer or Microsoft. -->'
+        '<!-- avd-current-state report in the avd-ops look (design system ' + $Asset.Version + '). ' + $commentNotice + ' -->'
         '<html lang="en">'
         '<head>'
         '<meta charset="utf-8">'
@@ -243,12 +356,12 @@ function ConvertTo-AvdcsReportHtml {
         '</style>'
         '</head>'
         '<body class="shell report">'
-        '<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="' + $Asset.MarkUri + '" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">Deploy quietly</span></span></a><span class="what">avd-current-state</span></div></header>'
-        '<details class="notice"><summary><strong class="long">Personal project. Research and learning only. Not for production. No warranty.</strong><strong class="short">Research project, not for production.</strong><span class="more">Read the notice</span></summary>'
-        '<div class="full"><ul><li>Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.</li>'
-        '<li>This report is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.</li>'
-        '<li>Provided "as is", without warranty of any kind, under the MIT License. You use it at your own risk.</li>'
-        '<li>It holds what the run read from your subscription. Share it only where that subscription''s details may go.</li></ul></div></details>'
+        '<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="' + $Asset.MarkUri + '" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">' + $taglineEsc + '</span></span></a><span class="what">avd-current-state</span></div></header>'
+        '<details class="notice"><summary><strong class="long">' + $summaryLongEsc + '</strong><strong class="short">' + $summaryShortEsc + '</strong><span class="more">Read the notice</span></summary>'
+        '<div class="full"><ul><li>' + $affiliationEsc + '</li>'
+        '<li>' + $scopeEsc + '</li>'
+        '<li>' + $warrantyEsc + '</li>'
+        '<li>' + $dataHandlingEsc + '</li></ul></div></details>'
         '<div class="layout solo"><main id="main"><div class="col">'
         $out.ToString()
         '</div></main></div>'
@@ -663,10 +776,19 @@ function ConvertTo-AvdcsAsBuiltShellHtml {
     $docTitle = (ConvertTo-AvdcsEscaped -Text $Title -EscapeSingleQuote) + ' | avd-current-state'
     $kindEsc = ConvertTo-AvdcsEscaped -Text $Kind -EscapeSingleQuote
     $css = if ($ExtraCss) { $Asset.Css + "`n" + $ExtraCss } else { $Asset.Css }
+    $d = if ($Asset.ContainsKey('Root') -and -not [string]::IsNullOrWhiteSpace([string]$Asset.Root)) { Get-AvdcsDisclaimer -Root ([string]$Asset.Root) } else { Get-AvdcsDisclaimer }
+    $commentNotice = ($d.OneLine -replace '--', '-' -replace '>', '')
+    $taglineEsc = ConvertTo-AvdcsEscaped -Text $d.Tagline
+    $summaryLongEsc = ConvertTo-AvdcsEscaped -Text $d.SummaryLong
+    $summaryShortEsc = ConvertTo-AvdcsEscaped -Text $d.SummaryShort
+    $affiliationEsc = ConvertTo-AvdcsEscaped -Text $d.Affiliation
+    $scopeEsc = ConvertTo-AvdcsEscaped -Text $d.Scope
+    $warrantyEsc = ConvertTo-AvdcsEscaped -Text $d.Warranty
+    $dataHandlingUnredactedEsc = ConvertTo-AvdcsEscaped -Text $d.DataHandlingUnredacted
     $versionEsc = ConvertTo-AvdcsEscaped -Text "$($Asset.Version)" -EscapeSingleQuote
     $lines = @(
         '<!doctype html>'
-        ('<!-- avd-current-state As-Built report in the avd-ops look (design system ' + $versionEsc + '). Personal project, not for production, as is; not affiliated with the author''s employer or Microsoft. -->')
+        ('<!-- avd-current-state As-Built report in the avd-ops look (design system ' + $versionEsc + '). ' + $commentNotice + ' -->')
         '<html lang="en">'
         '<head>'
         '<meta charset="utf-8">'
@@ -680,12 +802,12 @@ function ConvertTo-AvdcsAsBuiltShellHtml {
         '</style>'
         '</head>'
         '<body class="shell report asbuilt">'
-        '<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="' + $Asset.MarkUri + '" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">Deploy quietly</span></span></a><span class="what">avd-current-state &middot; ' + $kindEsc + '</span></div></header>'
-        '<details class="notice"><summary><strong class="long">Personal project. Research and learning only. Not for production. No warranty.</strong><strong class="short">Research project, not for production.</strong><span class="more">Read the notice</span></summary>'
-        '<div class="full"><ul><li>Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.</li>'
-        '<li>This report is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.</li>'
-        '<li>Provided "as is", without warranty of any kind, under the MIT License. You use it at your own risk.</li>'
-        '<li>It holds unredacted details from your environment. Keep it in approved private storage only.</li></ul></div></details>'
+        '<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="' + $Asset.MarkUri + '" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">' + $taglineEsc + '</span></span></a><span class="what">avd-current-state &middot; ' + $kindEsc + '</span></div></header>'
+        '<details class="notice"><summary><strong class="long">' + $summaryLongEsc + '</strong><strong class="short">' + $summaryShortEsc + '</strong><span class="more">Read the notice</span></summary>'
+        '<div class="full"><ul><li>' + $affiliationEsc + '</li>'
+        '<li>' + $scopeEsc + '</li>'
+        '<li>' + $warrantyEsc + '</li>'
+        '<li>' + $dataHandlingUnredactedEsc + '</li></ul></div></details>'
         '<div class="layout solo"><main id="main"><div class="col">'
         '<div class="ab-layout">'
         $TocHtml
@@ -702,4 +824,4 @@ function ConvertTo-AvdcsAsBuiltShellHtml {
     $lines -join "`n"
 }
 
-Export-ModuleMember -Function Get-AvdcsReportAsset, Get-AvdcsAsBuiltCss, ConvertTo-AvdcsEscaped, ConvertTo-AvdcsReportHtml, ConvertTo-AvdcsAsBuiltShellHtml, ConvertTo-AvdcsStatusMarkdown, Format-AvdcsProvenanceMarkdown, Get-AvdcsDesignToken, Get-AvdcsMermaidTheme
+Export-ModuleMember -Function Get-AvdcsReportAsset, Get-AvdcsDisclaimer, Get-AvdcsAsBuiltCss, ConvertTo-AvdcsEscaped, ConvertTo-AvdcsReportHtml, ConvertTo-AvdcsAsBuiltShellHtml, ConvertTo-AvdcsStatusMarkdown, Format-AvdcsProvenanceMarkdown, Get-AvdcsDesignToken, Get-AvdcsMermaidTheme
