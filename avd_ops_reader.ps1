@@ -89,6 +89,12 @@
     pwsh -NoLogo -Command './avd_ops_reader.ps1 -Mode Test'
 #>
 [CmdletBinding(SupportsShouldProcess)]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'OwnerId', Justification = 'Used inside nested scriptblocks/mode branches.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ResourceGroup', Justification = 'Used inside nested scriptblocks/mode branches.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'LogAnalyticsWorkspace', Justification = 'Used inside nested scriptblocks/mode branches.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Cost', Justification = 'Used inside nested scriptblocks/mode branches.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DesktopVirtualizationReader', Justification = 'Used inside nested scriptblocks/mode branches.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'OutputContainer', Justification = 'Used inside nested scriptblocks/mode branches.')]
 param(
     [ValidateSet('Initialize', 'Test', 'Remove')]
     [string] $Mode = 'Test',

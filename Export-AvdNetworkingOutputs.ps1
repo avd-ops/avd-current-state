@@ -24,8 +24,8 @@ Target Azure cloud: commercial (default) or usgov.
 .PARAMETER Environment
 Environment label: dev, test, or prod (default).
 
-.PARAMETER Profile
-Deployment profile label: lab or enterprise (default).
+.PARAMETER DeploymentProfile
+Deployment profile label: lab or enterprise (default). Accepts -Profile as a backwards-compatible alias.
 
 .PARAMETER OutputPath
 Optional output path where the redacted C31 JSON document is written.
@@ -46,8 +46,9 @@ param(
     [ValidateSet('dev', 'test', 'prod')]
     [string]$Environment = 'prod',
 
+    [Alias('Profile')]
     [ValidateSet('lab', 'enterprise')]
-    [string]$Profile = 'enterprise',
+    [string]$DeploymentProfile = 'enterprise',
 
     [string]$OutputPath = ''
 )
@@ -209,7 +210,7 @@ $result = [ordered]@{
     cloud                            = $Cloud
     environment                      = $Environment
     location                         = $hubLoc
-    profile                          = $Profile
+    profile                          = $DeploymentProfile
     connectivityTopology             = 'hub-spoke'
     firewallMode                     = $fwMode
     resourceGroup                    = $hubRg

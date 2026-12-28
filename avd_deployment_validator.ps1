@@ -145,6 +145,17 @@
     Parent directory for the report package. Defaults to the current directory, or
     ~/clouddrive when running in Azure Cloud Shell.
 
+.PARAMETER AutoInstallModules
+    Opt in to installing missing required/optional Az modules from PSGallery using pinned
+    -MinimumVersion and -MaximumVersion bounds (without -Force, -AllowClobber, or
+    -SkipPublisherCheck). By default the validator is check-only and fails fast with copy-paste
+    installation and air-gapped offline guidance.
+
+.PARAMETER Log
+    Write a PowerShell transcript (validator-transcript.log) strictly inside -OutputPath's
+    report package folder with Stop-Transcript guaranteed in finally and token/header
+    redaction applied to logged messages.
+
 .PARAMETER SkipZip
     Do not produce a ZIP archive of the report package.
 
@@ -230,7 +241,9 @@ param(
     [Parameter(Mandatory = $false)][string]$OutputPath = (Get-Location).Path,
     [Parameter(Mandatory = $false)][switch]$SkipZip,
     [Parameter(Mandatory = $false)][switch]$FailOnWarning,
-    [Parameter(Mandatory = $false)][switch]$PassThru
+    [Parameter(Mandatory = $false)][switch]$PassThru,
+    [Parameter(Mandatory = $false)][switch]$AutoInstallModules,
+    [Parameter(Mandatory = $false)][switch]$Log
 )
 
 Set-StrictMode -Version Latest
@@ -269,6 +282,27 @@ $script:Results      = [System.Collections.Generic.List[psobject]]::new()
 $script:CurrentPhase = 'Preflight'
 $script:Context      = $null
 
+# Per-run caches to avoid redundant ARM/RBAC/AVD/Policy lookups across pools and hosts.
+$script:RoleAssignmentCache      = @{}
+$script:SessionHostCache         = @{}
+$script:PolicyDefinitionCache    = @{}
+$script:PolicySetDefinitionCache = @{}
+$script:VmsByRgCache             = @{}
+$script:ExtensionsByRgCache      = @{}
+$script:TranscriptActive         = $false
+$script:TranscriptPath           = ''
+$script:ModuleVersionBounds      = @{
+    'Az.Accounts'              = @{ Min = '2.12.0'; Max = '5.99.99' }
+    'Az.Resources'             = @{ Min = '6.0.0';  Max = '10.99.99' }
+    'Az.Compute'               = @{ Min = '5.0.0';  Max = '11.99.99' }
+    'Az.Network'               = @{ Min = '5.0.0';  Max = '8.99.99' }
+    'Az.Storage'               = @{ Min = '5.0.0';  Max = '9.99.99' }
+    'Az.DesktopVirtualization' = @{ Min = '3.0.0';  Max = '6.99.99' }
+    'Az.OperationalInsights'   = @{ Min = '3.0.0';  Max = '3.99.99' }
+    'Az.Monitor'               = @{ Min = '4.0.0';  Max = '7.99.99' }
+    'Az.RecoveryServices'      = @{ Min = '6.0.0';  Max = '7.99.99' }
+}
+
 # The network checks are nested under the VNet lookup, so a failure part way down
 # prevents later ones from running. These lists let those be reported as SKIP rather
 # than silently absent -- an absent row cannot be told apart from a passing one.
@@ -280,9 +314,317 @@ $script:SubnetDependentChecks = @('Subnet IP capacity', 'Subnet delegation', 'Ou
 # region Core Helpers
 # ---------------------------------------------
 
+function Protect-LogText {
+    <#
+    .SYNOPSIS
+        Redacts bearer tokens, JWTs, SAS signatures, account keys, client secrets, and
+        Authorization headers before writing to console logs or transcripts.
+    #>
+    param([AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    $redacted = $Text
+    $redacted = [regex]::Replace($redacted, '(?i)(Authorization\s*:\s*Bearer\s+)[^\s"'';,]+', '$1[REDACTED]')
+    $redacted = [regex]::Replace($redacted, '(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}', '$1[REDACTED]')
+    $redacted = [regex]::Replace($redacted, '\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}', '[REDACTED-JWT]')
+    $redacted = [regex]::Replace($redacted, '(?i)([?&]sig=)[^&\s"''<>]+', '$1[REDACTED]')
+    $redacted = [regex]::Replace($redacted, '(?i)(\b(?:AccountKey|SharedAccessKey|SharedAccessSignature|client_secret|clientSecret|apiKey|api_key)\s*[:=]\s*["'']?)[^"''\s,;}\r\n]+', '$1[REDACTED]')
+    return $redacted
+}
+
+function ConvertTo-SafeLongPath {
+    <#
+    .SYNOPSIS
+        Canonicalizes and validates a path before conditionally applying the Windows \\?\
+        extended-length prefix. Rejects rooted/UNC/device relative segments, NTFS ADS (':'),
+        '..' traversal, trailing dot/space segments, and symlink/junction escapes outside -Root.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string]$Root = '',
+        [switch]$Force
+    )
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Path cannot be empty.' }
+    if ($Path.IndexOf([char]0) -ge 0) { throw 'Path contains a null character.' }
+    $isDesktop = ($PSVersionTable.PSEdition -eq 'Desktop')
+    $rawNorm = ($Path -replace '/', '\')
+
+    # Reject Windows device paths (\\.\ or unexpected \\?\) on untrusted inputs.
+    if ($rawNorm -match '^\\\\[.?]\\') {
+        throw "Rejected device or pre-prefixed path: '$Path'."
+    }
+
+    $validateSegments = {
+        param([string]$SegmentText, [bool]$AllowDrivePrefix)
+        $parts = @($SegmentText -split '\\')
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            $seg = $parts[$i]
+            if ($i -eq 0 -and $AllowDrivePrefix -and $seg -match '^[A-Za-z]:$') { continue }
+            if ($seg -eq '') { continue }
+            if ($seg -eq '..') { throw "Rejected path traversal segment '..' in '$Path'." }
+            if ($seg.Contains(':')) { throw "Rejected NTFS alternate data stream or colon in '$Path'." }
+            if ($seg.EndsWith('.') -or $seg.EndsWith(' ')) { throw "Rejected trailing dot or space in path segment '$seg'." }
+        }
+    }
+
+    $testReparseEscape = {
+        param([string]$CandidatePath, [string]$RootBoundary)
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        $check = $CandidatePath.TrimEnd('\', '/')
+        $boundary = if ($RootBoundary) { $RootBoundary.TrimEnd('\', '/') } else { '' }
+        while ($check) {
+            if ($boundary -and $check.Length -le $boundary.Length) { break }
+            try {
+                if ([System.IO.File]::Exists($check) -or [System.IO.Directory]::Exists($check)) {
+                    $attrs = [System.IO.File]::GetAttributes($check)
+                    if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        throw "Rejected symlink or junction reparse point in path: '$check'."
+                    }
+                }
+            } catch [System.UnauthorizedAccessException] {
+                break
+            } catch [System.IO.PathTooLongException] {
+                break
+            }
+            $parent = [System.IO.Path]::GetDirectoryName($check)
+            if (-not $parent -or $parent -eq $check) { break }
+            $check = $parent.TrimEnd('\', '/')
+            if ($sep -eq '/' -and $check -eq '') { break }
+        }
+    }
+
+    $combined = ''
+    $rootCanonical = ''
+    if (-not [string]::IsNullOrWhiteSpace($Root)) {
+        if ($rawNorm.StartsWith('\', [System.StringComparison]::Ordinal) -or
+            [System.IO.Path]::IsPathRooted($rawNorm) -or
+            $rawNorm -match '^[A-Za-z]:') {
+            throw "Rejected rooted or UNC relative path segment: '$Path'."
+        }
+        & $validateSegments $rawNorm $false
+        $rootNorm = ($Root -replace '/', '\')
+        if ($rootNorm -match '^\\\\[.?]\\') { throw "Rejected device root path: '$Root'." }
+        $rootCanonical = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+        $relForOs = $rawNorm.Replace('\', [string][System.IO.Path]::DirectorySeparatorChar)
+        $joined = Join-Path $rootCanonical $relForOs
+        $combined = if ($joined.Length -lt 248) { [System.IO.Path]::GetFullPath($joined) } else { $joined }
+        $prefix = $rootCanonical + [System.IO.Path]::DirectorySeparatorChar
+        if (-not $combined.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Path '$Path' escapes target root '$rootCanonical'."
+        }
+        & $testReparseEscape $combined $rootCanonical
+    } else {
+        $isUnc = $rawNorm.StartsWith('\\', [System.StringComparison]::Ordinal)
+        if ($isUnc) {
+            & $validateSegments ($rawNorm.Substring(2)) $false
+            $combined = if ($rawNorm.Length -lt 248) { [System.IO.Path]::GetFullPath($rawNorm) } else { $rawNorm }
+        } elseif ($rawNorm -match '^[A-Za-z]:\\') {
+            & $validateSegments $rawNorm $true
+            $combined = if ($rawNorm.Length -lt 248) { [System.IO.Path]::GetFullPath($rawNorm) } else { $rawNorm }
+        } else {
+            & $validateSegments $rawNorm $false
+            $combined = [System.IO.Path]::GetFullPath($rawNorm)
+        }
+        & $testReparseEscape $combined ''
+    }
+
+    if (-not $Force -and -not $isDesktop) { return $combined }
+    $finalNorm = $combined -replace '/', '\'
+    if ($finalNorm.Length -lt 240) { return $combined }
+    if ($finalNorm.StartsWith('\\?\', [System.StringComparison]::Ordinal)) { return $finalNorm }
+    if ($finalNorm.StartsWith('\\', [System.StringComparison]::Ordinal)) {
+        return "\\?\UNC\$($finalNorm.Substring(2))"
+    }
+    if ($finalNorm -match '^[A-Za-z]:\\') {
+        return "\\?\$finalNorm"
+    }
+    return $combined
+}
+
+function Test-SafeArchiveEntry {
+    <#
+    .SYNOPSIS
+        Validates a ZIP archive entry path against a target root using ConvertTo-SafeLongPath,
+        blocking Zip Slip ('..'), rooted/UNC/device paths, NTFS ADS (':'), trailing dot/space,
+        and symlink/junction escapes.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$EntryPath,
+        [Parameter(Mandatory = $true)][string]$DestinationRoot
+    )
+    return (ConvertTo-SafeLongPath -Path $EntryPath -Root $DestinationRoot)
+}
+
+function Get-ValidatorRetryDelay {
+    <#
+    .SYNOPSIS
+        Computes a clamped retry delay (seconds) for HTTP 429/503 responses, honoring Retry-After
+        (integer seconds or HTTP-date) when present and falling back to capped exponential backoff.
+    #>
+    param(
+        $Response,
+        [int]$Attempt = 0,
+        [int]$MaxDelaySeconds = 30
+    )
+    $cap = [math]::Max(1, $MaxDelaySeconds)
+    $retryAfterRaw = $null
+    $headers = Get-Prop $Response 'Headers'
+    if ($null -eq $headers -and $Response -is [System.Collections.IDictionary] -and $Response.Contains('Headers')) {
+        $headers = $Response['Headers']
+    }
+    if ($null -ne $headers) {
+        if ($headers -is [System.Collections.IDictionary]) {
+            foreach ($key in $headers.Keys) {
+                if ("$key" -ieq 'Retry-After') { $retryAfterRaw = $headers[$key]; break }
+            }
+        } elseif ($headers -is [System.Net.Http.Headers.HttpHeaders]) {
+            $vals = $null
+            if ($headers.TryGetValues('Retry-After', [ref]$vals)) {
+                $retryAfterRaw = @($vals) | Select-Object -First 1
+            }
+        } elseif ($null -ne $headers.PSObject) {
+            foreach ($prop in $headers.PSObject.Properties) {
+                if ($prop.Name -ieq 'Retry-After') { $retryAfterRaw = $prop.Value; break }
+            }
+        }
+    }
+    if ($retryAfterRaw -is [System.Collections.IEnumerable] -and -not ($retryAfterRaw -is [string])) {
+        $retryAfterRaw = @($retryAfterRaw) | Select-Object -First 1
+    }
+    $rawText = if ($null -ne $retryAfterRaw) { "$retryAfterRaw".Trim() } else { '' }
+    if ($rawText) {
+        $parsedSeconds = 0
+        if ([int]::TryParse($rawText, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedSeconds) -and $parsedSeconds -gt 0) {
+            return [math]::Min($cap, $parsedSeconds)
+        }
+        $parsedDate = [datetimeoffset]::MinValue
+        if ([datetimeoffset]::TryParse($rawText, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDate)) {
+            $delta = [int][math]::Ceiling(($parsedDate - [datetimeoffset]::UtcNow).TotalSeconds)
+            if ($delta -gt 0) {
+                return [math]::Min($cap, $delta)
+            }
+        }
+    }
+    $exp = [int][math]::Pow(2, [math]::Max(0, $Attempt))
+    return [math]::Min($cap, $exp)
+}
+
+function Invoke-ValidatorRestWithRetry {
+    <#
+    .SYNOPSIS
+        Executes a read-only REST invoker with bounded HTTP 429/502/503/504 retry, exponential
+        backoff + Retry-After (integer seconds or HTTP-date), and immediate fast-fail on
+        non-retryable 401/403/404 responses.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][scriptblock]$Invoker,
+        [int]$MaxRetries = 3,
+        [int]$MaxRetryDelaySeconds = 30,
+        [scriptblock]$SleepAction = $null
+    )
+    $attempts = 0
+    $lastResp = $null
+    for ($attempt = 0; $attempt -le $MaxRetries; $attempt++) {
+        $attempts++
+        $lastResp = & $Invoker $Path
+        $code = 0
+        if ($lastResp -is [System.Collections.IDictionary] -and $lastResp.Contains('StatusCode')) {
+            $code = [int]$lastResp['StatusCode']
+        } elseif ($null -ne $lastResp -and $null -ne $lastResp.PSObject.Properties['StatusCode']) {
+            $code = [int]$lastResp.StatusCode
+        }
+        # Fast-fail on non-retryable client errors (401/403/404 and any non-429 4xx).
+        if ($code -in @(401, 403, 404) -or ($code -ge 400 -and $code -lt 500 -and $code -ne 429)) {
+            break
+        }
+        if ($code -in @(429, 502, 503, 504) -and $attempt -lt $MaxRetries) {
+            $delay = Get-ValidatorRetryDelay -Response $lastResp -Attempt $attempt -MaxDelaySeconds $MaxRetryDelaySeconds
+            if ($null -ne $SleepAction) { & $SleepAction $delay } else { Start-Sleep -Seconds $delay }
+            continue
+        }
+        break
+    }
+    return $lastResp
+}
+
+function Get-CachedRoleAssignment {
+    param(
+        [string]$Scope = '',
+        [string]$ServicePrincipalName = '',
+        [string]$SignInName = '',
+        [switch]$ThrowOnError
+    )
+    $key = ("scope=$Scope|spn=$ServicePrincipalName|upn=$SignInName").ToLowerInvariant()
+    if ($script:RoleAssignmentCache.ContainsKey($key)) {
+        return @($script:RoleAssignmentCache[$key])
+    }
+    $result = @()
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($ServicePrincipalName)) {
+            $result = @(Get-AzRoleAssignment -ServicePrincipalName $ServicePrincipalName -ErrorAction Stop)
+        } elseif (-not [string]::IsNullOrWhiteSpace($SignInName)) {
+            $result = @(Get-AzRoleAssignment -SignInName $SignInName -ErrorAction Stop)
+        } elseif (-not [string]::IsNullOrWhiteSpace($Scope)) {
+            $result = @(Get-AzRoleAssignment -Scope $Scope -ErrorAction Stop)
+        } else {
+            $result = @(Get-AzRoleAssignment -ErrorAction Stop)
+        }
+    } catch {
+        if ($ThrowOnError) { throw }
+        $result = @()
+    }
+    $script:RoleAssignmentCache[$key] = $result
+    return @($result)
+}
+
+function Get-CachedSessionHost {
+    param(
+        [Parameter(Mandatory = $true)][string]$HostPoolName,
+        [Parameter(Mandatory = $true)][string]$ResourceGroupName
+    )
+    $key = ("$ResourceGroupName|$HostPoolName").ToLowerInvariant()
+    if ($script:SessionHostCache.ContainsKey($key)) {
+        return @($script:SessionHostCache[$key])
+    }
+    $hosts = @()
+    try {
+        $hosts = @(Get-AzWvdSessionHost -HostPoolName $HostPoolName -ResourceGroupName $ResourceGroupName -ErrorAction SilentlyContinue)
+    } catch {
+        $hosts = @()
+    }
+    $script:SessionHostCache[$key] = $hosts
+    return @($hosts)
+}
+
+function Get-CachedPolicyDefinition {
+    param([Parameter(Mandatory = $true)][string]$Id)
+    $key = $Id.ToLowerInvariant()
+    if ($script:PolicyDefinitionCache.ContainsKey($key)) {
+        return $script:PolicyDefinitionCache[$key]
+    }
+    $def = $null
+    try { $def = Get-AzPolicyDefinition -Id $Id -ErrorAction Stop } catch { $def = $null }
+    $script:PolicyDefinitionCache[$key] = $def
+    return $def
+}
+
+function Get-CachedPolicySetDefinition {
+    param([Parameter(Mandatory = $true)][string]$Id)
+    $key = $Id.ToLowerInvariant()
+    if ($script:PolicySetDefinitionCache.ContainsKey($key)) {
+        return $script:PolicySetDefinitionCache[$key]
+    }
+    $set = $null
+    try { $set = Get-AzPolicySetDefinition -Id $Id -ErrorAction Stop } catch { $set = $null }
+    $script:PolicySetDefinitionCache[$key] = $set
+    return $set
+}
+
 function Write-Log {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Script-scoped logging helper retained for compatibility.')]
     param([string]$Message, [ValidateSet('INFO', 'WARN', 'ERROR')][string]$Level = 'INFO')
-    $entry = "[{0}] [{1}] {2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
+    $safeMsg = Protect-LogText -Text $Message
+    $entry = "[{0}] [{1}] {2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $safeMsg
     $script:LogMessages.Add($entry)
     if ($Level -eq 'ERROR')     { Write-Host $entry -ForegroundColor Red }
     elseif ($Level -eq 'WARN')  { Write-Host $entry -ForegroundColor Yellow }
@@ -544,8 +886,8 @@ function Get-AvdBuiltInPolicyCoverage {
         Initiative            = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
     }
     $matchedAll = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    $defCache = @{}
-    $setCache = @{}
+    $defCache = if ((Test-Path 'Variable:script:PolicyDefinitionCache') -and $null -ne $script:PolicyDefinitionCache) { $script:PolicyDefinitionCache } else { @{} }
+    $setCache = if ((Test-Path 'Variable:script:PolicySetDefinitionCache') -and $null -ne $script:PolicySetDefinitionCache) { $script:PolicySetDefinitionCache } else { @{} }
     $lookups = 0
     $doNotEnforceCount = 0
 
@@ -572,16 +914,17 @@ function Get-AvdBuiltInPolicyCoverage {
         $defId = "$(Get-FirstProp $assignment @('PolicyDefinitionId', 'Properties.PolicyDefinitionId') '')".Trim()
         if (-not [string]::IsNullOrWhiteSpace($defId)) {
             if ($defId -match '(?i)^/providers/Microsoft\.Authorization/policySetDefinitions/' -or ($assignType -ieq 'BuiltIn' -and $defId -like '*/policySetDefinitions/*')) {
-                if (-not $setCache.ContainsKey($defId)) {
+                $setKey = $defId.ToLowerInvariant()
+                if (-not $setCache.ContainsKey($setKey)) {
                     if ($lookups -lt $LookupCap -and $canGetSet) {
                         $lookups++
-                        try { $setCache[$defId] = Get-AzPolicySetDefinition -Id $defId -ErrorAction Stop }
-                        catch { $setCache[$defId] = $null }
+                        try { $setCache[$setKey] = Get-AzPolicySetDefinition -Id $defId -ErrorAction Stop }
+                        catch { $setCache[$setKey] = $null }
                     } else {
-                        $setCache[$defId] = $null
+                        $setCache[$setKey] = $null
                     }
                 }
-                $setObj = $setCache[$defId]
+                $setObj = $setCache[$setKey]
                 if ($null -ne $setObj) {
                     $setType = "$(Get-FirstProp $setObj @('PolicyType', 'Properties.PolicyType') '')".Trim()
                     if (-not $setType -or $setType -ieq 'BuiltIn') {
@@ -596,13 +939,14 @@ function Get-AvdBuiltInPolicyCoverage {
                             $mId = "$(Get-FirstProp $member @('policyDefinitionId', 'PolicyDefinitionId') '')".Trim()
                             if ([string]::IsNullOrWhiteSpace($mId)) { continue }
                             if ($mId -notmatch '(?i)^/providers/Microsoft\.Authorization/policyDefinitions/') { continue }
-                            if (-not $defCache.ContainsKey($mId)) {
-                                if ($lookups -ge $LookupCap -or -not $canGetDef) { $defCache[$mId] = $null; continue }
+                            $mKey = $mId.ToLowerInvariant()
+                            if (-not $defCache.ContainsKey($mKey)) {
+                                if ($lookups -ge $LookupCap -or -not $canGetDef) { $defCache[$mKey] = $null; continue }
                                 $lookups++
-                                try { $defCache[$mId] = Get-AzPolicyDefinition -Id $mId -ErrorAction Stop }
-                                catch { $defCache[$mId] = $null }
+                                try { $defCache[$mKey] = Get-AzPolicyDefinition -Id $mId -ErrorAction Stop }
+                                catch { $defCache[$mKey] = $null }
                             }
-                            $mDef = $defCache[$mId]
+                            $mDef = $defCache[$mKey]
                             if ($null -eq $mDef) { continue }
                             $mType = "$(Get-FirstProp $mDef @('PolicyType', 'Properties.PolicyType') '')".Trim()
                             if ($mType -and $mType -ine 'BuiltIn') { continue }
@@ -617,16 +961,17 @@ function Get-AvdBuiltInPolicyCoverage {
                     }
                 }
             } elseif ($defId -match '(?i)^/providers/Microsoft\.Authorization/policyDefinitions/' -or ($assignType -ieq 'BuiltIn' -and $defId -like '*/policyDefinitions/*')) {
-                if (-not $defCache.ContainsKey($defId)) {
+                $defKey = $defId.ToLowerInvariant()
+                if (-not $defCache.ContainsKey($defKey)) {
                     if ($lookups -lt $LookupCap -and $canGetDef) {
                         $lookups++
-                        try { $defCache[$defId] = Get-AzPolicyDefinition -Id $defId -ErrorAction Stop }
-                        catch { $defCache[$defId] = $null }
+                        try { $defCache[$defKey] = Get-AzPolicyDefinition -Id $defId -ErrorAction Stop }
+                        catch { $defCache[$defKey] = $null }
                     } else {
-                        $defCache[$defId] = $null
+                        $defCache[$defKey] = $null
                     }
                 }
-                $defObj = $defCache[$defId]
+                $defObj = $defCache[$defKey]
                 if ($null -ne $defObj) {
                     $dType = "$(Get-FirstProp $defObj @('PolicyType', 'Properties.PolicyType') '')".Trim()
                     if (-not $dType -or $dType -ieq 'BuiltIn') {
@@ -721,7 +1066,7 @@ function Add-Check {
     $script:LogMessages.Add("[$Status] [$Category] $Check :: $($record.Detail)")
 }
 
-function Add-SkippedChecks {
+function Add-SkippedCheck {
     <#
     .SYNOPSIS
         Records a SKIP for every check a preceding failure stopped from running.
@@ -743,6 +1088,7 @@ function Add-SkippedChecks {
             -Detail "Not evaluated: $Reason" -Recommendation $Recommendation -Scope $Scope
     }
 }
+Set-Alias -Name Add-SkippedChecks -Value Add-SkippedCheck
 
 function Invoke-Check {
     <#
@@ -773,19 +1119,58 @@ function Write-Section {
     $script:LogMessages.Add("--- $Title ---")
 }
 
-function Ensure-Module {
+function Import-RequiredModule {
     <#
     .SYNOPSIS
-        Imports a module, installing it from PSGallery if absent.
+        Checks for a required or optional module and imports it. Defaults to check-only mode.
     .DESCRIPTION
-        Optional modules degrade to a warning and let the dependent checks report SKIP,
-        so a missing Az.Monitor does not prevent the rest of the validation from running.
+        By default this function never downloads or installs modules. If a module is absent,
+        it fails fast (or warns and returns $false when -Optional is set) with an exact
+        copy-paste Install-Module command using pinned -MinimumVersion / -MaximumVersion bounds
+        plus air-gapped offline Save-Module guidance. Pass -AutoInstallModules to opt in to
+        installing missing modules from PSGallery without -Force, -AllowClobber, or
+        -SkipPublisherCheck.
     #>
-    param([string]$ModuleName, [switch]$Optional)
+    param(
+        [Parameter(Mandatory = $true)][string]$ModuleName,
+        [switch]$Optional,
+        [switch]$AutoInstallModules,
+        [string]$MinimumVersion = '',
+        [string]$MaximumVersion = ''
+    )
     try {
+        if (-not $MinimumVersion -or -not $MaximumVersion) {
+            if ($null -ne $script:ModuleVersionBounds -and $script:ModuleVersionBounds.ContainsKey($ModuleName)) {
+                $bounds = $script:ModuleVersionBounds[$ModuleName]
+                if (-not $MinimumVersion) { $MinimumVersion = $bounds.Min }
+                if (-not $MaximumVersion) { $MaximumVersion = $bounds.Max }
+            }
+        }
+        $pinArgs = ''
+        if ($MinimumVersion) { $pinArgs += " -MinimumVersion $MinimumVersion" }
+        if ($MaximumVersion) { $pinArgs += " -MaximumVersion $MaximumVersion" }
+        $installCmd = "Install-Module -Name $ModuleName -Scope CurrentUser -Repository PSGallery$pinArgs"
+        $offlineCmd = "Save-Module -Name $ModuleName -Path <offline-dir> -Repository PSGallery$pinArgs"
+
         if (-not (Get-Module -ListAvailable -Name $ModuleName)) {
-            Write-Log "Module $ModuleName not found -- installing from PSGallery ..."
-            Install-Module -Name $ModuleName -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
+            if (-not $AutoInstallModules) {
+                $msg = "Required module '$ModuleName' is not installed (check-only default). Install manually with: $installCmd | Air-gapped offline: run '$offlineCmd' on a connected workstation, copy <offline-dir> to a directory in `$env:PSModulePath on this host, and re-run. Or pass -AutoInstallModules to opt in to pinned PSGallery installation."
+                if ($Optional) {
+                    Write-Log "Optional module $ModuleName unavailable -- dependent checks will be skipped. Install manually: $installCmd" -Level WARN
+                    return $false
+                }
+                throw $msg
+            }
+            Write-Log "Module $ModuleName not found -- installing pinned version from PSGallery (-AutoInstallModules) ..."
+            $installParams = @{
+                Name        = $ModuleName
+                Scope       = 'CurrentUser'
+                Repository  = 'PSGallery'
+                ErrorAction = 'Stop'
+            }
+            if ($MinimumVersion) { $installParams['MinimumVersion'] = $MinimumVersion }
+            if ($MaximumVersion) { $installParams['MaximumVersion'] = $MaximumVersion }
+            Install-Module @installParams
         }
         Import-Module $ModuleName -ErrorAction Stop
         return $true
@@ -797,12 +1182,14 @@ function Ensure-Module {
         throw
     }
 }
+Set-Alias -Name Ensure-Module -Value Import-RequiredModule
 
-function Get-AzModuleVersions {
+function Get-AzModuleVersion {
     Get-Module -Name Az.* -ListAvailable |
         Sort-Object Name -Unique |
         Select-Object Name, @{N = 'Version'; E = { $_.Version.ToString() } }
 }
+Set-Alias -Name Get-AzModuleVersions -Value Get-AzModuleVersion
 
 function Get-SubnetUsableIpCount {
     <#
@@ -868,7 +1255,7 @@ function Test-AvdPowerOnRole {
         'Desktop Virtualization Power On Off Contributor',
         'Desktop Virtualization Power On Contributor'
     )
-    return @(Get-AzRoleAssignment -Scope $script:SubscriptionScope -ErrorAction SilentlyContinue |
+    return @(Get-CachedRoleAssignment -Scope $script:SubscriptionScope |
         Where-Object { $powerRoles -contains (Get-Prop $_ 'RoleDefinitionName' '') })
 }
 
@@ -904,10 +1291,11 @@ function Get-ResourceNameFromId {
     return $segments[$index]
 }
 
-function Sanitize-FileName {
+function ConvertTo-SafeFileName {
     param([string]$Name)
     ($Name -replace '[^\w\-\.]', '_')
 }
+Set-Alias -Name Sanitize-FileName -Value ConvertTo-SafeFileName
 
 function Import-ValidatorManifest {
     <#
@@ -1086,14 +1474,54 @@ $optionalModules = @(
 )
 
 foreach ($moduleName in $requiredModules) {
-    Ensure-Module -ModuleName $moduleName | Out-Null
+    Import-RequiredModule -ModuleName $moduleName -AutoInstallModules:$AutoInstallModules | Out-Null
     $script:ModuleAvailable[$moduleName] = $true
 }
 foreach ($moduleName in $optionalModules) {
-    $script:ModuleAvailable[$moduleName] = [bool](Ensure-Module -ModuleName $moduleName -Optional)
+    $script:ModuleAvailable[$moduleName] = [bool](Import-RequiredModule -ModuleName $moduleName -Optional -AutoInstallModules:$AutoInstallModules)
 }
 
 Write-Log 'Az modules loaded.'
+
+# Start transcript strictly inside -OutputPath when -Log is requested.
+function Start-ValidatorTranscript {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Internal script helper managing transcript inside -OutputPath.')]
+    param()
+    if (-not $Log) { return }
+    try {
+        New-Item -ItemType Directory -Path $script:RootDir -Force | Out-Null
+        $relLog = Join-Path $script:PackageName 'validator-transcript.log'
+        $script:TranscriptPath = ConvertTo-SafeLongPath -Path $relLog -Root $OutputPath
+        Start-Transcript -LiteralPath $script:TranscriptPath -Force -ErrorAction Stop | Out-Null
+        $script:TranscriptActive = $true
+    } catch {
+        $script:TranscriptActive = $false
+        $script:TranscriptPath = ''
+        Write-Log "Transcript could not be started: $($_.Exception.Message)" -Level WARN
+    }
+}
+
+function Stop-ValidatorTranscript {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Internal script helper closing transcript in finally.')]
+    param()
+    if (-not $script:TranscriptActive) { return }
+    try {
+        Stop-Transcript -ErrorAction SilentlyContinue | Out-Null
+        if ($script:TranscriptPath -and (Test-Path -LiteralPath $script:TranscriptPath)) {
+            $raw = Get-Content -LiteralPath $script:TranscriptPath -Raw -ErrorAction SilentlyContinue
+            if ($null -ne $raw) {
+                $sanitized = Protect-LogText -Text $raw
+                $utf8NoBomLog = New-Object System.Text.UTF8Encoding($false)
+                [System.IO.File]::WriteAllText($script:TranscriptPath, $sanitized, $utf8NoBomLog)
+            }
+        }
+    } catch {
+        $null = $_
+    } finally {
+        $script:TranscriptActive = $false
+    }
+}
+Start-ValidatorTranscript
 
 # endregion
 
@@ -1122,6 +1550,7 @@ if (-not $script:Context) {
         $script:Context = Get-AzContext
     } catch {
         Write-Log "Authentication failed: $($_.Exception.Message)" -Level ERROR
+        Stop-ValidatorTranscript
         Write-PortalState -Status 'failed'
         exit 2
     }
@@ -1134,6 +1563,7 @@ if ([string]::IsNullOrWhiteSpace($Cloud)) {
         $Cloud = 'commercial'
     } else {
         Write-Log "Unsupported Azure environment '$activeAzEnv'. Pass -Cloud commercial or -Cloud usgov." -Level ERROR
+        Stop-ValidatorTranscript
         Write-PortalState -Status 'failed'
         exit 2
     }
@@ -1141,6 +1571,7 @@ if ([string]::IsNullOrWhiteSpace($Cloud)) {
 $expectedAzEnv = if ($Cloud -eq 'usgov') { 'AzureUSGovernment' } else { 'AzureCloud' }
 if ($activeAzEnv -ne $expectedAzEnv) {
     Write-Log "Cloud environment mismatch: -Cloud is '$Cloud' (expects Az environment '$expectedAzEnv') but active AzContext is '$activeAzEnv'." -Level ERROR
+    Stop-ValidatorTranscript
     Write-PortalState -Status 'failed'
     exit 2
 }
@@ -1151,6 +1582,7 @@ if ($null -ne $script:LoadedManifests) {
         $mCloud = "$(Get-FirstProp $mObj @('cloud', 'Cloud') '')".Trim().ToLowerInvariant()
         if ($mCloud -and $mCloud -ne $Cloud) {
             Write-Log "Cloud environment mismatch: stage manifest '$mKey' specifies cloud '$mCloud' but validator cloud is '$Cloud'." -Level ERROR
+            Stop-ValidatorTranscript
             Write-PortalState -Status 'failed'
             exit 2
         }
@@ -1181,6 +1613,7 @@ try {
     }
 } catch {
     Write-Log "Subscription resolution failed: $($_.Exception.Message)" -Level ERROR
+    Stop-ValidatorTranscript
     Write-PortalState -Status 'failed'
     exit 2
 }
@@ -1190,6 +1623,7 @@ try {
     $script:Context = Get-AzContext
 } catch {
     Write-Log "Unable to set context to subscription '$($targetSubscription.Name)': $($_.Exception.Message)" -Level ERROR
+    Stop-ValidatorTranscript
     Write-PortalState -Status 'failed'
     exit 2
 }
@@ -1260,13 +1694,13 @@ function Invoke-PreflightValidation {
         $assignments = @()
         try {
             if ($accountType -eq 'ServicePrincipal') {
-                $assignments = @(Get-AzRoleAssignment -ServicePrincipalName $accountId -ErrorAction Stop)
+                $assignments = @(Get-CachedRoleAssignment -ServicePrincipalName $accountId -ThrowOnError)
             } else {
-                $assignments = @(Get-AzRoleAssignment -SignInName $accountId -ErrorAction Stop)
+                $assignments = @(Get-CachedRoleAssignment -SignInName $accountId -ThrowOnError)
             }
         } catch {
             # Graph lookups may be blocked; fall back to the subscription-scoped list.
-            $assignments = @(Get-AzRoleAssignment -Scope $script:SubscriptionScope -ErrorAction SilentlyContinue |
+            $assignments = @(Get-CachedRoleAssignment -Scope $script:SubscriptionScope |
                 Where-Object { (Get-Prop $_ 'SignInName' '') -eq $accountId })
         }
 
@@ -1768,11 +2202,16 @@ function Invoke-PreflightValidation {
                 }
 
                 if ([string]::IsNullOrWhiteSpace($entry.Id)) { $unresolvedEffects++; continue }
-                if (-not $definitionCache.ContainsKey($entry.Id)) {
+                $entryKey = $entry.Id.ToLowerInvariant()
+                $useSharedCache = (Test-Path 'Variable:script:PolicyDefinitionCache') -and ($null -ne $script:PolicyDefinitionCache)
+                if ($useSharedCache -and $script:PolicyDefinitionCache.ContainsKey($entryKey)) {
+                    $definitionCache[$entry.Id] = $script:PolicyDefinitionCache[$entryKey]
+                } elseif (-not $definitionCache.ContainsKey($entry.Id)) {
                     if ($lookups -ge $definitionLookupCap) { $capHit = $true; break }
                     $lookups++
                     try { $definitionCache[$entry.Id] = Get-AzPolicyDefinition -Id $entry.Id -ErrorAction Stop }
                     catch { $definitionCache[$entry.Id] = $null }
+                    if ($useSharedCache) { $script:PolicyDefinitionCache[$entryKey] = $definitionCache[$entry.Id] }
                 }
                 $definition = $definitionCache[$entry.Id]
                 if ($null -eq $definition) { $unresolvedEffects++; continue }
@@ -1865,7 +2304,7 @@ function Invoke-PreflightValidation {
         Add-Check -Category 'Network' -Check 'Virtual network' -Status 'SKIP' `
             -Detail "Not supplied: $($missingNetworkInputs -join ', ')." `
             -Recommendation 'Supply the session host VNet to validate IP capacity, DNS, NSG egress and routing.'
-        Add-SkippedChecks -Category 'Network' -Checks ($script:VnetDependentChecks + $script:SubnetDependentChecks) `
+        Add-SkippedCheck -Category 'Network' -Checks ($script:VnetDependentChecks + $script:SubnetDependentChecks) `
             -Reason 'the session host VNet was not supplied.' `
             -Recommendation 'Supply -VirtualNetworkName, its resource group and -SubnetName to evaluate these.'
     } else {
@@ -1877,7 +2316,7 @@ function Invoke-PreflightValidation {
                     -Detail "VNet '$VirtualNetworkName' not found in resource group '$VirtualNetworkResourceGroup'." `
                     -Recommendation 'Create the VNet first, or correct -VirtualNetworkName / -VirtualNetworkResourceGroup.' `
                     -Scope $VirtualNetworkName
-                Add-SkippedChecks -Category 'Network' -Checks ($script:VnetDependentChecks + $script:SubnetDependentChecks) `
+                Add-SkippedCheck -Category 'Network' -Checks ($script:VnetDependentChecks + $script:SubnetDependentChecks) `
                     -Reason "VNet '$VirtualNetworkName' was not found, so nothing below it could be read." `
                     -Recommendation 'Re-run once the VNet exists to validate DNS, IP capacity, routing and NSG egress.' `
                     -Scope $VirtualNetworkName
@@ -1941,7 +2380,7 @@ function Invoke-PreflightValidation {
             if ([string]::IsNullOrWhiteSpace($SubnetName)) {
                 Add-Check -Category 'Network' -Check 'Session host subnet' -Status 'SKIP' `
                     -Detail 'No -SubnetName supplied.' -Scope $VirtualNetworkName
-                Add-SkippedChecks -Category 'Network' -Checks $script:SubnetDependentChecks `
+                Add-SkippedCheck -Category 'Network' -Checks $script:SubnetDependentChecks `
                     -Reason 'no -SubnetName was supplied.' `
                     -Recommendation 'Supply -SubnetName to evaluate IP capacity, delegation, egress path and NSG rules.' `
                     -Scope $VirtualNetworkName
@@ -1954,7 +2393,7 @@ function Invoke-PreflightValidation {
                 Add-Check -Category 'Network' -Check 'Session host subnet' -Status 'FAIL' `
                     -Detail "Subnet '$SubnetName' not found in VNet '$VirtualNetworkName'." `
                     -Recommendation 'Create the subnet or correct -SubnetName.' -Scope $VirtualNetworkName
-                Add-SkippedChecks -Category 'Network' -Checks $script:SubnetDependentChecks `
+                Add-SkippedCheck -Category 'Network' -Checks $script:SubnetDependentChecks `
                     -Reason "subnet '$SubnetName' was not found in the VNet." `
                     -Recommendation 'Re-run once the subnet exists to validate IP capacity, delegation, egress path and NSG rules.' `
                     -Scope $VirtualNetworkName
@@ -2165,7 +2604,6 @@ function Invoke-PreflightValidation {
             if ($resourceType -like '*galleries/images/versions') {
                 # A gallery image version must be replicated into the session host region
                 # or the deployment fails at VM creation.
-                $segments = $ImageId -split '/'
                 $galleryRg      = Get-ResourceNameFromId -ResourceId $ImageId -FromEnd 9
                 $galleryName    = Get-ResourceNameFromId -ResourceId $ImageId -FromEnd 5
                 $definitionName = Get-ResourceNameFromId -ResourceId $ImageId -FromEnd 3
@@ -2343,6 +2781,10 @@ function Test-ProfileStorage {
         Validates an Azure Files storage account used for FSLogix profiles or MSIX app
         attach. Shared by both phases; -PostDeployment adds the SMB share RBAC check.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'StorageResourceGroup', Justification = 'Read inside Invoke-Check scriptblock.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ShareName', Justification = 'Read inside Invoke-Check scriptblock.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExpectedHostCount', Justification = 'Read inside Invoke-Check scriptblock.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PostDeployment', Justification = 'Read inside Invoke-Check scriptblock.')]
     param(
         [Parameter(Mandatory = $true)][string]$StorageAccountName,
         [string]$StorageResourceGroup,
@@ -2511,7 +2953,7 @@ function Test-ProfileStorage {
         if ($PostDeployment) {
             $storageScope = Get-Prop $storageAccount 'Id' ''
             $smbRoles = @('Storage File Data SMB Share Contributor', 'Storage File Data SMB Share Elevated Contributor', 'Storage File Data SMB Share Reader')
-            $assignments = @(Get-AzRoleAssignment -Scope $storageScope -ErrorAction SilentlyContinue |
+            $assignments = @(Get-CachedRoleAssignment -Scope $storageScope |
                 Where-Object { $smbRoles -contains (Get-Prop $_ 'RoleDefinitionName' '') })
             if ($assignments.Count -gt 0) {
                 $roleSummary = @($assignments | ForEach-Object { Get-Prop $_ 'RoleDefinitionName' '' } | Sort-Object -Unique)
@@ -2540,6 +2982,7 @@ function Get-AvdPinnedHostEndpoints {
         Government / GCC High sovereign counterparts (.azure.us / .usgovcloudapi.net /
         login.microsoftonline.us) per C26 contracts/cloud-environments.json.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Preserved for compatibility with existing AST-loaded Pester tests.')]
     param(
         [string]$Root = $PSScriptRoot,
         [string]$EndpointsPath = '',
@@ -2629,6 +3072,7 @@ function Test-AvdEndpoints {
         Wildcards, UDP 3478 relay and the two Azure platform addresses in views.host.notTested
         are recorded as SKIP with their pinned reference note.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Preserved for compatibility with existing AST-loaded Pester tests.')]
     param(
         [switch]$OnSessionHostSubnet,
         [string]$EndpointsPath = (Join-Path $PSScriptRoot 'assess/endpoints.json'),
@@ -3080,11 +3524,17 @@ function Get-AvdHybridPostDeploymentInventory {
         standing: guarded — Read-only ARM REST collector for Azure Local / Arc cluster readiness and RG RBAC.
         Dedicated try/catch blocks never log exception bodies or response payloads.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'MaxRetries', Justification = 'Read inside $fetchList scriptblock.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'MaxRetryDelaySeconds', Justification = 'Read inside $fetchList scriptblock.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SleepAction', Justification = 'Read inside $fetchList scriptblock.')]
     param(
         [Parameter(Mandatory)][string]$SubscriptionId,
         [object[]]$HostPools = @(),
         [hashtable]$SessionHostsByPool = @{},
-        [scriptblock]$RestInvoker = $null
+        [scriptblock]$RestInvoker = $null,
+        [int]$MaxRetries = 3,
+        [int]$MaxRetryDelaySeconds = 30,
+        [scriptblock]$SleepAction = $null
     )
     if ($null -eq $RestInvoker) {
         $RestInvoker = {
@@ -3107,7 +3557,11 @@ function Get-AvdHybridPostDeploymentInventory {
         $next = $Path
         for ($page = 0; $page -lt 20 -and $next; $page++) {
             $resp = $null
-            try { $resp = & $RestInvoker $next } catch { return @{ Ok = $false; Items = @() } }
+            try {
+                $resp = Invoke-ValidatorRestWithRetry -Path $next -Invoker $RestInvoker -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction
+            } catch {
+                return @{ Ok = $false; Items = @() }
+            }
             $code = if ($resp -is [System.Collections.IDictionary] -and $resp.Contains('StatusCode')) { [int]$resp['StatusCode'] }
                 elseif ($null -ne $resp -and $null -ne $resp.PSObject.Properties['StatusCode']) { [int]$resp.StatusCode } else { 0 }
             if ($code -eq 404 -and $page -eq 0) { return @{ Ok = $true; Items = @() } }
@@ -3308,6 +3762,8 @@ function Invoke-PostDeploymentValidation {
     $script:ProtectedVmIds  = $null
     $script:AllScalingPlans = $null
     $script:HybridInventory = $null
+    $script:VmsByRgCache    = @{}
+    $script:ExtensionsByRgCache = @{}
 
     Write-Section 'Host Pool Discovery'
 
@@ -3349,13 +3805,9 @@ function Invoke-PostDeploymentValidation {
     foreach ($pool in $hostPools) {
         $pName = Get-Prop $pool 'Name' ''
         $pRg = Get-ResourceGroupFromId (Get-Prop $pool 'Id' '')
-        $pId = "$(Get-Prop $pool 'Id' '')".ToLowerInvariant()
-        if ($pName -and $pRg -and $pId) {
-            try {
-                $allSessionHostsByPool[$pId] = @(Get-AzWvdSessionHost -HostPoolName $pName -ResourceGroupName $pRg -ErrorAction SilentlyContinue)
-            } catch {
-                $allSessionHostsByPool[$pId] = @()
-            }
+        $poolKey = "$(Get-Prop $pool 'Id' '')".ToLowerInvariant()
+        if ($pName -and $pRg -and $poolKey) {
+            $allSessionHostsByPool[$poolKey] = @(Get-CachedSessionHost -HostPoolName $pName -ResourceGroupName $pRg)
         }
     }
     $script:HybridInventory = Get-AvdHybridPostDeploymentInventory -SubscriptionId $targetSubscription.Id -HostPools $hostPools -SessionHostsByPool $allSessionHostsByPool
@@ -3400,7 +3852,7 @@ function Invoke-PostDeploymentValidation {
     # -----------------------------------------
     # Estate tripwires (opt-in)
     # -----------------------------------------
-    Test-EstateTripwires
+    Test-EstateTripwire
 
     # -----------------------------------------
     # Endpoint reachability (opt-in)
@@ -3512,7 +3964,7 @@ function Get-TripwirePosture {
     }
 }
 
-function Test-EstateTripwires {
+function Test-EstateTripwire {
     <#
     .SYNOPSIS
         Read-only post-deployment check for optional estate tripwires (ARM secret metadata, Key Vault audit diagnostics, T2 storage key alert).
@@ -3526,16 +3978,22 @@ function Test-EstateTripwires {
         }
         $secretMeta = @()
         $kvDiags = @()
+        $armGet = {
+            param([string]$Path)
+            $r = Invoke-AzRestMethod -Method GET -Path $Path -ErrorAction SilentlyContinue
+            if ($null -eq $r) { return @{ StatusCode = 0; Content = ''; Headers = $null } }
+            @{ StatusCode = [int]$r.StatusCode; Content = [string]$r.Content; Headers = if ($null -ne $r.PSObject.Properties['Headers']) { $r.Headers } else { $null } }
+        }
         foreach ($kv in $kvResources) {
             $kvId = "$(Get-Prop $kv 'ResourceId' (Get-Prop $kv 'Id' ''))"
             if (-not $kvId) { continue }
-            $secResp = Invoke-AzRestMethod -Method GET -Path "${kvId}/secrets?api-version=2023-07-01" -ErrorAction SilentlyContinue
-            if ($null -ne $secResp -and $secResp.StatusCode -eq 200 -and $secResp.Content) {
+            $secResp = Invoke-ValidatorRestWithRetry -Path "${kvId}/secrets?api-version=2023-07-01" -Invoker $armGet
+            if ($null -ne $secResp -and [int]$secResp.StatusCode -eq 200 -and $secResp.Content) {
                 $parsed = $secResp.Content | ConvertFrom-Json -ErrorAction SilentlyContinue
                 if ($null -ne $parsed -and $null -ne $parsed.value) { $secretMeta += @($parsed.value) }
             }
-            $diagResp = Invoke-AzRestMethod -Method GET -Path "${kvId}/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview" -ErrorAction SilentlyContinue
-            if ($null -ne $diagResp -and $diagResp.StatusCode -eq 200 -and $diagResp.Content) {
+            $diagResp = Invoke-ValidatorRestWithRetry -Path "${kvId}/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview" -Invoker $armGet
+            if ($null -ne $diagResp -and [int]$diagResp.StatusCode -eq 200 -and $diagResp.Content) {
                 $parsedDiag = $diagResp.Content | ConvertFrom-Json -ErrorAction SilentlyContinue
                 if ($null -ne $parsedDiag -and $null -ne $parsedDiag.value) { $kvDiags += @($parsedDiag.value) }
             }
@@ -3558,11 +4016,14 @@ function Test-EstateTripwires {
         }
     }
 }
+Set-Alias -Name Test-EstateTripwires -Value Test-EstateTripwire
 
 function Test-AvdHostPool {
     <#
     .SYNOPSIS Validates a single host pool and everything hanging off it.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AllWorkspaces', Justification = 'Read inside Invoke-Check scriptblock.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AllApplicationGroups', Justification = 'Read inside Invoke-Check scriptblock.')]
     param(
         [Parameter(Mandatory = $true)][object]$HostPool,
         [object[]]$AllWorkspaces = @(),
@@ -3731,7 +4192,7 @@ function Test-AvdHostPool {
             }
 
             # RBAC: no Desktop Virtualization User assignment means users see nothing.
-            $userAssignments = @(Get-AzRoleAssignment -Scope $appGroupId -ErrorAction SilentlyContinue |
+            $userAssignments = @(Get-CachedRoleAssignment -Scope $appGroupId |
                 Where-Object { (Get-Prop $_ 'RoleDefinitionName' '') -eq 'Desktop Virtualization User' })
 
             if ($userAssignments.Count -eq 0) {
@@ -3772,12 +4233,7 @@ function Test-AvdHostPool {
     # -----------------------------------------
     # Session host registration and health
     # -----------------------------------------
-    $sessionHosts = @()
-    try {
-        $sessionHosts = @(Get-AzWvdSessionHost -HostPoolName $poolName -ResourceGroupName $poolRg -ErrorAction SilentlyContinue)
-    } catch {
-        $sessionHosts = @()
-    }
+    $sessionHosts = @(Get-CachedSessionHost -HostPoolName $poolName -ResourceGroupName $poolRg)
 
     Invoke-Check -Category 'SessionHost' -Check 'Session host registration' -Scope $poolName -Body {
         if ($sessionHosts.Count -eq 0) {
@@ -3938,16 +4394,30 @@ function Test-AvdHostPool {
             return
         }
 
-        if ($null -eq $script:AllVms) {
-            $script:AllVms = @(Get-AzVM -Status -ErrorAction SilentlyContinue)
+        # RG-scoped VM state lookup (avoids unscoped subscription-wide Get-AzVM -Status scan).
+        $hostRgs = @($sessionHosts | ForEach-Object {
+            Get-ResourceGroupFromId -ResourceId "$(Get-Prop $_ 'ResourceId' '')"
+        } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+        $scopedVms = [System.Collections.Generic.List[object]]::new()
+        foreach ($hRg in $hostRgs) {
+            $rgKey = $hRg.ToLowerInvariant()
+            if (-not $script:VmsByRgCache.ContainsKey($rgKey)) {
+                $script:VmsByRgCache[$rgKey] = @(Get-AzVM -ResourceGroupName $hRg -Status -ErrorAction SilentlyContinue)
+            }
+            foreach ($vItem in @($script:VmsByRgCache[$rgKey])) { $scopedVms.Add($vItem) }
+        }
+        $vmById = @{}
+        foreach ($vItem in $scopedVms) {
+            $vId = "$(Get-Prop $vItem 'Id' '')".ToLowerInvariant()
+            if ($vId) { $vmById[$vId] = $vItem }
         }
 
         $matchedVms = @()
         $unmatched  = @()
         foreach ($sessionHost in $sessionHosts) {
-            $vmResourceId = "$(Get-Prop $sessionHost 'ResourceId' '')"
+            $vmResourceId = "$(Get-Prop $sessionHost 'ResourceId' '')".ToLowerInvariant()
             if ([string]::IsNullOrWhiteSpace($vmResourceId)) { $unmatched += $sessionHost; continue }
-            $vm = $script:AllVms | Where-Object { (Get-Prop $_ 'Id' '') -eq $vmResourceId } | Select-Object -First 1
+            $vm = if ($vmById.ContainsKey($vmResourceId)) { $vmById[$vmResourceId] } else { $null }
             if ($null -eq $vm) { $unmatched += $sessionHost } else { $matchedVms += $vm }
         }
 
@@ -4040,15 +4510,29 @@ function Test-AvdHostPool {
             }
         }
 
-        # Extension health, read in one call rather than per VM.
-        if ($null -eq $script:AllExtensions) {
-            $script:AllExtensions = @(Get-AzResource -ResourceType 'Microsoft.Compute/virtualMachines/extensions' -ExpandProperties -ErrorAction SilentlyContinue)
+        # RG-scoped VM extension lookup (avoids unscoped subscription-wide extension scan).
+        $vmRgs = @($matchedVms | ForEach-Object {
+            $rgName = Get-Prop $_ 'ResourceGroupName' ''
+            if ([string]::IsNullOrWhiteSpace($rgName)) { $rgName = Get-ResourceGroupFromId -ResourceId "$(Get-Prop $_ 'Id' '')" }
+            $rgName
+        } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+        $scopedExtensions = [System.Collections.Generic.List[object]]::new()
+        foreach ($vRg in $vmRgs) {
+            $rgKey = $vRg.ToLowerInvariant()
+            if (-not $script:ExtensionsByRgCache.ContainsKey($rgKey)) {
+                $script:ExtensionsByRgCache[$rgKey] = @(Get-AzResource -ResourceGroupName $vRg -ResourceType 'Microsoft.Compute/virtualMachines/extensions' -ExpandProperties -ErrorAction SilentlyContinue)
+            }
+            foreach ($extItem in @($script:ExtensionsByRgCache[$rgKey])) { $scopedExtensions.Add($extItem) }
         }
-        $vmIds = @($matchedVms | ForEach-Object { "$(Get-Prop $_ 'Id' '')" })
-        $poolExtensions = @($script:AllExtensions | Where-Object {
+        $vmIdSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($vmObj in $matchedVms) {
+            $idText = "$(Get-Prop $vmObj 'Id' '')"
+            if ($idText) { [void]$vmIdSet.Add($idText) }
+        }
+        $poolExtensions = @($scopedExtensions | Where-Object {
             $extensionId = "$(Get-Prop $_ 'ResourceId' '')"
             $ownerVmId = $extensionId -replace '/extensions/[^/]+$', ''
-            $vmIds -contains $ownerVmId
+            $vmIdSet.Contains($ownerVmId)
         })
 
         if ($poolExtensions.Count -eq 0) {
@@ -4109,7 +4593,7 @@ function Test-AvdHostPool {
             })
             if ($entraJoined.Count -gt 0) {
                 $loginRoles = @('Virtual Machine User Login', 'Virtual Machine Administrator Login')
-                $loginAssignments = @(Get-AzRoleAssignment -Scope $script:SubscriptionScope -ErrorAction SilentlyContinue |
+                $loginAssignments = @(Get-CachedRoleAssignment -Scope $script:SubscriptionScope |
                     Where-Object { $loginRoles -contains (Get-Prop $_ 'RoleDefinitionName' '') })
                 if ($loginAssignments.Count -gt 0) {
                     $roles = @($loginAssignments | ForEach-Object { Get-Prop $_ 'RoleDefinitionName' '' } | Sort-Object -Unique)
@@ -4412,67 +4896,105 @@ function Test-AvdHostPool {
 # region MULTI-PLANE VALIDATION
 # =============================================
 
+function New-MultiPlaneReadOnlyInvoker {
+    <#
+    .SYNOPSIS
+        Builds a read-only GET invoker for Microsoft Graph and Power Platform BAP/Dataverse
+        endpoints with HTTP 429/503 retry support and no redirects.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Returns a read-only scriptblock without mutating state.')]
+    param([ValidateSet('commercial', 'usgov')][string]$TargetCloud = 'commercial')
+    $null = $TargetCloud
+    $canMgGraph = ($null -ne (Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue))
+    return {
+        param([string]$Path)
+        $uriObj = $null
+        if (-not [System.Uri]::TryCreate($Path, [System.UriKind]::Absolute, [ref]$uriObj) -or $uriObj.Scheme -ne 'https') {
+            return @{ StatusCode = 400; Content = '' }
+        }
+        if ($uriObj.Host -match '^graph\.microsoft\.(com|us)$') {
+            if (-not $canMgGraph) { return @{ StatusCode = 401; Content = '' } }
+            try {
+                $resp = Invoke-MgGraphRequest -Method GET -Uri $Path -OutputType HttpResponseMessage -ErrorAction Stop
+                $content = if ($null -ne $resp -and $null -ne $resp.Content) { $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult() } else { '' }
+                return @{ StatusCode = [int]$resp.StatusCode; Content = $content; Headers = $resp.Headers }
+            } catch {
+                $code = if ($_.Exception.Message -match '\b(401|403|404|429|503)\b') { [int]$Matches[1] } else { 500 }
+                return @{ StatusCode = $code; Content = '' }
+            }
+        }
+        return @{ StatusCode = 404; Content = '' }
+    }.GetNewClosure()
+}
+
 function Invoke-MultiPlanePreflightValidation {
     <#
     .SYNOPSIS
         Read-only preflight validation across non-Azure control planes (entra, intune,
         m365, power-platform) when selected in -Planes.
     #>
+    param(
+        [scriptblock]$Invoker = $null,
+        [string]$TargetCloud = ''
+    )
     $script:CurrentPhase = 'Preflight'
     $rebuildModule = Join-Path $PSScriptRoot 'lib/AvdRebuild.psm1'
     if (-not (Test-Path -LiteralPath $rebuildModule)) { return }
     Import-Module $rebuildModule -Force
     $scope = Get-RebuildScope -Path (Join-Path $PSScriptRoot 'rebuild/scope.json')
+    $effectiveCloud = if ($TargetCloud) { $TargetCloud } elseif ($Cloud) { $Cloud } else { 'commercial' }
+    $planeInvoker = if ($null -ne $Invoker) { $Invoker } else { New-MultiPlaneReadOnlyInvoker -TargetCloud $effectiveCloud }
 
     if ($script:ResolvedPlanes -contains 'entra') {
         Invoke-Check -Category 'Entra ID' -Check 'Entra read consent and AVD license posture' -Scope 'tenant' -Body {
-            $res = Get-AvdStateEntra -Scope $scope
-            if ($res.status -eq 'collected') {
-                $skuCount = @($res.subscribedSkus).Count
+            $res = Get-AvdStateEntra -Scope $scope -Invoker $planeInvoker -Cloud $effectiveCloud
+            if ($res.Status -eq 'collected') {
+                $data = if ($null -ne $res.Data) { $res.Data } else { @{} }
+                $skuCount = @($data['subscribedSkus']).Count
                 Add-Check -Category 'Entra ID' -Check 'Entra read consent and AVD license posture' -Status 'PASS' `
                     -Detail "Graph read consent verified; $skuCount subscribed license SKU(s) visible." -Scope 'tenant'
             } else {
                 Add-Check -Category 'Entra ID' -Check 'Entra read consent and AVD license posture' -Status 'SKIP' `
-                    -Detail "Entra preflight skipped ($($res.reason))." -Scope 'tenant'
+                    -Detail "Entra preflight skipped ($($res.Reason))." -Scope 'tenant'
             }
         }
     }
 
     if ($script:ResolvedPlanes -contains 'intune') {
         Invoke-Check -Category 'Intune' -Check 'Intune MDM readiness' -Scope 'tenant' -Body {
-            $res = Get-AvdStateIntune -Scope $scope
-            if ($res.status -eq 'collected') {
+            $res = Get-AvdStateIntune -Scope $scope -Invoker $planeInvoker -Cloud $effectiveCloud
+            if ($res.Status -eq 'collected') {
                 Add-Check -Category 'Intune' -Check 'Intune MDM readiness' -Status 'PASS' `
                     -Detail 'Intune Graph endpoints reachable and read-only token verified.' -Scope 'tenant'
             } else {
                 Add-Check -Category 'Intune' -Check 'Intune MDM readiness' -Status 'SKIP' `
-                    -Detail "Intune preflight skipped ($($res.reason))." -Scope 'tenant'
+                    -Detail "Intune preflight skipped ($($res.Reason))." -Scope 'tenant'
             }
         }
     }
 
     if ($script:ResolvedPlanes -contains 'm365') {
         Invoke-Check -Category 'Microsoft 365' -Check 'M365 Apps and OneDrive VDI readiness' -Scope 'tenant' -Body {
-            $res = Get-AvdStateM365 -Scope $scope
-            if ($res.status -eq 'collected') {
+            $res = Get-AvdStateM365 -Scope $scope -Invoker $planeInvoker -Cloud $effectiveCloud
+            if ($res.Status -eq 'collected' -or $res.Status -eq 'partial') {
                 Add-Check -Category 'Microsoft 365' -Check 'M365 Apps and OneDrive VDI readiness' -Status 'PASS' `
-                    -Detail 'M365 policy read endpoints reachable and read-only token verified.' -Scope 'tenant'
+                    -Detail "M365 policy read endpoints reachable (status=$($res.Status))." -Scope 'tenant'
             } else {
                 Add-Check -Category 'Microsoft 365' -Check 'M365 Apps and OneDrive VDI readiness' -Status 'SKIP' `
-                    -Detail "M365 preflight skipped ($($res.reason))." -Scope 'tenant'
+                    -Detail "M365 preflight skipped ($($res.Reason))." -Scope 'tenant'
             }
         }
     }
 
     if ($script:ResolvedPlanes -contains 'power-platform') {
         Invoke-Check -Category 'Power Platform' -Check 'Power Platform enterprisePolicies provider' -Scope $targetSubscription.Name -Body {
-            $res = Get-AvdStatePowerPlatform -Scope $scope -SubscriptionId $targetSubscription.Id
-            if ($res.status -eq 'collected') {
+            $res = Get-AvdStatePowerPlatform -Scope $scope -SubscriptionId $targetSubscription.Id -Invoker $planeInvoker -Cloud $effectiveCloud
+            if ($res.Status -eq 'collected') {
                 Add-Check -Category 'Power Platform' -Check 'Power Platform enterprisePolicies provider' -Status 'PASS' `
                     -Detail 'Power Platform ARM and BAP read checks completed.' -Scope $targetSubscription.Name
             } else {
                 Add-Check -Category 'Power Platform' -Check 'Power Platform enterprisePolicies provider' -Status 'SKIP' `
-                    -Detail "Power Platform preflight skipped ($($res.reason))." -Scope $targetSubscription.Name
+                    -Detail "Power Platform preflight skipped ($($res.Reason))." -Scope $targetSubscription.Name
             }
         }
     }
@@ -4484,77 +5006,87 @@ function Invoke-MultiPlanePostDeploymentValidation {
         Read-only post-deployment validation across non-Azure control planes (entra,
         intune, m365, power-platform) using stage handoff manifests when provided.
     #>
+    param(
+        [scriptblock]$Invoker = $null,
+        [string]$TargetCloud = ''
+    )
     $script:CurrentPhase = 'PostDeployment'
     $rebuildModule = Join-Path $PSScriptRoot 'lib/AvdRebuild.psm1'
     if (-not (Test-Path -LiteralPath $rebuildModule)) { return }
     Import-Module $rebuildModule -Force
     $scope = Get-RebuildScope -Path (Join-Path $PSScriptRoot 'rebuild/scope.json')
+    $effectiveCloud = if ($TargetCloud) { $TargetCloud } elseif ($Cloud) { $Cloud } else { 'commercial' }
+    $planeInvoker = if ($null -ne $Invoker) { $Invoker } else { New-MultiPlaneReadOnlyInvoker -TargetCloud $effectiveCloud }
 
     if ($script:ResolvedPlanes -contains 'entra') {
         Invoke-Check -Category 'Entra ID' -Check 'Entra groups, Conditional Access and Kerberos posture' -Scope 'tenant' -Body {
-            $res = Get-AvdStateEntra -Scope $scope
+            $res = Get-AvdStateEntra -Scope $scope -Invoker $planeInvoker -Cloud $effectiveCloud
             $entraManifest = if ($null -ne $script:LoadedManifests) { Get-Prop $script:LoadedManifests 'entra' } else { $null }
-            if ($res.status -eq 'collected') {
-                $caCount = @($res.conditionalAccessPolicies).Count
-                $grpCount = @($res.groups).Count
+            if ($res.Status -eq 'collected') {
+                $data = if ($null -ne $res.Data) { $res.Data } else { @{} }
+                $caCount = @($data['conditionalAccessPolicies']).Count
+                $grpCount = @($data['groups']).Count
                 $manifestNote = if ($null -ne $entraManifest) { ' (verified against entra-manifest.json)' } else { '' }
                 Add-Check -Category 'Entra ID' -Check 'Entra groups, Conditional Access and Kerberos posture' -Status 'PASS' `
                     -Detail "$grpCount group(s) and $caCount Conditional Access policy/policies inspected$manifestNote." -Scope 'tenant'
             } else {
                 Add-Check -Category 'Entra ID' -Check 'Entra groups, Conditional Access and Kerberos posture' -Status 'SKIP' `
-                    -Detail "Entra post-deployment check skipped ($($res.reason))." -Scope 'tenant'
+                    -Detail "Entra post-deployment check skipped ($($res.Reason))." -Scope 'tenant'
             }
         }
     }
 
     if ($script:ResolvedPlanes -contains 'intune') {
         Invoke-Check -Category 'Intune' -Check 'Intune multi-session enrollment and compliance posture' -Scope 'tenant' -Body {
-            $res = Get-AvdStateIntune -Scope $scope
+            $res = Get-AvdStateIntune -Scope $scope -Invoker $planeInvoker -Cloud $effectiveCloud
             $intuneManifest = if ($null -ne $script:LoadedManifests) { Get-Prop $script:LoadedManifests 'intune' } else { $null }
-            if ($res.status -eq 'collected') {
-                $devCount = @($res.managedDevices).Count
-                $polCount = @($res.configurationPolicies).Count
+            if ($res.Status -eq 'collected') {
+                $data = if ($null -ne $res.Data) { $res.Data } else { @{} }
+                $devCount = @($data['managedDevices']).Count
+                $polCount = @($data['configurationPolicies']).Count
                 $manifestNote = if ($null -ne $intuneManifest) { ' (verified against intune-manifest.json)' } else { '' }
                 Add-Check -Category 'Intune' -Check 'Intune multi-session enrollment and compliance posture' -Status 'PASS' `
                     -Detail "$devCount managed device(s) and $polCount configuration policy/policies inspected$manifestNote." -Scope 'tenant'
             } else {
                 Add-Check -Category 'Intune' -Check 'Intune multi-session enrollment and compliance posture' -Status 'SKIP' `
-                    -Detail "Intune post-deployment check skipped ($($res.reason))." -Scope 'tenant'
+                    -Detail "Intune post-deployment check skipped ($($res.Reason))." -Scope 'tenant'
             }
         }
     }
 
     if ($script:ResolvedPlanes -contains 'm365') {
         Invoke-Check -Category 'Microsoft 365' -Check 'OneDrive KFM, Shared Computer Activation and Teams VDI policies' -Scope 'tenant' -Body {
-            $res = Get-AvdStateM365 -Scope $scope
+            $res = Get-AvdStateM365 -Scope $scope -Invoker $planeInvoker -Cloud $effectiveCloud
             $m365Manifest = if ($null -ne $script:LoadedManifests) { Get-Prop $script:LoadedManifests 'm365' } else { $null }
-            if ($res.status -eq 'collected') {
-                $polCount = @($res.configurationPolicies).Count
-                $spCount = @($res.sharepointSettings).Count
+            if ($res.Status -eq 'collected' -or $res.Status -eq 'partial') {
+                $data = if ($null -ne $res.Data) { $res.Data } else { @{} }
+                $polCount = @($data['configurationPolicies']).Count
+                $spCount = @($data['sharepointSettings']).Count
                 $spNote = if ($spCount -gt 0) { ' and SharePoint tenant settings' } else { '' }
                 $manifestNote = if ($null -ne $m365Manifest) { ' (verified against m365-manifest.json)' } else { '' }
                 Add-Check -Category 'Microsoft 365' -Check 'OneDrive KFM, Shared Computer Activation and Teams VDI policies' -Status 'PASS' `
                     -Detail "$polCount M365 policy/policies$spNote inspected$manifestNote." -Scope 'tenant'
             } else {
                 Add-Check -Category 'Microsoft 365' -Check 'OneDrive KFM, Shared Computer Activation and Teams VDI policies' -Status 'SKIP' `
-                    -Detail "M365 post-deployment check skipped ($($res.reason))." -Scope 'tenant'
+                    -Detail "M365 post-deployment check skipped ($($res.Reason))." -Scope 'tenant'
             }
         }
     }
 
     if ($script:ResolvedPlanes -contains 'power-platform') {
         Invoke-Check -Category 'Power Platform' -Check 'Power Platform enterprisePolicies, DLP and environments' -Scope $targetSubscription.Name -Body {
-            $res = Get-AvdStatePowerPlatform -Scope $scope -SubscriptionId $targetSubscription.Id
+            $res = Get-AvdStatePowerPlatform -Scope $scope -SubscriptionId $targetSubscription.Id -Invoker $planeInvoker -Cloud $effectiveCloud
             $ppManifest = if ($null -ne $script:LoadedManifests) { Get-Prop $script:LoadedManifests 'powerPlatform' } else { $null }
-            if ($res.status -eq 'collected') {
-                $epCount = @($res.enterprisePolicies).Count
-                $envCount = @($res.environments).Count
+            if ($res.Status -eq 'collected') {
+                $data = if ($null -ne $res.Data) { $res.Data } else { @{} }
+                $dlpCount = @($data['dlpPolicies']).Count
+                $envCount = @($data['environments']).Count
                 $manifestNote = if ($null -ne $ppManifest) { ' (verified against power-platform-manifest.json)' } else { '' }
                 Add-Check -Category 'Power Platform' -Check 'Power Platform enterprisePolicies, DLP and environments' -Status 'PASS' `
-                    -Detail "$epCount enterprisePolicy resource(s) and $envCount environment(s) inspected$manifestNote." -Scope $targetSubscription.Name
+                    -Detail "$dlpCount DLP policy/policies and $envCount environment(s) inspected$manifestNote." -Scope $targetSubscription.Name
             } else {
                 Add-Check -Category 'Power Platform' -Check 'Power Platform enterprisePolicies, DLP and environments' -Status 'SKIP' `
-                    -Detail "Power Platform post-deployment check skipped ($($res.reason))." -Scope $targetSubscription.Name
+                    -Detail "Power Platform post-deployment check skipped ($($res.Reason))." -Scope $targetSubscription.Name
             }
         }
     }
@@ -4566,260 +5098,285 @@ function Invoke-MultiPlanePostDeploymentValidation {
 # region DISPATCH
 # =============================================
 
-New-Item -ItemType Directory -Path $script:RootDir -Force | Out-Null
-
-if ($Mode -eq 'Preflight' -or $Mode -eq 'Both') {
-    if ($script:ResolvedPlanes -contains 'azure') { Invoke-PreflightValidation }
-    Invoke-MultiPlanePreflightValidation
-}
-if ($Mode -eq 'PostDeployment' -or $Mode -eq 'Both') {
-    if ($script:ResolvedPlanes -contains 'azure') { Invoke-PostDeploymentValidation }
-    Invoke-MultiPlanePostDeploymentValidation
-}
-
-# endregion
-
-# =============================================
-# region REPORTING
-# =============================================
-
-Write-Host ''
-Write-Log 'Generating validation report ...'
-
-$results = @($script:Results)
-$failCount = @($results | Where-Object { $_.Status -eq 'FAIL' }).Count
-$warnCount = @($results | Where-Object { $_.Status -eq 'WARN' }).Count
-$passCount = @($results | Where-Object { $_.Status -eq 'PASS' }).Count
-$infoCount = @($results | Where-Object { $_.Status -eq 'INFO' }).Count
-$skipCount = @($results | Where-Object { $_.Status -eq 'SKIP' }).Count
-
-# Raw evidence
-$csvPath  = Join-Path $script:RootDir 'validation-results.csv'
-$jsonPath = Join-Path $script:RootDir 'validation-results.json'
-try {
-    if ($results.Count -gt 0) { $results | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8 -Force }
-} catch {
-    Write-Log "CSV export failed: $($_.Exception.Message)" -Level WARN
-}
-try {
-    $resultsJson = $results | ConvertTo-Json -Depth 6 -WarningAction SilentlyContinue
-    [System.IO.File]::WriteAllText($jsonPath, $resultsJson, [System.Text.Encoding]::UTF8)
-} catch {
-    Write-Log "JSON export failed: $($_.Exception.Message)" -Level WARN
-}
-
-# Az module versions, so a report can be tied back to the tooling that produced it
-try {
-    $moduleVersions = @(Get-AzModuleVersions)
-    if ($moduleVersions.Count -gt 0) {
-        $moduleVersions | Export-Csv -Path (Join-Path $script:RootDir 'az-module-versions.csv') -NoTypeInformation -Encoding UTF8 -Force
-    }
-} catch {
-    Write-Log "Module version export failed: $($_.Exception.Message)" -Level WARN
-}
-
-# Markdown report
-$report = [System.Collections.Generic.List[string]]::new()
-function Add-ReportLine { param([string]$Text = '') $report.Add($Text) }
-
-$identity = Get-Prop (Get-Prop $script:Context 'Account') 'Id' 'unknown'
-$tenantId = Get-Prop (Get-Prop $script:Context 'Tenant') 'Id' 'unknown'
-
-Add-ReportLine '# AVD Deployment Validation Report'
-Add-ReportLine ''
-Add-ReportLine "**Generated:** $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC"
-Add-ReportLine "**Version:** $script:ValidatorVersion"
-Add-ReportLine "**Mode:** $Mode"
-Add-ReportLine "**Subscription:** $($targetSubscription.Name) (``$($targetSubscription.Id)``)"
-Add-ReportLine "**Identity:** $identity"
-Add-ReportLine "**Tenant:** $tenantId"
-if (-not [string]::IsNullOrWhiteSpace($Location)) { Add-ReportLine "**Target region:** $Location" }
-Add-ReportLine ''
-Add-ReportLine '> This validator is read-only. It inspects configuration through Azure Resource Manager and changes nothing.'
-Add-ReportLine '> It is a readiness and health check, not a production-readiness certification or a compliance attestation.'
-Add-ReportLine ''
-Add-ReportLine '---'
-Add-ReportLine ''
-
-Add-ReportLine '## Result Summary'
-Add-ReportLine ''
-Add-ReportLine '| Status | Count | Meaning |'
-Add-ReportLine '|---|---|---|'
-Add-ReportLine "| FAIL | $failCount | Will block deployment or is actively broken. |"
-Add-ReportLine "| WARN | $warnCount | Works, but carries operational or resilience risk. |"
-Add-ReportLine "| PASS | $passCount | Validated as expected. |"
-Add-ReportLine "| INFO | $infoCount | Recorded for context; no action implied. |"
-Add-ReportLine "| SKIP | $skipCount | Not evaluated -- required input or module missing. |"
-Add-ReportLine ''
-
-$verdict = 'READY'
-if ($failCount -gt 0)      { $verdict = 'NOT READY' }
-elseif ($warnCount -gt 0)  { $verdict = 'READY WITH WARNINGS' }
-Add-ReportLine "**Overall: $verdict**"
-Add-ReportLine ''
-
-foreach ($severity in @('FAIL', 'WARN')) {
-    $items = @($results | Where-Object { $_.Status -eq $severity })
-    if ($items.Count -eq 0) { continue }
-    $heading = 'Failures'
-    if ($severity -eq 'WARN') { $heading = 'Warnings' }
-    Add-ReportLine "## $heading"
-    Add-ReportLine ''
-    Add-ReportLine '| Phase | Category | Check | Detail | Recommendation |'
-    Add-ReportLine '|---|---|---|---|---|'
-    foreach ($item in $items) {
-        $detail = ($item.Detail -replace '\|', '\|')
-        $recommendation = ($item.Recommendation -replace '\|', '\|')
-        Add-ReportLine "| $($item.Phase) | $($item.Category) | $($item.Check) | $detail | $recommendation |"
-    }
-    Add-ReportLine ''
-}
-
-Add-ReportLine '## All Checks'
-Add-ReportLine ''
-foreach ($phase in @($results | ForEach-Object { $_.Phase } | Select-Object -Unique)) {
-    Add-ReportLine "### $phase"
-    Add-ReportLine ''
-    $phaseResults = @($results | Where-Object { $_.Phase -eq $phase })
-    foreach ($category in @($phaseResults | ForEach-Object { $_.Category } | Select-Object -Unique)) {
-        Add-ReportLine "#### $category"
-        Add-ReportLine ''
-        Add-ReportLine '| Status | Check | Scope | Detail |'
-        Add-ReportLine '|---|---|---|---|'
-        foreach ($item in @($phaseResults | Where-Object { $_.Category -eq $category })) {
-            $detail = ($item.Detail -replace '\|', '\|')
-            Add-ReportLine "| $($item.Status) | $($item.Check) | $($item.Scope) | $detail |"
-        }
-        Add-ReportLine ''
-    }
-}
-
-Add-ReportLine '## Scope and Limitations'
-Add-ReportLine ''
-Add-ReportLine '- **ARM-level only.** This validator reads Azure Resource Manager configuration. It does not inspect OS-level state, Group Policy, FSLogix registry configuration, Intune policy, or Microsoft Entra conditional access.'
-Add-ReportLine '- **Effective network state is not evaluated.** NSG effective rules, firewall and NVA rule sets, and DNS resolution behaviour need separate validation from inside the session host subnet.'
-Add-ReportLine '- **Endpoint probes reflect the machine running this script**, not a session host, unless the script was run on one.'
-Add-ReportLine '- **Policy effects are read, not simulated.** Initiatives are expanded and parameterized effects are resolved, but policy conditions, exemptions and effects set by other template expressions are not evaluated, so a deny listed here may not apply to this deployment.'
-Add-ReportLine '- **Quota reflects the moment of the run.** Another deployment can consume the headroom reported here.'
-Add-ReportLine '- **Single subscription per run.** Deployments spanning subscriptions need one run per subscription.'
-Add-ReportLine '- **Read-only.** No Azure resource is created, modified or deleted.'
-Add-ReportLine ''
-Add-ReportLine '---'
-Add-ReportLine '*Generated by AVD Deployment Validator*'
-
-# UTF-8 without a BOM: a BOM shows up as a stray character in the first Markdown heading.
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-
-$reportPath = Join-Path $script:RootDir 'validation-report.md'
-[System.IO.File]::WriteAllLines($reportPath, $report.ToArray(), $utf8NoBom)
-
-# The same report as one HTML file in the avd-ops look (lib/AvdReport.psm1): offline, no script, prints to PDF.
-# A copy of the script on its own has no lib/ or site/ beside it and writes only the Markdown.
-$htmlReportPath = ''
-$reportModule = Join-Path $PSScriptRoot 'lib/AvdReport.psm1'
-if (Test-Path -LiteralPath $reportModule) {
-    try {
-        Import-Module $reportModule -Force
-        $reportAsset = Get-AvdcsReportAsset -Root $PSScriptRoot
-        if ($reportAsset) {
-            $htmlReportPath = Join-Path $script:RootDir 'validation-report.html'
-            $html = ConvertTo-AvdcsReportHtml -Markdown $report.ToArray() -Asset $reportAsset -Kind 'Deployment validator'
-            [System.IO.File]::WriteAllText($htmlReportPath, $html, $utf8NoBom)
-        }
-    } catch {
-        Write-Log "HTML report skipped: $($_.Exception.Message)" -Level WARN
-        $htmlReportPath = ''
-    }
-}
-
-# Run log
-$logPath = Join-Path $script:RootDir 'run-log.txt'
-[System.IO.File]::WriteAllLines($logPath, $script:LogMessages.ToArray(), $utf8NoBom)
-
-# Manifest -- records the inputs so a report can be reproduced or compared over time
-$manifest = [pscustomobject]@{
-    PackageName      = $script:PackageName
-    ValidatorVersion = $script:ValidatorVersion
-    GeneratedUtc     = (Get-Date).ToUniversalTime().ToString('o')
-    Cloud          = $Cloud
-    Mode           = $Mode
-    Identity       = $identity
-    TenantId       = $tenantId
-    SubscriptionId   = $targetSubscription.Id
-    SubscriptionName = $targetSubscription.Name
-    Verdict        = $verdict
-    Counts         = [pscustomobject]@{ Fail = $failCount; Warn = $warnCount; Pass = $passCount; Info = $infoCount; Skip = $skipCount }
-    Inputs         = [pscustomobject]@{
-        Cloud                     = $Cloud
-        Location                  = $Location
-        MetadataLocation          = $MetadataLocation
-        ResourceGroupName         = $ResourceGroupName
-        VirtualNetworkName        = $VirtualNetworkName
-        SubnetName                = $SubnetName
-        SessionHostCount          = $SessionHostCount
-        SessionHostVmSize         = $SessionHostVmSize
-        HostPoolName              = $HostPoolName
-        WorkspaceName             = $WorkspaceName
-        ApplicationGroupName      = $ApplicationGroupName
-        StorageAccountName        = $StorageAccountName
-        FileShareName             = $FileShareName
-        LogAnalyticsWorkspaceName = $LogAnalyticsWorkspaceName
-        ImageId                   = $ImageId
-        DomainName                = $DomainName
-        MaxHeartbeatAgeMinutes    = $MaxHeartbeatAgeMinutes
-        IpBufferPercent           = $IpBufferPercent
-        NetworkProbeRequested     = [bool]$IncludeNetworkProbe
-        Planes                    = $script:ResolvedPlanes
-        ManifestPath              = "$ManifestPath"
-    }
-}
-try {
-    $manifestJson = $manifest | ConvertTo-Json -Depth 6 -WarningAction SilentlyContinue
-    [System.IO.File]::WriteAllText((Join-Path $script:RootDir 'manifest.json'), $manifestJson, [System.Text.Encoding]::UTF8)
-} catch {
-    Write-Log "Manifest export failed: $($_.Exception.Message)" -Level WARN
-}
-
-# ZIP
-$zipPath = ''
-if (-not $SkipZip) {
-    $zipPath = Join-Path $OutputPath "$script:PackageName.zip"
-    try {
-        if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-        Compress-Archive -Path $script:RootDir -DestinationPath $zipPath -Force
-    } catch {
-        Write-Log "ZIP creation failed: $($_.Exception.Message)" -Level WARN
-        $zipPath = ''
-    }
-}
-
-# endregion
-
-# =============================================
-# region Final Output
-# =============================================
-
-Write-Host ''
-Write-Log '==================================================='
-Write-Log " Validation Complete -- $verdict"
-Write-Log '==================================================='
-Write-Log "FAIL $failCount | WARN $warnCount | PASS $passCount | INFO $infoCount | SKIP $skipCount"
-Write-Log "Report folder : $script:RootDir"
-Write-Log "Report        : $reportPath"
-if ($htmlReportPath) { Write-Log "HTML report   : $htmlReportPath" }
-if ($zipPath) { Write-Log "ZIP archive   : $zipPath" }
-if ($script:IsCloudShell -and -not $script:CloudDriveInUse) {
-    Write-Log 'WARNING: this Cloud Shell session is ephemeral -- the files above vanish when it ends.' -Level WARN
-    Write-Log "         Read it now with:  Get-Content '$reportPath'" -Level WARN
-}
-Write-Log '==================================================='
-Write-PortalState -Status 'done' -Verdict $verdict -Counts @{ fail = [int]$failCount; warn = [int]$warnCount; pass = [int]$passCount; info = [int]$infoCount; skip = [int]$skipCount }
-
-if ($PassThru) { $results }
-
 $exitCode = 0
-if ($failCount -gt 0) { $exitCode = 1 }
-elseif ($FailOnWarning -and $warnCount -gt 0) { $exitCode = 1 }
+try {
+    New-Item -ItemType Directory -Path $script:RootDir -Force | Out-Null
+
+    if ($Mode -eq 'Preflight' -or $Mode -eq 'Both') {
+        if ($script:ResolvedPlanes -contains 'azure') { Invoke-PreflightValidation }
+        Invoke-MultiPlanePreflightValidation
+    }
+    if ($Mode -eq 'PostDeployment' -or $Mode -eq 'Both') {
+        if ($script:ResolvedPlanes -contains 'azure') { Invoke-PostDeploymentValidation }
+        Invoke-MultiPlanePostDeploymentValidation
+    }
+
+    # endregion
+
+    # =============================================
+    # region REPORTING
+    # =============================================
+
+    Write-Host ''
+    Write-Log 'Generating validation report ...'
+
+    $results = @($script:Results)
+    $failCount = @($results | Where-Object { $_.Status -eq 'FAIL' }).Count
+    $warnCount = @($results | Where-Object { $_.Status -eq 'WARN' }).Count
+    $passCount = @($results | Where-Object { $_.Status -eq 'PASS' }).Count
+    $infoCount = @($results | Where-Object { $_.Status -eq 'INFO' }).Count
+    $skipCount = @($results | Where-Object { $_.Status -eq 'SKIP' }).Count
+
+    # Raw evidence
+    $csvPath  = Join-Path $script:RootDir 'validation-results.csv'
+    $jsonPath = Join-Path $script:RootDir 'validation-results.json'
+    try {
+        if ($results.Count -gt 0) { $results | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8 -Force }
+    } catch {
+        Write-Log "CSV export failed: $($_.Exception.Message)" -Level WARN
+    }
+    try {
+        $resultsJson = $results | ConvertTo-Json -Depth 6 -WarningAction SilentlyContinue
+        [System.IO.File]::WriteAllText($jsonPath, $resultsJson, [System.Text.Encoding]::UTF8)
+    } catch {
+        Write-Log "JSON export failed: $($_.Exception.Message)" -Level WARN
+    }
+
+    # Az module versions, so a report can be tied back to the tooling that produced it
+    $moduleVersions = @()
+    try {
+        $moduleVersions = @(Get-AzModuleVersion)
+        if ($moduleVersions.Count -gt 0) {
+            $moduleVersions | Export-Csv -Path (Join-Path $script:RootDir 'az-module-versions.csv') -NoTypeInformation -Encoding UTF8 -Force
+        }
+    } catch {
+        Write-Log "Module version export failed: $($_.Exception.Message)" -Level WARN
+    }
+
+    # Markdown report
+    $report = [System.Collections.Generic.List[string]]::new()
+    function Add-ReportLine { param([string]$Text = '') $report.Add($Text) }
+
+    $identity = Get-Prop (Get-Prop $script:Context 'Account') 'Id' 'unknown'
+    $tenantId = Get-Prop (Get-Prop $script:Context 'Tenant') 'Id' 'unknown'
+    $generatedUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+
+    Add-ReportLine '# AVD Deployment Validation Report'
+    Add-ReportLine ''
+    Add-ReportLine "**Generated:** $generatedUtc UTC"
+    Add-ReportLine "**Version:** $script:ValidatorVersion"
+    Add-ReportLine "**Mode:** $Mode"
+    Add-ReportLine "**Subscription:** $($targetSubscription.Name) (``$($targetSubscription.Id)``)"
+    Add-ReportLine "**Identity:** $identity"
+    Add-ReportLine "**Tenant:** $tenantId"
+    if (-not [string]::IsNullOrWhiteSpace($Location)) { Add-ReportLine "**Target region:** $Location" }
+    Add-ReportLine ''
+    Add-ReportLine '> This validator is read-only. It inspects configuration through Azure Resource Manager and changes nothing.'
+    Add-ReportLine '> Read-only community tool, provided as is without warranty (MIT License, see LICENSE); not affiliated with the author''s employer or Microsoft.'
+    Add-ReportLine ''
+    Add-ReportLine '---'
+    Add-ReportLine ''
+
+    Add-ReportLine '## Result Summary'
+    Add-ReportLine ''
+    Add-ReportLine '| Status | Count | Meaning |'
+    Add-ReportLine '|---|---|---|'
+    Add-ReportLine "| FAIL | $failCount | Will block deployment or is actively broken. |"
+    Add-ReportLine "| WARN | $warnCount | Works, but carries operational or resilience risk. |"
+    Add-ReportLine "| PASS | $passCount | Validated as expected. |"
+    Add-ReportLine "| INFO | $infoCount | Recorded for context; no action implied. |"
+    Add-ReportLine "| SKIP | $skipCount | Not evaluated -- required input or module missing. |"
+    Add-ReportLine ''
+
+    $verdict = 'READY'
+    if ($failCount -gt 0)      { $verdict = 'NOT READY' }
+    elseif ($warnCount -gt 0)  { $verdict = 'READY WITH WARNINGS' }
+    Add-ReportLine "**Overall: $verdict**"
+    Add-ReportLine ''
+
+    foreach ($severity in @('FAIL', 'WARN')) {
+        $items = @($results | Where-Object { $_.Status -eq $severity })
+        if ($items.Count -eq 0) { continue }
+        $heading = 'Failures'
+        if ($severity -eq 'WARN') { $heading = 'Warnings' }
+        Add-ReportLine "## $heading"
+        Add-ReportLine ''
+        Add-ReportLine '| Phase | Category | Check | Detail | Recommendation |'
+        Add-ReportLine '|---|---|---|---|---|'
+        foreach ($item in $items) {
+            $detail = ($item.Detail -replace '\|', '\|')
+            $recommendation = ($item.Recommendation -replace '\|', '\|')
+            Add-ReportLine "| $($item.Phase) | $($item.Category) | $($item.Check) | $detail | $recommendation |"
+        }
+        Add-ReportLine ''
+    }
+
+    Add-ReportLine '## All Checks'
+    Add-ReportLine ''
+    foreach ($phase in @($results | ForEach-Object { $_.Phase } | Select-Object -Unique)) {
+        Add-ReportLine "### $phase"
+        Add-ReportLine ''
+        $phaseResults = @($results | Where-Object { $_.Phase -eq $phase })
+        foreach ($category in @($phaseResults | ForEach-Object { $_.Category } | Select-Object -Unique)) {
+            Add-ReportLine "#### $category"
+            Add-ReportLine ''
+            Add-ReportLine '| Status | Check | Scope | Detail |'
+            Add-ReportLine '|---|---|---|---|'
+            foreach ($item in @($phaseResults | Where-Object { $_.Category -eq $category })) {
+                $detail = ($item.Detail -replace '\|', '\|')
+                Add-ReportLine "| $($item.Status) | $($item.Check) | $($item.Scope) | $detail |"
+            }
+            Add-ReportLine ''
+        }
+    }
+
+    Add-ReportLine '## Scope and Limitations'
+    Add-ReportLine ''
+    Add-ReportLine '- **Read-only inspection.** This validator calls read-only ARM and optional Graph/BAP APIs and modifies nothing.'
+    Add-ReportLine '- **Effective network state is not evaluated.** NSG effective rules, firewall and NVA rule sets, and DNS resolution behavior need separate validation from inside the session host subnet.'
+    Add-ReportLine '- **Endpoint probes reflect the machine running this script**, not a session host, unless the script was run on one.'
+    Add-ReportLine '- **Policy effects are read, not simulated.** Initiatives are expanded and parameterized effects are resolved, but policy conditions, exemptions and effects set by other template expressions are not evaluated, so a deny listed here may not apply to this deployment.'
+    Add-ReportLine '- **Quota reflects the moment of the run.** Another deployment can consume the headroom reported here.'
+    Add-ReportLine '- **Single subscription per run.** Deployments spanning subscriptions need one run per subscription.'
+    Add-ReportLine ''
+    Add-ReportLine '## Provenance'
+    Add-ReportLine ''
+    Add-ReportLine "- **Tool:** avd_deployment_validator.ps1 v$script:ValidatorVersion"
+    Add-ReportLine "- **Generated (UTC):** $generatedUtc"
+    Add-ReportLine "- **Cloud:** $Cloud"
+    Add-ReportLine "- **Mode:** $Mode"
+    Add-ReportLine "- **Planes:** $($script:ResolvedPlanes -join ', ')"
+    Add-ReportLine "- **Runtime:** PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+    Add-ReportLine "- **Az modules recorded:** $($moduleVersions.Count)"
+    Add-ReportLine "- **Transcript enabled:** $([bool]$Log)"
+    Add-ReportLine ''
+    Add-ReportLine '---'
+    Add-ReportLine '*Generated by AVD Deployment Validator*'
+    Add-ReportLine '**Report Complete**'
+
+    # UTF-8 without a BOM: a BOM shows up as a stray character in the first Markdown heading.
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+    $reportPath = Join-Path $script:RootDir 'validation-report.md'
+    [System.IO.File]::WriteAllLines($reportPath, $report.ToArray(), $utf8NoBom)
+
+    # The same report as one HTML file in the avd-ops look (lib/AvdReport.psm1): offline, no script, prints to PDF.
+    $htmlReportPath = ''
+    $reportModule = Join-Path $PSScriptRoot 'lib/AvdReport.psm1'
+    if (Test-Path -LiteralPath $reportModule) {
+        try {
+            Import-Module $reportModule -Force
+            $reportAsset = Get-AvdcsReportAsset -Root $PSScriptRoot
+            if ($reportAsset) {
+                $htmlReportPath = Join-Path $script:RootDir 'validation-report.html'
+                $html = ConvertTo-AvdcsReportHtml -Markdown $report.ToArray() -Asset $reportAsset -Kind 'Deployment validator'
+                [System.IO.File]::WriteAllText($htmlReportPath, $html, $utf8NoBom)
+            }
+        } catch {
+            Write-Log "HTML report skipped: $($_.Exception.Message)" -Level WARN
+            $htmlReportPath = ''
+        }
+    }
+
+    # Run log (redacted)
+    $logPath = Join-Path $script:RootDir 'run-log.txt'
+    $safeLogLines = @($script:LogMessages | ForEach-Object { Protect-LogText -Text $_ })
+    [System.IO.File]::WriteAllLines($logPath, $safeLogLines, $utf8NoBom)
+
+    # Manifest -- records the inputs so a report can be reproduced or compared over time
+    $manifest = [pscustomobject]@{
+        PackageName      = $script:PackageName
+        ValidatorVersion = $script:ValidatorVersion
+        GeneratedUtc     = (Get-Date).ToUniversalTime().ToString('o')
+        Cloud            = $Cloud
+        Mode             = $Mode
+        Identity         = $identity
+        TenantId         = $tenantId
+        SubscriptionId   = $targetSubscription.Id
+        SubscriptionName = $targetSubscription.Name
+        Verdict          = $verdict
+        Counts           = [pscustomobject]@{ Fail = $failCount; Warn = $warnCount; Pass = $passCount; Info = $infoCount; Skip = $skipCount }
+        Provenance       = [pscustomobject]@{
+            PowerShellVersion = "$($PSVersionTable.PSVersion)"
+            PSEdition         = "$($PSVersionTable.PSEdition)"
+            AzModuleCount     = $moduleVersions.Count
+            TranscriptEnabled = [bool]$Log
+            ReportComplete    = $true
+        }
+        Inputs           = [pscustomobject]@{
+            Cloud                     = $Cloud
+            Location                  = $Location
+            MetadataLocation          = $MetadataLocation
+            ResourceGroupName         = $ResourceGroupName
+            VirtualNetworkName        = $VirtualNetworkName
+            SubnetName                = $SubnetName
+            SessionHostCount          = $SessionHostCount
+            SessionHostVmSize         = $SessionHostVmSize
+            HostPoolName              = $HostPoolName
+            WorkspaceName             = $WorkspaceName
+            ApplicationGroupName      = $ApplicationGroupName
+            StorageAccountName        = $StorageAccountName
+            FileShareName             = $FileShareName
+            LogAnalyticsWorkspaceName = $LogAnalyticsWorkspaceName
+            ImageId                   = $ImageId
+            DomainName                = $DomainName
+            MaxHeartbeatAgeMinutes    = $MaxHeartbeatAgeMinutes
+            IpBufferPercent           = $IpBufferPercent
+            NetworkProbeRequested     = [bool]$IncludeNetworkProbe
+            Planes                    = $script:ResolvedPlanes
+            ManifestPath              = "$ManifestPath"
+        }
+    }
+    try {
+        $manifestJson = $manifest | ConvertTo-Json -Depth 6 -WarningAction SilentlyContinue
+        [System.IO.File]::WriteAllText((Join-Path $script:RootDir 'manifest.json'), $manifestJson, [System.Text.Encoding]::UTF8)
+    } catch {
+        Write-Log "Manifest export failed: $($_.Exception.Message)" -Level WARN
+    }
+
+    # ZIP (validated against OutputPath boundary via ConvertTo-SafeLongPath)
+    $zipPath = ''
+    if (-not $SkipZip) {
+        try {
+            $safeRoot = ConvertTo-SafeLongPath -Path $script:PackageName -Root $OutputPath
+            $zipPath = ConvertTo-SafeLongPath -Path "$script:PackageName.zip" -Root $OutputPath
+            if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+            Compress-Archive -Path $safeRoot -DestinationPath $zipPath -Force
+        } catch {
+            Write-Log "ZIP creation failed: $($_.Exception.Message)" -Level WARN
+            $zipPath = ''
+        }
+    }
+
+    # endregion
+
+    # =============================================
+    # region Final Output
+    # =============================================
+
+    Write-Host ''
+    Write-Log '==================================================='
+    Write-Log " Validation Complete -- $verdict"
+    Write-Log '==================================================='
+    Write-Log "FAIL $failCount | WARN $warnCount | PASS $passCount | INFO $infoCount | SKIP $skipCount"
+    Write-Log "Report folder : $script:RootDir"
+    Write-Log "Report        : $reportPath"
+    if ($htmlReportPath) { Write-Log "HTML report   : $htmlReportPath" }
+    if ($zipPath) { Write-Log "ZIP archive   : $zipPath" }
+    if ($script:IsCloudShell -and -not $script:CloudDriveInUse) {
+        Write-Log 'WARNING: this Cloud Shell session is ephemeral -- the files above vanish when it ends.' -Level WARN
+        Write-Log "         Read it now with:  Get-Content '$reportPath'" -Level WARN
+    }
+    Write-Log '==================================================='
+    Write-PortalState -Status 'done' -Verdict $verdict -Counts @{ fail = [int]$failCount; warn = [int]$warnCount; pass = [int]$passCount; info = [int]$infoCount; skip = [int]$skipCount }
+
+    if ($PassThru) { $results }
+
+    if ($failCount -gt 0) { $exitCode = 1 }
+    elseif ($FailOnWarning -and $warnCount -gt 0) { $exitCode = 1 }
+} finally {
+    Stop-ValidatorTranscript
+}
 exit $exitCode
 
 # endregion

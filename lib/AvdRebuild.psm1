@@ -667,6 +667,7 @@ function Get-RebuildRetryDelaySeconds {
         Computes a clamped retry delay (seconds) for HTTP 429/503 responses, honoring Retry-After
         (integer seconds or HTTP date) when present and falling back to capped exponential backoff.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Exported helper name retained for caller/test compatibility.')]
     param(
         $Response,
         [int]$Attempt = 0,
@@ -1276,6 +1277,7 @@ function New-AvdRebuildBlueprint {
         Builds the unified multi-plane rebuild blueprint index (avd-current-state-rebuild-blueprint/v1)
         summarizing all in-scope control planes, their scrubbed output files, and the secret-stripping policy.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Pure function returning an in-memory ordered dictionary; no external state change.')]
     param(
         [Parameter(Mandatory)] [string]$Cloud,
         [string]$LandingZoneCommit = '',
@@ -1424,6 +1426,7 @@ function Get-AvdSiemRuntimeTelemetry {
                     }
                 } catch {
                     # Ignore per-account Cost Management query failure and continue checking remaining accounts.
+                    & $Log '  Cost Management query failed for a billing account; continuing.' 'WARN'
                 }
             }
             $billingReadAccess = $anyAccountOk

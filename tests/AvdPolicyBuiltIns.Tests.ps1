@@ -8,7 +8,7 @@ BeforeAll {
   $script:collector = Join-Path $script:root 'avd_current_state_collector.ps1'
   $script:facts = Join-Path $script:root 'avd_current_state_facts.ps1'
   $script:validator = Join-Path $script:root 'avd_deployment_validator.ps1'
-  $script:v58Schema = Join-Path $script:root 'contracts/current-state-facts.schema.json'
+  $script:factsSchema = Join-Path $script:root 'contracts/current-state-facts.schema.json'
   $script:pwsh = (Get-Process -Id $PID).Path
 
   function script:Get-AstFunctionBlock {
@@ -319,12 +319,38 @@ Describe 'Facts snapshot schema-gated policy.builtInDefinitions and leak protect
     )
   }
 
-  It 'suppresses policy.builtInDefinitions against pinned v5.8.0 schema and validates Test-Json with RedactedValues = 0' {
-    $outV58 = Join-Path $TestDrive 'out-v58'
-    $snapFile = & $script:facts -PackagePath $script:pkgRoot -KeyPath $script:keyPath -NewKey -OutputPath $outV58 6>$null
+  It 'emits sorted unique allowlisted policy.builtInDefinitions against pinned v5.9.0 schema, excluding custom names with RedactedValues = 0' {
+    $outV59 = Join-Path $TestDrive 'out-v59'
+    $snapFile = & $script:facts -PackagePath $script:pkgRoot -KeyPath $script:keyPath -NewKey -OutputPath $outV59 6>$null
     $snapText = Get-Content -LiteralPath $snapFile -Raw
     $errs = $null
-    Test-Json -Json $snapText -SchemaFile $script:v58Schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    Test-Json -Json $snapText -SchemaFile $script:factsSchema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+
+    $snap = $snapText | ConvertFrom-Json
+    $snap.redactedValues | Should -Be 0
+    $snap.subscriptions[0].policy.assignments | Should -Be 4
+    $snap.subscriptions[0].policy.doNotEnforce | Should -Be 1
+    @($snap.subscriptions[0].policy.builtInDefinitions) | Should -Be @(
+      'Configure Azure Virtual Desktop hostpool resources to use private DNS zones',
+      'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Log Analytics'
+    )
+    $snapText | Should -Not -Match 'Contoso Private DNS Assignment'
+    $snapText | Should -Not -Match 'Contoso Custom Non-Allowlisted Policy'
+    $snapText | Should -Not -Match 'assign-contoso-dns'
+    $snapText | Should -Not -Match 'assign-contoso-custom'
+  }
+
+  It 'suppresses policy.builtInDefinitions when target schema omits it, validating Test-Json with RedactedValues = 0' {
+    $preV59SchemaPath = Join-Path $TestDrive 'pre-v59-facts.schema.json'
+    $schemaObj = Get-Content -LiteralPath $script:factsSchema -Raw | ConvertFrom-Json
+    $schemaObj.properties.subscriptions.items.properties.policy.properties.PSObject.Properties.Remove('builtInDefinitions')
+    $schemaObj | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $preV59SchemaPath -Encoding UTF8
+
+    $outPre = Join-Path $TestDrive 'out-pre-v59'
+    $snapFile = & $script:facts -PackagePath $script:pkgRoot -KeyPath $script:keyPath -OutputPath $outPre -SchemaPath $preV59SchemaPath 6>$null
+    $snapText = Get-Content -LiteralPath $snapFile -Raw
+    $errs = $null
+    Test-Json -Json $snapText -SchemaFile $preV59SchemaPath -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
 
     $snap = $snapText | ConvertFrom-Json
     $snap.redactedValues | Should -Be 0
@@ -334,37 +360,6 @@ Describe 'Facts snapshot schema-gated policy.builtInDefinitions and leak protect
     $snapText | Should -Not -Match 'Contoso Private DNS Assignment'
     $snapText | Should -Not -Match 'Contoso Custom Non-Allowlisted Policy'
     $snapText | Should -Not -Match 'assign-contoso-dns'
-  }
-
-  It 'emits sorted unique allowlisted policy.builtInDefinitions when target schema declares it, excluding custom names with RedactedValues = 0' {
-    $syntheticSchemaPath = Join-Path $TestDrive 'synthetic-facts.schema.json'
-    $schemaObj = Get-Content -LiteralPath $script:v58Schema -Raw | ConvertFrom-Json
-    $schemaObj.properties.subscriptions.items.properties.policy.properties | Add-Member -NotePropertyName 'builtInDefinitions' -NotePropertyValue ([pscustomobject]@{
-      type        = 'array'
-      uniqueItems = $true
-      items       = [pscustomobject]@{
-        type      = 'string'
-        minLength = 3
-        maxLength = 200
-      }
-    })
-    $schemaObj | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $syntheticSchemaPath -Encoding UTF8
-
-    $outSynth = Join-Path $TestDrive 'out-synth'
-    $snapFile = & $script:facts -PackagePath $script:pkgRoot -KeyPath $script:keyPath -OutputPath $outSynth -SchemaPath $syntheticSchemaPath 6>$null
-    $snapText = Get-Content -LiteralPath $snapFile -Raw
-    $errs = $null
-    Test-Json -Json $snapText -SchemaFile $syntheticSchemaPath -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
-
-    $snap = $snapText | ConvertFrom-Json
-    $snap.redactedValues | Should -Be 0
-    @($snap.subscriptions[0].policy.builtInDefinitions) | Should -Be @(
-      'Configure Azure Virtual Desktop hostpool resources to use private DNS zones',
-      'Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Log Analytics'
-    )
-    $snapText | Should -Not -Match 'Contoso Private DNS Assignment'
-    $snapText | Should -Not -Match 'Contoso Custom Non-Allowlisted Policy'
-    $snapText | Should -Not -Match 'assign-contoso-custom'
   }
 
   It 'still registers assignment DisplayName and AssignmentName in KnownNames via Add-KnownNamesFrom' {
@@ -409,7 +404,7 @@ Describe 'Facts snapshot schema-gated policy.builtInDefinitions and leak protect
     $snap.validations[0].checks[0].check | Should -Be 'redacted'
   }
 
-  It 'exposes Get-AvdBuiltInPolicyDefinitionNames with default v5.8.0 suppression and synthetic SchemaPath emission' {
+  It 'exposes Get-AvdBuiltInPolicyDefinitionNames with default v5.9.0 emission and synthetic pre-v5.9.0 suppression' {
     foreach ($sb in (Get-AstFunctionBlock -Path $script:facts -Names @('Get-AvdBuiltInPolicyDefinitionNames'))) {
       . $sb
     }
@@ -417,15 +412,15 @@ Describe 'Facts snapshot schema-gated policy.builtInDefinitions and leak protect
       [pscustomobject]@{ DisplayName = 'Contoso Custom'; BuiltInDefinitionName = 'Azure Virtual Desktop service should use private link' },
       [pscustomobject]@{ DisplayName = 'Customer Only'; BuiltInDefinitionName = 'Contoso Private Policy' }
     )
-    Get-AvdBuiltInPolicyDefinitionNames -PolicyAssignments $rows -SchemaPath $script:v58Schema | Should -BeNullOrEmpty
-
-    $synthPath = Join-Path $TestDrive 'direct-synth.schema.json'
-    $schemaObj = Get-Content -LiteralPath $script:v58Schema -Raw | ConvertFrom-Json
-    $schemaObj.properties.subscriptions.items.properties.policy.properties | Add-Member -NotePropertyName 'builtInDefinitions' -NotePropertyValue ([pscustomobject]@{ type = 'array' })
-    $schemaObj | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $synthPath -Encoding UTF8
-
-    $res = Get-AvdBuiltInPolicyDefinitionNames -PolicyAssignments $rows -SchemaPath $synthPath
+    $res = Get-AvdBuiltInPolicyDefinitionNames -PolicyAssignments $rows -SchemaPath $script:factsSchema
     @($res) | Should -Be @('Azure Virtual Desktop service should use private link')
+
+    $prePath = Join-Path $TestDrive 'direct-pre-v59.schema.json'
+    $schemaObj = Get-Content -LiteralPath $script:factsSchema -Raw | ConvertFrom-Json
+    $schemaObj.properties.subscriptions.items.properties.policy.properties.PSObject.Properties.Remove('builtInDefinitions')
+    $schemaObj | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $prePath -Encoding UTF8
+
+    Get-AvdBuiltInPolicyDefinitionNames -PolicyAssignments $rows -SchemaPath $prePath | Should -BeNullOrEmpty
   }
 }
 

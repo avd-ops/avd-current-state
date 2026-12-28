@@ -26,18 +26,16 @@ jobs:
         run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-          Invoke-ScriptAnalyzer -Path ./avd_current_state_facts.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
-          Invoke-ScriptAnalyzer -Path ./avd_current_state_drift.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
-          Invoke-ScriptAnalyzer -Path ./avd_ops_reader.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
-          Invoke-ScriptAnalyzer -Path ./avd_portal_publish.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
-          Invoke-ScriptAnalyzer -Path ./Export-AvdAsBuiltReport.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
-          Invoke-ScriptAnalyzer -Path ./Export-AvdDiagram.ps1 -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
-          Invoke-ScriptAnalyzer -Path ./lib -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
-          # The collector and validator: parse errors and platform compatibility only, for now.
-          foreach ($p in './avd_current_state_collector.ps1', './avd_deployment_validator.ps1') {
-            Invoke-ScriptAnalyzer -Path $p -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit `
-              -IncludeRule PSUseCompatibleSyntax, PSUseCompatibleCommands, PSUseCompatibleTypes
+          $targets = @(Get-ChildItem -Path . -Filter *.ps1 -File | Sort-Object Name) + @(Get-ChildItem -Path ./lib -Recurse -Include *.ps1, *.psm1 -File | Sort-Object FullName)
+          $allFindings = @()
+          foreach ($f in $targets) {
+            $allFindings += @(Invoke-ScriptAnalyzer -Path ([string]$f.FullName) -Settings ./PSScriptAnalyzerSettings.psd1)
           }
+          if ($allFindings.Count -gt 0) {
+            $allFindings | Format-Table ScriptName, Line, Severity, RuleName, Message -AutoSize
+            throw "PSScriptAnalyzer reported $($allFindings.Count) finding(s) across $($targets.Count) file(s)."
+          }
+          Write-Host "PSScriptAnalyzer clean: 0 findings across $($targets.Count) file(s)."
 
       - name: Pester
         shell: pwsh
@@ -47,7 +45,8 @@ jobs:
 
   # Runs anywhere (avd-ops docs/run-anywhere.md): the same Pester suite on Windows PowerShell 7;
   # Windows PowerShell 5.1 gets a load check: every script and module parses and its parameters bind,
-  # because the test suite itself needs PowerShell 7. macOS runs at release time in release-local.yml.
+  # because the test suite itself needs PowerShell 7. Windows PowerShell 5.1, PowerShell 7, and Azure Cloud Shell
+  # are supported; macOS is best-effort/community-tested.
   other-os:
     name: Tests on ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -162,9 +161,9 @@ jobs:
       - name: Engine and page tests
         run: node --test "tests/portal/*.test.mjs"
 
-      # The engine's intake.json fixture must be avd-assess's C19 example, byte for byte, and valid against
-      # the C19 schema at the pinned avd-assess commit (the foundation contracts live there, brain decision 0021).
-      - name: intake.json matches avd-assess contract C19
+      # Backward-compatibility fixture: the engine's intake.json fixture must be avd-assess's legacy C19
+      # example, byte for byte, and valid against the avd-intake/v1 schema at the pinned legacy commit.
+      - name: intake.json matches legacy avd-assess contract C19 (avd-intake/v1 compat)
         env:
           ASSESS_COMMIT: 09bc9c449494db639ad083eaea6dd7d215250e52
         run: |
@@ -175,10 +174,9 @@ jobs:
           cmp /tmp/intake.example.json tests/portal/fixtures/intake.json
           python3 -c "import json,jsonschema; jsonschema.Draft202012Validator(json.load(open('/tmp/intake.schema.json'))).validate(json.load(open('tests/portal/fixtures/intake.json'))); print('intake.json is valid avd-intake/v1')"
 
-      # The Review stage reads an assessment report (C21) and writes review.json (C23). The engine's
-      # assessment.json fixture is avd-assess's C21 example byte for byte; review.json is the engine's
-      # own output and must be valid C23.
-      - name: Review fixtures match avd-assess contracts C21 and C23
+      # Backward-compatibility fixtures: the Review stage reads avd-assessment/v1 (legacy C21) and
+      # avd-assessment/v2 reports and writes review.json (C23). These legacy fixtures validate v1 compat.
+      - name: Review fixtures match legacy avd-assess contracts C21 and C23 (avd-assessment/v1 compat)
         env:
           ASSESS_COMMIT: 99ee1741e2b7c076735f59ee8ef3a0ddc1bd64b9
         run: |
@@ -198,10 +196,9 @@ jobs:
           check('/tmp/review.schema.json', 'tests/portal/fixtures/review.json', 'avd-assessment-review/v1')
           PY
 
-      # The Plan stage writes plan.json (C24) from a report, its review and the pinned method's hints. The
-      # engine's fixtures (a report on the method's own checks, its review and the plan) must be valid, against
-      # the schemas at the avd-assess commit the method is pinned to (assess/PINS.json).
-      - name: Plan fixtures match avd-assess contracts C21, C23 and C24
+      # Backward-compatibility fixtures: the Plan stage writes plan.json (C24) from an assessment report,
+      # its review, and the pinned method's hints. These legacy fixtures validate avd-assessment/v1 compat.
+      - name: Plan fixtures match legacy avd-assess contracts C21, C23 and C24 (avd-assessment/v1 compat)
         env:
           ASSESS_COMMIT: 0682312d60185074756537caab7fc2856f84923c
         run: |
@@ -217,6 +214,27 @@ jobs:
                                ('/tmp/plan.schema.json', 'tests/portal/fixtures/plan.json')]:
               jsonschema.Draft202012Validator(json.load(open(schema))).validate(json.load(open(path)))
               print(f'{path} is valid')
+          PY
+
+      # Current v5.9.0 (v2) contract validation against the vendored schemas and pinned avd-assess commit.
+      - name: Portal fixtures and schemas match avd-assess v5.9.0 (v2)
+        env:
+          ASSESS_COMMIT: ae3b01126ec6adc1861c809522126ed0be3503c7
+        run: |
+          pip install --quiet jsonschema
+          base="https://raw.githubusercontent.com/avd-ops/avd-assess/$ASSESS_COMMIT/contracts"
+          curl -fsSL "$base/schemas/assessment-review.schema.json" -o /tmp/review-v590.schema.json
+          curl -fsSL "$base/examples/assess/assessment.example.json" -o /tmp/assessment-v2.example.json
+          python3 - <<'PY'
+          import json, jsonschema
+          def check(schema, path, name):
+              jsonschema.Draft202012Validator(json.load(open(schema))).validate(json.load(open(path)))
+              print(f'{path} is valid {name}')
+          check('contracts/intake-v2.schema.json', 'tests/portal/fixtures/intake-v2.json', 'avd-intake/v2')
+          check('/tmp/review-v590.schema.json', 'tests/portal/fixtures/review.json', 'avd-assessment-review/v1')
+          check('/tmp/review-v590.schema.json', 'tests/portal/fixtures/review-method.json', 'avd-assessment-review/v1')
+          check('contracts/remediation-plan.schema.json', 'tests/portal/fixtures/plan.json', 'avd-remediation-plan/v1')
+          check('contracts/assessment.schema.json', '/tmp/assessment-v2.example.json', 'avd-assessment/v2')
           PY
 
   lz-parameters:

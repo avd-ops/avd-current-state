@@ -460,10 +460,10 @@ Describe 'collector: Read-RebuildEvidence with a fake Azure' {
   BeforeAll {
     # Load only the collector's rebuild functions from its syntax tree, so nothing signs in or runs.
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:root 'avd_current_state_collector.ps1'), [ref]$null, [ref]$null)
-    foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Write-RebuildFile', 'Read-RebuildEvidence', 'Write-RebuildMap' }, $true)) {
+    foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Write-RebuildFile', 'Read-RebuildEvidence', 'Write-RebuildMap', 'Get-AvdRetryAfterValue', 'Get-AvdRetryDelay', 'Get-AvdHttpErrorInfo', 'Invoke-AvdHttpWithRetry', 'Get-PropValue', 'Invoke-AvdArcRbacRestPaged', 'Get-AvdArcHostPoolRbacSummary' }, $true)) {
       . ([scriptblock]::Create($f.Extent.Text))
     }
-    function Write-Log { param([string]$Message, [string]$Level = 'INFO') $script:log += "[$Level] $Message" }
+    function Write-AvdLog { param([string]$Message, [string]$Level = 'INFO') $script:log += "[$Level] $Message" }
     $script:RebuildScope = Get-RebuildScope -Path (Join-Path $script:root 'rebuild/scope.json')
     $script:RebuildReads = [System.Collections.Generic.List[psobject]]::new()
     $script:RebuildWithheld = [System.Collections.Generic.List[psobject]]::new()

@@ -390,6 +390,18 @@
       ]
     },
     {
+      "fact": "c11.policy.builtInDefinitions",
+      "from": "arm-rest",
+      "type": "microsoft.authorization/policyassignments",
+      "property": "properties.policyDefinitionId",
+      "claims": [
+        "ref:azure-policy-avd#desktop-virtualization-definitions",
+        "ref:azure-policy-avd#monitoring-dine-definitions",
+        "ref:azure-policy-avd#sovereign-mission-definitions",
+        "gap:governance-scope"
+      ]
+    },
+    {
       "fact": "c11.roleAssignments.roles",
       "from": "arm-rest",
       "type": "microsoft.authorization/roleassignments",

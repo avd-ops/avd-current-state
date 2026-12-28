@@ -389,7 +389,18 @@
             "additionalProperties": false,
             "properties": {
               "assignments": { "$ref": "#/$defs/count" },
-              "doNotEnforce": { "$ref": "#/$defs/count" }
+              "doNotEnforce": { "$ref": "#/$defs/count" },
+              "builtInDefinitions": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 200,
+                  "pattern": "^(?![0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$)[A-Za-z0-9\\[][A-Za-z0-9 .:\\[\\]/()_,'-]{2,199}$"
+                },
+                "description": "Public Azure Policy built-in definition or initiative displayNames in scope (names only, never GUIDs or custom policy names)"
+              }
             }
           },
           "roleAssignments": {

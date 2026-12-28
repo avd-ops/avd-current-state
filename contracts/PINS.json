@@ -1,12 +1,12 @@
 {
     "description": "Byte-identical copies of avd-assess's foundation contract files (contracts/README.md there), from release `release`. Each must match the file at commit; `manifest` is the SHA-256 of the release's datapackage.json, vendored at assess/datapackage.json (tests/Facts.Tests.ps1 checks the hashes, tests/Assess.Tests.ps1 runs the verifier). Update the files, commit, release, manifest and the hashes in one PR.",
     "source": "https://github.com/avd-ops/avd-assess",
-    "commit": "10ac7885e47730c12476f63d413b363d7d9200b0",
-    "release": "v5.8.0",
-    "manifest": "4eb23ce253f9ee63436582a33e04fda07a53a03646fa2a5822e962f44bdfaafa",
+    "commit": "ae3b01126ec6adc1861c809522126ed0be3503c7",
+    "release": "v5.9.0",
+    "manifest": "21406ead6f4aaa50e444192017a3d5a531291d5f60e69d1ccf49a04d121c253d",
     "files": {
-        "fact-register.json": "7af5c3d00a86677ada837eb7b5915f01d8382daf59294a729ad0d86736ab0ec6",
-        "current-state-facts.schema.json": "ac46bdfbbf6354d1ec186516c07a184f9212c858fda9854918704717b3857ed8",
+        "fact-register.json": "9f6f9d44dd09f9233fa67d75aea179746d4653337f481c32347aed689c16989c",
+        "current-state-facts.schema.json": "e2137e22e73c2cc9c2d86a53820320531d2008b90283c10e57be8773a00ef4c7",
         "intake.schema.json": "fa602fc39aae9154adc62ae42ae4f56a0019f64cbc7384be557eb27d3e3d84d0",
         "intake-v2.schema.json": "28f07c402d4de2cc865fe480534c333e3fa498e4602c19984a9c58063e5b3f80",
         "interrogation-bundle-v2.schema.json": "0929f9d35686510a066c12cdfe1491bdc8b7adf4fb637d23fc149670d3539caa",
@@ -16,6 +16,7 @@
         "security-posture.schema.json": "fb68224700ea8be651a7f32f54d70acc181c7a53f98b04b38c919bd74973ed24",
         "estate-views.json": "c40b0935089f7ac1018672810d96c282856ed8ca871d6195138de6bda4204284",
         "interrogation-pack.json": "e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
-        "interrogation-pack.sha256": "18604faeb70795ebe2ab9d24556676fed8872d62466085f384abab22482052f5"
+        "interrogation-pack.sha256": "18604faeb70795ebe2ab9d24556676fed8872d62466085f384abab22482052f5",
+        "cloud-environments.json": "4d1c7eb82fbe44295da88b2ff0021ce10c0a06cfdd3b10238af77ceab228c34c"
     }
 }

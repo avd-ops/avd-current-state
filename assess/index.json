@@ -4578,7 +4578,7 @@
         "commercial",
         "usgov"
       ],
-      "notes": "Complements policy-built-ins with pinned JSON source paths for 40 Desktop Virtualization built-in definitions and initiatives (cited by name, never by GUID).",
+      "notes": "Complements policy-built-ins with pinned paths for 40 AVD definitions and initiatives (by displayName, never GUID): 35 definitions plus 3 commercial Monitoring allLogs initiatives and Mission/AVDInitiative / Azure Government/Mission/AVDInitiative (Control the use of AVD for Cloud in Mission Platforms, Mission Platform scopes only).",
       "claims": [
         {
           "id": "desktop-virtualization-definitions",
@@ -4592,7 +4592,7 @@
         },
         {
           "id": "sovereign-mission-definitions",
-          "says": "Three Mission and three Azure Government Mission definitions audit RDP properties (AVDConfigRDPProps_Audit) and restrict external private endpoints on host pools and workspaces, alongside five Monitoring, Sovereignty, and Regulatory Compliance initiatives.",
+          "says": "Three Mission and three Azure Government Mission definitions (Mission Platform scopes only) audit RDP properties (AVDConfigRDPProps_Audit) and restrict external private endpoints on host pools and workspaces, alongside five AVD-targeting built-in initiatives (three commercial Monitoring allLogs initiatives plus Mission/AVDInitiative and Azure Government/Mission/AVDInitiative).",
           "kind": "published"
         }
       ]

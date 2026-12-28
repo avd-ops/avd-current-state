@@ -23,6 +23,7 @@ $script:NonAvdBrokerVendors = @('citrix-daas', 'omnissa-horizon', 'parallels-ras
 
 function Get-AnyTagKeys {
     # Returns tag KEYS only; tag values are never read or returned.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Exported helper name retained for caller/test compatibility.')]
     param($Row)
     $tags = Get-RebuildValue $Row 'tags'
     if ($null -eq $tags) { return @() }
@@ -58,6 +59,7 @@ function Get-AvdVendorSignatures {
         Loads and validates signatures/vendors.json, failing closed on tagValue matchers or unknown enums.
     #>
     [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Exported helper name retained for caller/test compatibility.')]
     param(
         [string]$Path = (Join-Path (Split-Path -Parent $PSScriptRoot) 'signatures/vendors.json')
     )

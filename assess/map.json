@@ -2714,7 +2714,8 @@
       "home": {
         "decision": "proposed:hostPool.security",
         "facts": [
-          "c11.policy.assignments"
+          "c11.policy.assignments",
+          "c11.policy.builtInDefinitions"
         ]
       },
       "baseline": {
@@ -5876,7 +5877,8 @@
         "decision": "proposed:governance.policy",
         "facts": [
           "c11.policy.assignments",
-          "c11.policy.doNotEnforce"
+          "c11.policy.doNotEnforce",
+          "c11.policy.builtInDefinitions"
         ],
         "intake": [
           "proposed:intake.platformGovernance"
@@ -5894,16 +5896,19 @@
           "ref:policy-built-ins#allowed-locations",
           "ref:policy-assignment-structure#do-not-enforce",
           "ref:policy-assignment-structure#do-not-enforce-for-testing",
+          "ref:azure-policy-avd#desktop-virtualization-definitions",
+          "ref:azure-policy-avd#monitoring-dine-definitions",
+          "ref:azure-policy-avd#sovereign-mission-definitions",
           "gap:governance-scope"
         ],
-        "says": "Audit and enforce the service's configuration with Azure Policy; DoNotEnforce is for trying an assignment, not for keeping it. No source lists a minimum set for AVD."
+        "says": "Audit and enforce the service's configuration with Azure Policy across Commercial and US Government/Mission built-ins (cited by displayName, never GUID); DoNotEnforce is for trying an assignment, not for keeping it. No source lists a minimum set for AVD."
       },
       "measure": "fact",
       "landingZone": [
         "enablePolicyGuardrails",
         "deploySubscriptionSettings"
       ],
-      "note": "intake.platformGovernance (optional on avd-intake/v2) records whether policy guardrails, activity log export, and budgets are platform-managed ALZ or AVD-self-contained."
+      "note": "intake.platformGovernance (optional on avd-intake/v2) records whether policy guardrails, activity log export, and budgets are platform-managed ALZ or AVD-self-contained. C26 (cloud-environments.json policyBuiltIns) lists the 40 pinned Azure/azure-policy AVD definitions and initiatives by displayName for commercial and usgov."
     },
     {
       "id": "governance.locations",
@@ -5916,7 +5921,7 @@
         "facts": [
           "c11.subscription.regions",
           "c11.hostPool.region",
-          "proposed:c11.policy.builtInDefinitions"
+          "c11.policy.builtInDefinitions"
         ],
         "intake": [
           "intake.residency"
@@ -5952,7 +5957,7 @@
         "decision": "hostPool.vmSize",
         "facts": [
           "c11.hostPool.vmSizes",
-          "proposed:c11.policy.builtInDefinitions"
+          "c11.policy.builtInDefinitions"
         ]
       },
       "baseline": {

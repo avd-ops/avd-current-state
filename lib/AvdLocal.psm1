@@ -468,6 +468,7 @@ function Invoke-AvdLocalSourceCollection {
         Collects allowlisted file-glob and registry sources from local/sources.json into StageDir (CLM-safe, bounded).
     #>
     [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', 'Get-WinEvent', Justification = 'Guarded by Get-Command -Name Get-WinEvent for non-Windows PowerShell.')]
     param(
         [Parameter(Mandatory = $true)][object[]]$Sources,
         [Parameter(Mandatory = $true)][string]$StageDir,
@@ -501,12 +502,12 @@ function Invoke-AvdLocalSourceCollection {
                         $skipped += @{ Path = $expanded; Reason = 'not-present' }
                         continue
                     }
-                    $matches = @(Get-ChildItem -LiteralPath $parentDir -Filter $leafFilter -Force -ErrorAction SilentlyContinue)
-                    if ($matches.Count -eq 0) {
+                    $matchedItems = @(Get-ChildItem -LiteralPath $parentDir -Filter $leafFilter -Force -ErrorAction SilentlyContinue)
+                    if ($matchedItems.Count -eq 0) {
                         $skipped += @{ Path = $expanded; Reason = 'not-present' }
                         continue
                     }
-                    foreach ($m in $matches) {
+                    foreach ($m in $matchedItems) {
                         $res = Copy-AvdSafeLocalItem -LiteralPath $m.FullName -Destination $destRoot -RootPath $trimmedProfile
                         foreach ($c in @($res.Copied)) { $totalBytes += [long]$c.SizeBytes }
                         $copied += @($res.Copied)

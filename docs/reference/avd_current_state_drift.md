@@ -11,7 +11,7 @@ Read-only community tool, provided as is without warranty (MIT License, see LICE
 | Parameter | Type | Required | Default | What it does |
 |---|---|---|---|---|
 | `-SubscriptionId` | string | no |  | The landing zone's subscription. Defaults to the current Az context's. |
-| `-Environment` | string | no |  | The landing zone environment (dev, test, prod), when the subscription holds more than one. |
+| `-Environment` | string | no |  | The landing zone environment (e.g. dev, test, prod; lowercase alphanumeric and hyphens, 1-32 chars), when the subscription holds more than one. |
 | `-DeploymentName` | string | no |  | A specific subscription deployment to treat as the declared state, instead of the latest avdlz-* one. |
 | `-BaselinePath` | string | no |  | A committed baseline (avd-current-state-drift-baseline/v1) to use as the declared state for an estate the landing zone didn't deploy, or when the deployment records can't be read. |
 | `-ProposeBaseline` | switch | no |  | Writes drift-baseline.proposed.json for each host pool (every found or derived value) for a person to review and commit, then exits. Compares nothing. |
