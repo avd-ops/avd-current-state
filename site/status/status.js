@@ -12,6 +12,7 @@
   var MAX_JSON_DEPTH = 32;
   var PROTO_KEYS = ['__proto__', 'constructor', 'prototype'];
   var PLANES = ['azure', 'entra', 'intune', 'm365', 'power-platform'];
+  var PLACEMENTS = ['azure', 'azure-local', 'avd-hybrid', 'mixed'];
   var BUNDLE_KEYS = ['$schema', 'schema', 'schemaVersion', 'estate', 'generatedUtc', 'facts', 'assessment', 'benchmark'];
 
   var SANDBOX_C11_FIXTURE = {
@@ -599,8 +600,13 @@
         var edrText = edrVal === null ? 'EDR unknown' : (edrVal === 0 ? 'EDR active' : (edrVal + ' missing EDR'));
         var skuText = sh.vmSkuMixed === true ? ', Mixed VM SKUs' : (sh.vmSkuMixed === false ? ', Uniform VM SKUs' : '');
         var lb = String(hp.loadBalancer || hp.loadBalancerType || 'Unknown');
+        var rawPlacement = typeof hp.hostPlacement === 'string' ? hp.hostPlacement : '';
+        var hostPlacement = PLACEMENTS.indexOf(rawPlacement) >= 0 ? rawPlacement : null;
+        var placementBadgeClass = hostPlacement === 'mixed' ? 'fail' : 'neutral';
         return {
           id: String(hp.id || ('pool-0' + (idx + 1))),
+          hostPlacement: hostPlacement,
+          placementBadgeClass: placementBadgeClass,
           type: String(hp.type || 'Pooled') + ' / ' + lb,
           hosts: a + ' / ' + t + ' available',
           sessions: String(s) + ' active',
@@ -708,8 +714,25 @@
     var ppDlp = hasC11 && c11.powerPlatform && numOrNull(c11.powerPlatform.dlpPoliciesCoveringAvdEnv) !== null ? String(c11.powerPlatform.dlpPoliciesCoveringAvdEnv) : (hasC11 ? 'Not assessed' : 'Not loaded');
     var ppSol = hasC11 && c11.powerPlatform && numOrNull(c11.powerPlatform.avdDay2SolutionsDeployed) !== null ? String(c11.powerPlatform.avdDay2SolutionsDeployed) : (hasC11 ? 'Not assessed' : 'Not loaded');
 
+    var azureLocal = null;
+    if (hasC11 && c11.azureLocal && typeof c11.azureLocal === 'object' && !Array.isArray(c11.azureLocal)) {
+      azureLocal = {
+        clusters: numOrNull(c11.azureLocal.clusters),
+        clustersRegistered23h2Plus: numOrNull(c11.azureLocal.clustersRegistered23h2Plus),
+        customLocations: numOrNull(c11.azureLocal.customLocations),
+        vmInstances: numOrNull(c11.azureLocal.vmInstances),
+        connectedMachineAgentConnected: numOrNull(c11.azureLocal.connectedMachineAgentConnected)
+      };
+    }
+
+    var azureRows = hasC11 ? [['Host pools', pools.length + ' pool(s)'], ['Available hosts', availHosts + ' / ' + totalHosts], ['Start VM on connect', startVmStr]] : [['Host pools', 'Not loaded'], ['Available hosts', 'Not loaded'], ['Start VM on connect', 'Not loaded']];
+    if (azureLocal) {
+      var clStr = (azureLocal.clusters !== null ? azureLocal.clusters : 0) + ' cluster(s), ' + (azureLocal.vmInstances !== null ? azureLocal.vmInstances : 0) + ' VMI(s)';
+      azureRows.push(['Azure Local', clStr]);
+    }
+
     var planeMeta = [
-      { key: 'azure', name: 'Azure Infrastructure', repo: 'avd-azure', rows: hasC11 ? [['Host pools', pools.length + ' pool(s)'], ['Available hosts', availHosts + ' / ' + totalHosts], ['Start VM on connect', startVmStr]] : [['Host pools', 'Not loaded'], ['Available hosts', 'Not loaded'], ['Start VM on connect', 'Not loaded']] },
+      { key: 'azure', name: 'Azure Infrastructure', repo: 'avd-azure', rows: azureRows },
       { key: 'entra', name: 'Entra ID & Access', repo: 'avd-entra', rows: [['CA AVD policies', entraCaCount !== null ? String(entraCaCount) : (hasC11 ? 'Not assessed' : 'Not loaded')], ['MFA enforced', entraMfa], ['Dynamic host groups', entraDyn]] },
       { key: 'intune', name: 'Intune & Cloud PC', repo: 'avd-intune', rows: [['Catalog profiles', intuneProf], ['MDM auto-enroll', intuneEnroll], ['Assignment filters', intuneFilters]] },
       { key: 'm365', name: 'M365 & FSLogix', repo: 'avd-m365', rows: [['OneDrive KFM', m365Kfm], ['Shared comp. act.', m365Sca], ['Teams optimization', m365Teams]] },
@@ -861,7 +884,7 @@
     }
 
     var designAnalysis = extractDesignAnalysis(hasC21 ? c21 : null, results);
-    var governanceAndIsolation = extractGovernanceAndIsolation(hasC11 ? c11 : null, pools);
+    var governanceAndIsolation = extractGovernanceAndIsolation(hasC11 ? c11 : null, pools, azureLocal);
 
     return {
       env: envText,
@@ -874,6 +897,7 @@
       pillars: pillarsOut,
       bench: benchOut,
       pools: poolRows,
+      azureLocal: azureLocal,
       findings: findingsOut,
       designAnalysis: designAnalysis,
       governanceAndIsolation: governanceAndIsolation
@@ -950,9 +974,9 @@
     return { hasData: hasData, isMixed: isMixed, presetLabel: presetLabel, presetDistribution: dist, provisional: provisional, scopeDigest: scopeDigest, interrogation: interrogation, scopes: scopes, constraintResults: constraintResults, naBreakdown: naBreakdown };
   }
 
-  function extractGovernanceAndIsolation(c11, pools) {
+  function extractGovernanceAndIsolation(c11, pools, azureLocal) {
     if (!c11) {
-      return { hasData: false, governance: null, isolationEdges: [], vmSkuMixedPools: [], subscribedSkus: [] };
+      return { hasData: false, governance: null, isolationEdges: [], vmSkuMixedPools: [], subscribedSkus: [], azureLocal: null };
     }
     var gov = c11.governance && typeof c11.governance === 'object' && !Array.isArray(c11.governance) ? {
       requiredTagKeysChecked: numOrNull(c11.governance.requiredTagKeysChecked),
@@ -975,8 +999,8 @@
         if (cnt !== null) subscribedSkus.push({ sku: k, count: cnt });
       });
     }
-    var hasData = Boolean(gov || edges.length > 0 || vmSkuMixedPools.length > 0 || subscribedSkus.length > 0);
-    return { hasData: hasData, governance: gov, isolationEdges: edges, vmSkuMixedPools: vmSkuMixedPools, subscribedSkus: subscribedSkus };
+    var hasData = Boolean(gov || edges.length > 0 || vmSkuMixedPools.length > 0 || subscribedSkus.length > 0 || azureLocal);
+    return { hasData: hasData, governance: gov, isolationEdges: edges, vmSkuMixedPools: vmSkuMixedPools, subscribedSkus: subscribedSkus, azureLocal: azureLocal || null };
   }
 
   PRESETS.sandbox = buildDashboardFromContracts(SANDBOX_C11_FIXTURE, SANDBOX_C21_FIXTURE, null, 'lab');
@@ -1068,7 +1092,12 @@
     clear(poolsTbody);
     data.pools.forEach(function (pool) {
       var tr = el('tr', '');
-      tr.appendChild(el('td', 'mono', pool.id));
+      var tdId = el('td', 'mono', pool.id);
+      if (pool.hostPlacement) {
+        tdId.appendChild(document.createTextNode(' '));
+        tdId.appendChild(el('span', 'badge ' + (pool.placementBadgeClass || 'neutral'), pool.hostPlacement));
+      }
+      tr.appendChild(tdId);
       tr.appendChild(el('td', '', pool.type));
       tr.appendChild(el('td', 'mono', pool.hosts));
       tr.appendChild(el('td', 'mono', pool.sessions));
@@ -1265,6 +1294,21 @@
       row.appendChild(el('strong', '', hp.mixed ? 'Mixed' : 'Uniform'));
       sigRows.appendChild(row);
     });
+    if (gi.azureLocal) {
+      var azlItems = [
+        ['Azure Local clusters', String(gi.azureLocal.clusters !== null ? gi.azureLocal.clusters : 0)],
+        ['Clusters 23H2+', String(gi.azureLocal.clustersRegistered23h2Plus !== null ? gi.azureLocal.clustersRegistered23h2Plus : 0)],
+        ['Custom locations', String(gi.azureLocal.customLocations !== null ? gi.azureLocal.customLocations : 0)],
+        ['Azure Local VMIs', String(gi.azureLocal.vmInstances !== null ? gi.azureLocal.vmInstances : 0)],
+        ['Arc agents connected', String(gi.azureLocal.connectedMachineAgentConnected !== null ? gi.azureLocal.connectedMachineAgentConnected : 0)]
+      ];
+      azlItems.forEach(function (item) {
+        var row = el('div', 'plane-row');
+        row.appendChild(el('span', '', item[0]));
+        row.appendChild(el('strong', '', item[1]));
+        sigRows.appendChild(row);
+      });
+    }
     sigCard.appendChild(sigRows);
   }
 

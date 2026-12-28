@@ -230,4 +230,96 @@ Describe 'Azure Local fact collection' {
         $errs = $null
         Test-Json -Json $raw -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
     }
+
+    It 'classifies a pure avd-hybrid pool, detects unsupported client multi-session and Entra-only Server, and preserves arcResourceGroupReaderAssigned' {
+        $tmp = Join-Path $TestDrive 'avd-hybrid-pure'
+        $p = New-AzLPackage -Dir $tmp
+        $m0 = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-hybrid/providers/Microsoft.HybridCompute/machines/hybridhost-0"
+        $m1 = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-hybrid/providers/Microsoft.HybridCompute/machines/hybridhost-1"
+        $m2 = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-hybrid/providers/Microsoft.HybridCompute/machines/hybridhost-2"
+
+        Write-AzLTestJson "$($p.Sub)/avd-session-hosts.json" @(
+            @{ HostPool = 'hp-local-vdi'; Name = 'hp-local-vdi/hybridhost-0.contoso.com'; ResourceId = $m0; Status = 'Available'; AllowNewSession = $true; Sessions = 1; LastHeartBeat = $p.Utc },
+            @{ HostPool = 'hp-local-vdi'; Name = 'hp-local-vdi/hybridhost-1.contoso.com'; ResourceId = $m1; Status = 'Available'; AllowNewSession = $true; Sessions = 0; LastHeartBeat = $p.Utc },
+            @{ HostPool = 'hp-local-vdi'; Name = 'hp-local-vdi/hybridhost-2.contoso.com'; ResourceId = $m2; Status = 'Available'; AllowNewSession = $true; Sessions = 0; LastHeartBeat = $p.Utc }
+        )
+        Write-AzLTestJson "$($p.Sub)/rebuild/resources/microsoft.hybridcompute-machines.json" @(
+            @{ id = $m0; name = 'hybridhost-0'; properties = @{ status = 'Connected'; osName = 'Windows Server 2022 Datacenter'; domainName = 'corp.contoso.local' } },
+            @{ id = $m1; name = 'hybridhost-1'; properties = @{ status = 'Connected'; osName = 'Windows 11 Enterprise multi-session'; osSku = 'ServerRdsh'; domainName = 'corp.contoso.local' } },
+            @{ id = $m2; name = 'hybridhost-2'; properties = @{ status = 'Connected'; osName = 'Windows Server 2022 Standard'; osProfile = @{ windowsConfiguration = @{ joinType = 'EntraOnly' } } } }
+        )
+        Write-AzLTestJson "$($p.Sub)/rebuild/resources/microsoft.hybridcompute-machines-extensions.json" @(
+            @{ id = "$m0/extensions/CloudDeviceExtension"; name = 'CloudDeviceExtension'; properties = @{ type = 'CloudDeviceExtension'; provisioningState = 'Succeeded' } },
+            @{ id = "$m1/extensions/CloudDeviceExtension"; name = 'CloudDeviceExtension'; properties = @{ type = 'CloudDeviceExtension'; provisioningState = 'Succeeded' } },
+            @{ id = "$m2/extensions/CloudDeviceExtension"; name = 'CloudDeviceExtension'; properties = @{ type = 'CloudDeviceExtension'; provisioningState = 'Succeeded' } },
+            @{ id = "$m2/extensions/AADLoginForWindows"; name = 'AADLoginForWindows'; properties = @{ type = 'AADLoginForWindows'; provisioningState = 'Succeeded' } }
+        )
+        Write-AzLTestJson "$($p.Sub)/rebuild/rest/arc-rbac.json" @(
+            @{ parentId = $p.HpId; status = 'ok'; errorCode = 'RBAC_OK'; assigned = $true }
+        )
+
+        $outDir = Join-Path $tmp 'out'
+        $key = Join-Path $tmp 'facts.key'
+        $out = & $script:facts -PackagePath $p.Package -KeyPath $key -NewKey -OutputPath $outDir 6>$null
+        $raw = Get-Content -LiteralPath $out -Raw
+        $facts = $raw | ConvertFrom-Json
+
+        $errs = $null
+        Test-Json -Json $raw -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+
+        $hp = $facts.subscriptions[0].hostPools[0]
+        $hp.hostPlacement | Should -Be 'avd-hybrid'
+        $hp.arcResourceGroupReaderAssigned | Should -BeTrue
+        $hp.sessionHosts.azureLocalHosts | Should -Be 0
+        $hp.sessionHosts.arcConnected | Should -Be 3
+        $hp.sessionHosts.clientMultisessionOnHybrid | Should -Be 1
+        $hp.sessionHosts.windowsServerEntraOnlyOnHybrid | Should -Be 1
+
+        $raw | Should -Not -Match 'hybridhost|corp\.contoso|contoso|rg-contoso'
+    }
+
+    It 'classifies all mixed hostPlacement combinations and omits arcResourceGroupReaderAssigned when RBAC read is omitted' {
+        foreach ($combo in @(
+            @{ Name = 'az-plus-hybrid'; Hosts = @('azure', 'hybrid') },
+            @{ Name = 'azl-plus-hybrid'; Hosts = @('azl', 'hybrid') },
+            @{ Name = 'three-way'; Hosts = @('azure', 'azl', 'hybrid') }
+        )) {
+            $tmp = Join-Path $TestDrive $combo.Name
+            $p = New-AzLPackage -Dir $tmp
+            $shList = @()
+            $arcList = @()
+            if ($combo.Hosts -contains 'azure') {
+                $shList += @{ HostPool = 'hp-local-vdi'; Name = 'hp-local-vdi/azvm-0'; ResourceId = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-local/providers/Microsoft.Compute/virtualMachines/azvm-0"; Status = 'Available'; AllowNewSession = $true; Sessions = 0; LastHeartBeat = $p.Utc }
+            }
+            if ($combo.Hosts -contains 'azl') {
+                $vmi = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-local/providers/Microsoft.HybridCompute/machines/azl-0/providers/Microsoft.AzureStackHCI/virtualMachineInstances/default"
+                $shList += @{ HostPool = 'hp-local-vdi'; Name = 'hp-local-vdi/azl-0'; ResourceId = $vmi; Status = 'Available'; AllowNewSession = $true; Sessions = 0; LastHeartBeat = $p.Utc }
+            }
+            if ($combo.Hosts -contains 'hybrid') {
+                $hm = "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-hybrid/providers/Microsoft.HybridCompute/machines/hyb-0"
+                $shList += @{ HostPool = 'hp-local-vdi'; Name = 'hp-local-vdi/hyb-0'; ResourceId = $hm; Status = 'Available'; AllowNewSession = $true; Sessions = 0; LastHeartBeat = $p.Utc }
+                $arcList += @{ id = $hm; name = 'hyb-0'; properties = @{ status = 'Connected'; osName = 'Windows Server 2022 Datacenter'; domainName = 'corp.contoso.local' } }
+            }
+            Write-AzLTestJson "$($p.Sub)/avd-session-hosts.json" $shList
+            Write-AzLTestJson "$($p.Sub)/rebuild/resources/microsoft.hybridcompute-machines.json" $arcList
+            Write-AzLTestJson "$($p.Sub)/rebuild/rest/arc-rbac.json" @(
+                @{ parentId = $p.HpId; status = 'omit'; errorCode = 'RBAC_READ_FORBIDDEN'; assigned = $null }
+            )
+
+            $outDir = Join-Path $tmp 'out'
+            $key = Join-Path $tmp 'facts.key'
+            $out = & $script:facts -PackagePath $p.Package -KeyPath $key -NewKey -OutputPath $outDir 6>$null
+            $raw = Get-Content -LiteralPath $out -Raw
+            $facts = $raw | ConvertFrom-Json
+
+            $errs = $null
+            Test-Json -Json $raw -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+            $hp = $facts.subscriptions[0].hostPools[0]
+            $hp.hostPlacement | Should -Be 'mixed' -Because $combo.Name
+            $hp.PSObject.Properties.Name | Should -Not -Contain 'arcResourceGroupReaderAssigned'
+            $hp.sessionHosts.clientMultisessionOnHybrid | Should -Be 0
+            $hp.sessionHosts.windowsServerEntraOnlyOnHybrid | Should -Be 0
+            $raw | Should -Not -Match 'corp\.contoso|hyb-0|azvm-0|azl-0'
+        }
+    }
 }

@@ -323,3 +323,54 @@ Describe 'Microsoft Linux Broker for AVD Access detection and drift guard' {
     $attr[0].by | Should -Be 'vendor-automation'
   }
 }
+
+Describe 'Microsoft.HybridCompute/machines classification in Get-AvdVdiClusterSummary' {
+  It 'classifies non-HCI Arc servers as avd-hybrid without double-counting Azure Local VMI parent machines' {
+    $hybMachines = 1..3 | ForEach-Object {
+      ConvertTo-Obj @{
+        id       = "$($script:sub)/resourceGroups/rg-hyb-vdi/providers/Microsoft.HybridCompute/machines/hybnode-$_"
+        location = 'eastus2'
+      }
+    }
+    $hciParent = ConvertTo-Obj @{
+      id       = "$($script:sub)/resourceGroups/rg-azl-vdi/providers/Microsoft.HybridCompute/machines/azlnode-1"
+      location = 'eastus2'
+    }
+    $hciVmi = ConvertTo-Obj @{
+      id       = "$($script:sub)/resourceGroups/rg-azl-vdi/providers/Microsoft.HybridCompute/machines/azlnode-1/providers/Microsoft.AzureStackHCI/virtualMachineInstances/default"
+      location = 'eastus2'
+    }
+    $unattributedArc = ConvertTo-Obj @{
+      id       = "$($script:sub)/resourceGroups/rg-app-arc/providers/Microsoft.HybridCompute/machines/apparc-1"
+      location = 'eastus2'
+    }
+    $arcExts = @(
+      (1..3 | ForEach-Object {
+        ConvertTo-Obj @{
+          id         = "$($script:sub)/resourceGroups/rg-hyb-vdi/providers/Microsoft.HybridCompute/machines/hybnode-$_/extensions/vda"
+          properties = @{ type = 'CitrixVDA' }
+        }
+      })
+      (ConvertTo-Obj @{
+        id         = "$($script:sub)/resourceGroups/rg-azl-vdi/providers/Microsoft.HybridCompute/machines/azlnode-1/extensions/vda"
+        properties = @{ type = 'CitrixVDA' }
+      })
+    )
+    $rows = @{
+      'microsoft.hybridcompute/machines'                = @($hybMachines + $hciParent + $unattributedArc)
+      'microsoft.azurestackhci/virtualmachineinstances' = @($hciVmi)
+      'microsoft.hybridcompute/machines/extensions'     = $arcExts
+    }
+
+    $summary = Get-AvdVdiClusterSummary -Rows $rows -Source 'lab'
+    $summary.unattributedVmCount | Should -Be 1
+    @($summary.vdiClusters).Count | Should -Be 2
+    $hybCluster = @($summary.vdiClusters | Where-Object { $_.hostPlacement -eq 'avd-hybrid' })
+    $azlCluster = @($summary.vdiClusters | Where-Object { $_.hostPlacement -eq 'azure-local' })
+    $hybCluster.Count | Should -Be 1
+    $azlCluster.Count | Should -Be 1
+    $hybCluster[0].clusterHostsBand | Should -Be '3-9'
+    $azlCluster[0].clusterHostsBand | Should -Be '1-2'
+    ($summary | ConvertTo-Json -Depth 10) | Should -Not -Match 'hybnode|azlnode|apparc|rg-hyb|rg-azl|rg-app'
+  }
+}
