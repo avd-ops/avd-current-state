@@ -216,10 +216,10 @@ jobs:
               print(f'{path} is valid')
           PY
 
-      # Current v5.10.0 (v2) contract validation against the vendored schemas and pinned avd-assess commit.
-      - name: Portal fixtures and schemas match avd-assess v5.10.0 (v2)
+      # Current v5.11.0 (v2) contract validation against the vendored schemas and pinned avd-assess commit.
+      - name: Portal fixtures and schemas match avd-assess v5.11.0 (v2)
         env:
-          ASSESS_COMMIT: 56ca0d4a947218eeab4810cdcbcbde55e2d2e821
+          ASSESS_COMMIT: fd2a266df37dff13db95caac294884654d59ddee
         run: |
           pip install --quiet jsonschema
           base="https://raw.githubusercontent.com/avd-ops/avd-assess/$ASSESS_COMMIT/contracts"

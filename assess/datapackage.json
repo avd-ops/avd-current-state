@@ -2,8 +2,8 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "5.10.0",
-  "created": "2026-12-28T18:57:59-06:00",
+  "version": "5.11.0",
+  "created": "2026-12-29T13:32:10-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.",
   "licenses": [
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "56ca0d4a947218eeab4810cdcbcbde55e2d2e821",
-    "tag": "v5.10.0",
+    "commit": "fd2a266df37dff13db95caac294884654d59ddee",
+    "tag": "v5.11.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -88,8 +88,8 @@
       "path": "contracts/README.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 15596,
-      "hash": "sha256:e8efa834f419166ff5eb5aaee21c7e6e0a962dc82ce408015acb177da2b31306"
+      "bytes": 16693,
+      "hash": "sha256:fea754f98580f210066213006c1fd629a92494956368040071ac92a6235ecbdd"
     },
     {
       "name": "c26-bindings",
@@ -167,6 +167,16 @@
       "hash": "sha256:957e6a85b4819a5363c2a8fede88b87513639103f3db7d22760944aa5b51ffa1",
       "schemaString": "avd-caf-binding/v1",
       "jsonSchema": "contracts/schemas/caf-binding.schema.json"
+    },
+    {
+      "name": "example-assess-deploy-config",
+      "path": "contracts/examples/assess/deploy-config.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 1087,
+      "hash": "sha256:3c52360508f66b0dffb2cb4022b3e33daa174bef2405f381c18f2e7b9d345ba3",
+      "schemaString": "deploy-config/v2",
+      "jsonSchema": "contracts/schemas/deploy-config.schema.json"
     },
     {
       "name": "example-assess-design-philosophy",
@@ -417,6 +427,26 @@
       "hash": "sha256:4f59c8fc6850b522d68858218d7bf618c43ca1f63878e94aec75da31be2973e4",
       "schemaString": "avd-source-inventory/v1",
       "jsonSchema": "contracts/schemas/source-inventory.schema.json"
+    },
+    {
+      "name": "example-assess-threat-register",
+      "path": "contracts/examples/assess/threat-register.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 5394,
+      "hash": "sha256:683929e6c7c3bb4ebcbd2c47aaadd0e885a3447f7968c3c4adc88cccfed2ae9b",
+      "schemaString": "avd-threat-register/v1",
+      "jsonSchema": "contracts/schemas/threat-register.schema.json"
+    },
+    {
+      "name": "example-assess-threat-triage",
+      "path": "contracts/examples/assess/threat-triage.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 1542,
+      "hash": "sha256:bc07ea4719cd23764323279d41b483a5b36913b9dd914017b736ccd39936b770",
+      "schemaString": "avd-threat-triage/v1",
+      "jsonSchema": "contracts/schemas/threat-triage.schema.json"
     },
     {
       "name": "example-assess-verify-report",
@@ -681,8 +711,8 @@
       "path": "contracts/schemas/caf-binding.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 9978,
-      "hash": "sha256:48aadc077d67c252de5669e146c316e386a1501fe7a05bcb71f5b0e41a66adbc"
+      "bytes": 13575,
+      "hash": "sha256:1d9f352935882038cae1d99002ea54cf2dd7291a0ddd9865b21c3761ce07e6f6"
     },
     {
       "name": "schema-check-catalog",
@@ -707,6 +737,14 @@
       "mediatype": "application/json",
       "bytes": 40791,
       "hash": "sha256:596cca36c0099e3d08785ec3507898b6df5e2c7deb765cc2e2d54232795c3bda"
+    },
+    {
+      "name": "schema-deploy-config",
+      "path": "contracts/schemas/deploy-config.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 36059,
+      "hash": "sha256:05e53a7d7b28924a1218dcd542be7ae5d881d898817b535e19061b12feac0869"
     },
     {
       "name": "schema-deployment-landscape",
@@ -987,6 +1025,22 @@
       "mediatype": "application/json",
       "bytes": 5409,
       "hash": "sha256:04b9d7c10b5a4aa2aabb0c7c781b3ad3a13aee8bf430008eb8fc3caaeee66dd3"
+    },
+    {
+      "name": "schema-threat-register",
+      "path": "contracts/schemas/threat-register.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 15712,
+      "hash": "sha256:656df4b1ccc815284bbf21513aa241171d54e3b18c6a15df05b552990d941225"
+    },
+    {
+      "name": "schema-threat-triage",
+      "path": "contracts/schemas/threat-triage.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 4935,
+      "hash": "sha256:7a9637c9120da09003fc2fcc6ce2dfeb15bf3e9ecedf8b1fd21f32a7bc455b78"
     },
     {
       "name": "schema-ticket-ref",
@@ -2047,12 +2101,26 @@
       "hash": "sha256:862e88f7f00a2d76d7d838b721fe43cb9eae63c8c849152b78517208c23097cb"
     },
     {
+      "name": "threat-register",
+      "path": "threat-register.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 50385,
+      "hash": "sha256:35a56ac348a3341a1cbeb1de73d443655646dac2a0720232196c57dc235ba5eb",
+      "schemaString": "avd-threat-register/v1",
+      "jsonSchema": "contracts/schemas/threat-register.schema.json",
+      "idPaths": [
+        "/threats/*/id",
+        "/threats/*/evidenceLinks/*/id"
+      ]
+    },
+    {
       "name": "tool-avdassessbundle-psm1",
       "path": "tools/AvdAssessBundle.psm1",
       "format": "psm1",
       "mediatype": "text/plain",
-      "bytes": 16493,
-      "hash": "sha256:2659d2b2e36ab0556003d29bed41b456c2bc2355a347733f7ec2d10d5f4d6a69"
+      "bytes": 16578,
+      "hash": "sha256:9f7f4695120059f20a74192447d89a1a9ebfb059aac32e2f1ecc14ac9d4608f2"
     },
     {
       "name": "tool-assess-query-py",
@@ -2067,8 +2135,8 @@
       "path": "tools/avd_assess_bundle.py",
       "format": "py",
       "mediatype": "text/x-python",
-      "bytes": 14821,
-      "hash": "sha256:71afde0383aa99467e595ff97b424ea6360070cfcff372b9080afddf9fe7acb9"
+      "bytes": 14901,
+      "hash": "sha256:a642fcf9bb45a10ddcf392c532584a5f5d619375704f71dfd689acea14ca9140"
     },
     {
       "name": "tool-c36-validators-py",

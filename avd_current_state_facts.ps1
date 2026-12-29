@@ -90,6 +90,17 @@
     contracts/current-state-facts.schema.json; suppressed automatically when the schema does not
     declare those fields (such as pinned v5.8.0 or v5.9.0).
 
+.PARAMETER DeployConfigPath
+    Optional path to a local deploy-config/v2 JSON file. When supplied, validates securityWaivers[]
+    offline against the vendored C38 threat register (contracts/threat-register.json) and attaches
+    aggregate-only counts (activeWaiverCount, expiredWaiverCount, invalidWaiverCount,
+    isLabDeployment) into subscriptions[].counts for the matching targetSubscriptionId only.
+    Sensitive fields (IDs, approvers, reasons, tags) are registered for redaction and never emitted.
+
+.PARAMETER NowUtc
+    Optional ISO-8601 UTC timestamp string (for deterministic offline waiver evaluation). Defaults to
+    the current UTC clock when omitted.
+
 .EXAMPLE
     .\avd_current_state_facts.ps1 -PackagePath .\avd-current-state-20261015T091500, .\avd-validation-20261016T100000.zip -KeyPath ..\avd-brain\.brain\facts.key -NewKey
 
@@ -111,7 +122,9 @@ param(
     [string[]]$EmergencyAccessIds = @(),
     [string]$EstateIndexRoot,
     [string[]]$CafBindingPath = @(),
-    [string]$SchemaPath = ''
+    [string]$SchemaPath = '',
+    [string]$DeployConfigPath = '',
+    [object]$NowUtc = $null
 )
 
 Set-StrictMode -Version Latest
@@ -640,7 +653,7 @@ function Get-AvdBuiltInPolicyDefinitionNames {
 }
 
 function Get-SubscriptionFact {
-    param([string]$Directory, [string]$SubscriptionId, [string]$CollectedUtc, [object[]]$ManagedDevices = $null, [hashtable]$AzureLocalAccumulator = $null, [string]$SchemaPath = '')
+    param([string]$Directory, [string]$SubscriptionId, [string]$CollectedUtc, [object[]]$ManagedDevices = $null, [hashtable]$AzureLocalAccumulator = $null, [string]$SchemaPath = '', [bool]$SkipTagWaiverFallback = $false)
 
     $ds = @{}
     foreach ($n in @('resource-groups', 'arm-resources', 'virtual-networks', 'subnets', 'nsgs', 'nsg-rules',
@@ -1641,6 +1654,21 @@ function Get-SubscriptionFact {
         # resource-groups -> resourceGroups
         $key = [regex]::Replace($n, '-([a-z])', { param($m) $m.Groups[1].Value.ToUpperInvariant() })
         $counts[$key] = $ds[$n].Count
+    }
+    if (-not $SkipTagWaiverFallback) {
+        $tagWaiverMax = -1
+        foreach ($tagRow in (@($ds['resource-groups']) + @($ds['arm-resources']))) {
+            $rawWc = Get-ResourceTagValue -Row $tagRow -RebuildRow $null -TagName 'avd-security-waivers-count'
+            if ($rawWc -match '^\d+$') {
+                $parsedWc = 0
+                if ([int]::TryParse($rawWc, [ref]$parsedWc) -and $parsedWc -ge 0 -and $parsedWc -gt $tagWaiverMax) {
+                    $tagWaiverMax = $parsedWc
+                }
+            }
+        }
+        if ($tagWaiverMax -ge 0) {
+            $counts['tagDerivedWaiverCount'] = [int]$tagWaiverMax
+        }
     }
 
     $laFact = [ordered]@{
@@ -3123,6 +3151,264 @@ function Find-Leak {
     }
 }
 
+function ConvertTo-AvdWaiverUtc {
+    param([object]$Value)
+    if ($null -eq $Value -or $Value -isnot [string]) { return $null }
+    $s = [string]$Value
+    if ($s -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$') { return $null }
+    $dt = [datetime]::MinValue
+    $styles = [System.Globalization.DateTimeStyles]([System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal)
+    $formats = [string[]]@(
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.f'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.ff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.ffff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.fffff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'"
+    )
+    if ([datetime]::TryParseExact($s, $formats, [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$dt)) {
+        return $dt.ToUniversalTime()
+    }
+    return $null
+}
+
+function Test-AvdWaiverReasonClean {
+    param([object]$ReasonValue)
+    if ($ReasonValue -isnot [string]) { return $false }
+    $reason = [string]$ReasonValue
+    if ($reason.Length -lt 12 -or $reason.Length -gt 480) { return $false }
+    if ($reason -notmatch '\S') { return $false }
+    $runeCount = 0
+    for ($idx = 0; $idx -lt $reason.Length; $idx++) {
+        $ch = $reason[$idx]
+        if ([char]::IsHighSurrogate($ch)) {
+            if (($idx + 1) -lt $reason.Length -and [char]::IsLowSurrogate($reason[$idx + 1])) {
+                $cp = [char]::ConvertToUtf32($reason, $idx)
+                $idx++
+            } else {
+                return $false
+            }
+        } elseif ([char]::IsLowSurrogate($ch)) {
+            return $false
+        } else {
+            $cp = [int]$ch
+        }
+        $runeCount++
+        if (
+            ($cp -ge 0x0000 -and $cp -le 0x001F) -or
+            ($cp -ge 0x007F -and $cp -le 0x009F) -or
+            $cp -eq 0x00AD -or
+            $cp -eq 0x034F -or
+            $cp -eq 0x061C -or
+            ($cp -ge 0x200B -and $cp -le 0x200F) -or
+            ($cp -ge 0x2028 -and $cp -le 0x202E) -or
+            ($cp -ge 0x2060 -and $cp -le 0x2064) -or
+            ($cp -ge 0x2066 -and $cp -le 0x2069) -or
+            ($cp -ge 0xFE00 -and $cp -le 0xFE0F) -or
+            $cp -eq 0xFEFF -or
+            $cp -eq 0xFFFD -or
+            ($cp -ge 0xFFF9 -and $cp -le 0xFFFB) -or
+            ($cp -ge 0xE0000 -and $cp -le 0xE007F) -or
+            ($cp -ge 0xE0100 -and $cp -le 0xE01EF)
+        ) {
+            return $false
+        }
+    }
+    if ($runeCount -lt 12 -or $runeCount -gt 240) { return $false }
+    return $true
+}
+
+function Get-AvdDeployConfigWaiverSummary {
+    param(
+        [Parameter(Mandatory = $true)][string]$ConfigPath,
+        [Parameter(Mandatory = $true)][string]$ThreatRegisterPath,
+        [object]$EvaluationNowUtc = $null
+    )
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        throw "DeployConfigPath not found: $ConfigPath"
+    }
+    if (-not (Test-Path -LiteralPath $ThreatRegisterPath -PathType Leaf)) {
+        throw "Threat register not found: $ThreatRegisterPath"
+    }
+    $nowDt = if ($null -eq $EvaluationNowUtc -or ($EvaluationNowUtc -is [string] -and [string]::IsNullOrWhiteSpace($EvaluationNowUtc))) {
+        [datetime]::UtcNow
+    } elseif ($EvaluationNowUtc -is [datetime]) {
+        $EvaluationNowUtc.ToUniversalTime()
+    } elseif ($EvaluationNowUtc -is [DateTimeOffset]) {
+        $EvaluationNowUtc.UtcDateTime
+    } else {
+        $parsedNow = ConvertTo-AvdWaiverUtc -Value $EvaluationNowUtc
+        if ($null -eq $parsedNow) {
+            throw "Invalid NowUtc timestamp: '$EvaluationNowUtc'"
+        }
+        $parsedNow
+    }
+
+    $cfgText = [System.IO.File]::ReadAllText((ConvertTo-SafeLongPath -Path (Resolve-Path -LiteralPath $ConfigPath).ProviderPath), [System.Text.Encoding]::UTF8)
+    $jsonParseParams = @{ ErrorAction = 'Stop' }
+    if ($PSVersionTable.PSVersion.Major -ge 7) { $jsonParseParams['DateKind'] = 'String' }
+    $cfg = $cfgText | ConvertFrom-Json @jsonParseParams
+    if ($null -eq $cfg) { throw "DeployConfigPath parsed to null: $ConfigPath" }
+    $cfgSchema = "$(Get-Prop $cfg 'schema' '')".Trim()
+    if ($cfgSchema -and $cfgSchema -cne 'deploy-config/v2') {
+        throw "Expected deploy-config/v2 schema, got '$cfgSchema'"
+    }
+
+    $trText = [System.IO.File]::ReadAllText((ConvertTo-SafeLongPath -Path (Resolve-Path -LiteralPath $ThreatRegisterPath).ProviderPath), [System.Text.Encoding]::UTF8)
+    $tr = $trText | ConvertFrom-Json -ErrorAction Stop
+    $c38Controls = @{}
+    foreach ($t in @(Get-Prop $tr 'threats' @())) {
+        $tid = "$(Get-Prop $t 'id' '')".Trim()
+        foreach ($c in @(Get-Prop $t 'controls' @())) {
+            $cid = "$(Get-Prop $c 'controlId' '')".Trim()
+            if ($tid -and $cid) {
+                $c38Controls["$tid|$cid"] = [bool](Get-Prop $c 'waivable' $false)
+            }
+        }
+    }
+
+    $targetSub = "$(Get-Prop $cfg 'targetSubscriptionId' '')".Trim().ToLowerInvariant()
+    $rawIsLab = Get-Prop $cfg 'isLab' $null
+    $isLabBool = if ($null -eq $rawIsLab) { $null } else { [bool](Test-True $rawIsLab) }
+
+    $sensitiveStrings = New-Object System.Collections.Generic.List[string]
+    foreach ($sf in @('tenantId', 'targetSubscriptionId', 'labRunId', 'identifier', 'virtualMachineNamePrefix')) {
+        $sv = "$(Get-Prop $cfg $sf '')".Trim()
+        if ($sv) { [void]$sensitiveStrings.Add($sv) }
+    }
+    foreach ($subItem in @(Get-Prop $cfg 'approvedSubscriptions' @())) {
+        $sv = "$subItem".Trim()
+        if ($sv) { [void]$sensitiveStrings.Add($sv) }
+    }
+    $cfgTags = Get-Prop $cfg 'tags' $null
+    if ($cfgTags -is [System.Collections.IDictionary]) {
+        foreach ($tv in $cfgTags.Values) {
+            $sv = "$tv".Trim()
+            if ($sv) { [void]$sensitiveStrings.Add($sv) }
+        }
+    } elseif ($null -ne $cfgTags) {
+        foreach ($tp in $cfgTags.PSObject.Properties) {
+            $sv = "$($tp.Value)".Trim()
+            if ($sv) { [void]$sensitiveStrings.Add($sv) }
+        }
+    }
+
+    $waiversRaw = Get-Prop $cfg 'securityWaivers' $null
+    $waivers = @(if ($null -ne $waiversRaw) { $waiversRaw })
+    $activeCount = 0
+    $expiredCount = 0
+    $invalidCount = 0
+    $seenPairs = @{}
+
+    $allowedWaiverProps = @('controlId', 'threatId', 'reason', 'issuedUtc', 'expiresUtc', 'approvedBy')
+    for ($idx = 0; $idx -lt $waivers.Count; $idx++) {
+        $w = $waivers[$idx]
+        if ($null -eq $w -or $w -is [string] -or $w -is [ValueType] -or $w -is [System.Collections.IList]) {
+            $invalidCount++
+            continue
+        }
+        $rawApprover = Get-Prop $w 'approvedBy' $null
+        $rawReason = Get-Prop $w 'reason' $null
+        if ($null -ne $rawApprover -and "$rawApprover".Trim()) { [void]$sensitiveStrings.Add("$rawApprover".Trim()) }
+        if ($null -ne $rawReason -and "$rawReason".Trim()) { [void]$sensitiveStrings.Add("$rawReason".Trim()) }
+
+        if ($idx -ge 25) {
+            $invalidCount++
+            continue
+        }
+
+        $wPropNames = if ($w -is [System.Collections.IDictionary]) {
+            @($w.Keys | ForEach-Object { "$_" })
+        } else {
+            @($w.PSObject.Properties | ForEach-Object { $_.Name })
+        }
+        $hasDisallowedProp = $false
+        if ($wPropNames.Count -gt 6) {
+            $hasDisallowedProp = $true
+        } else {
+            foreach ($pName in $wPropNames) {
+                if ($allowedWaiverProps -cnotcontains $pName) {
+                    $hasDisallowedProp = $true
+                    break
+                }
+            }
+        }
+        if ($hasDisallowedProp) {
+            $invalidCount++
+            continue
+        }
+
+        $cid = Get-Prop $w 'controlId' $null
+        $tid = Get-Prop $w 'threatId' $null
+        $issuedRaw = Get-Prop $w 'issuedUtc' $null
+        $expiresRaw = Get-Prop $w 'expiresUtc' $null
+
+        if ($cid -isnot [string] -or $cid.Length -lt 1 -or $cid.Length -gt 64 -or $cid -cnotmatch '^[A-Za-z0-9._-]+$') {
+            $invalidCount++
+            continue
+        }
+        if ($tid -isnot [string] -or $tid.Length -lt 1 -or $tid.Length -gt 16 -or $tid -cnotmatch '^AVD-T\d{2}$') {
+            $invalidCount++
+            continue
+        }
+
+        $pairKey = "$tid|$cid"
+        if ($seenPairs.ContainsKey($pairKey)) {
+            $invalidCount++
+            continue
+        }
+        $seenPairs[$pairKey] = $true
+
+        if ($rawApprover -isnot [string] -or $rawApprover -cnotmatch '^[a-z0-9][a-z0-9._-]{1,63}$') {
+            $invalidCount++
+            continue
+        }
+        if (-not (Test-AvdWaiverReasonClean -ReasonValue $rawReason)) {
+            $invalidCount++
+            continue
+        }
+
+        $issuedDt = ConvertTo-AvdWaiverUtc -Value $issuedRaw
+        $expiresDt = ConvertTo-AvdWaiverUtc -Value $expiresRaw
+        if ($null -eq $issuedDt -or $null -eq $expiresDt) {
+            $invalidCount++
+            continue
+        }
+        if ($expiresDt -lt $issuedDt) {
+            $invalidCount++
+            continue
+        }
+        if (($expiresDt - $issuedDt).TotalDays -gt 180) {
+            $invalidCount++
+            continue
+        }
+        if ($issuedDt -gt $nowDt) {
+            $invalidCount++
+            continue
+        }
+        if (-not $c38Controls.ContainsKey($pairKey) -or -not $c38Controls[$pairKey]) {
+            $invalidCount++
+            continue
+        }
+        if ($expiresDt -lt $nowDt) {
+            $expiredCount++
+            continue
+        }
+        $activeCount++
+    }
+
+    return [pscustomobject]@{
+        TargetSubscriptionId = $targetSub
+        IsLab                = $isLabBool
+        ActiveWaiverCount    = [int]$activeCount
+        ExpiredWaiverCount   = [int]$expiredCount
+        InvalidWaiverCount   = [int]$invalidCount
+        SensitiveStrings     = @($sensitiveStrings.ToArray())
+    }
+}
+
 # endregion
 
 function Get-PointerValue {
@@ -3245,6 +3531,11 @@ try {
         Import-Module $govMod -Force
         $cafReqTags = Get-AvdCafBindingRequiredTag -Path $CafBindingPath
     }
+    $deployConfigSummary = $null
+    if (-not [string]::IsNullOrWhiteSpace($DeployConfigPath)) {
+        $threatRegPath = Join-Path $PSScriptRoot 'contracts/threat-register.json'
+        $deployConfigSummary = Get-AvdDeployConfigWaiverSummary -ConfigPath $DeployConfigPath -ThreatRegisterPath $threatRegPath -EvaluationNowUtc $NowUtc
+    }
     $keyRes = Resolve-AvdcsEstateKey -KeyPath $KeyPath -NewKey:$NewKey
     if ($keyRes.Source -eq 'created') {
         Write-FactsLog "Created a new estate key at $KeyPath. Keep it with the vault; never commit it." -Level WARN
@@ -3267,6 +3558,11 @@ try {
 
     $script:KnownNames = New-Object 'System.Collections.Generic.HashSet[string]'
     Add-KnownName $tenants[0]
+    if ($null -ne $deployConfigSummary) {
+        foreach ($sVal in @($deployConfigSummary.SensitiveStrings)) {
+            Add-KnownName $sVal
+        }
+    }
 
     # Latest collector run per subscription
     $latestSub = @{}
@@ -3308,6 +3604,7 @@ try {
         vmInstances                    = 0
         connectedMachineAgentConnected = 0
     }
+    $matchedDeploySub = $false
     foreach ($id in ($latestSub.Keys | Sort-Object)) {
         $p = $latestSub[$id].Package
         $subName = "$(Get-Prop $latestSub[$id].Subscription 'SubscriptionName' '')"
@@ -3315,7 +3612,16 @@ try {
         $folder = Join-Path $p.Directory ($subName -replace '[^\w\-\.\s]', '_' -replace '\s+', '_')
         if (-not (Test-Path -LiteralPath $folder)) { Write-FactsLog "A subscription folder is missing from $($p.Name); skipped." -Level WARN; continue }
         $subDirs[$id] = $folder
-        $facts = Get-SubscriptionFact -Directory $folder -SubscriptionId $id -CollectedUtc $p.GeneratedUtc -ManagedDevices $managedDevices -AzureLocalAccumulator $azureLocalTotals -SchemaPath $SchemaPath
+        $facts = Get-SubscriptionFact -Directory $folder -SubscriptionId $id -CollectedUtc $p.GeneratedUtc -ManagedDevices $managedDevices -AzureLocalAccumulator $azureLocalTotals -SchemaPath $SchemaPath -SkipTagWaiverFallback:($null -ne $deployConfigSummary)
+        if ($null -ne $deployConfigSummary -and $deployConfigSummary.TargetSubscriptionId -and ($id -ceq $deployConfigSummary.TargetSubscriptionId)) {
+            $matchedDeploySub = $true
+            $facts.counts['activeWaiverCount'] = [int]$deployConfigSummary.ActiveWaiverCount
+            $facts.counts['expiredWaiverCount'] = [int]$deployConfigSummary.ExpiredWaiverCount
+            $facts.counts['invalidWaiverCount'] = [int]$deployConfigSummary.InvalidWaiverCount
+            if ($null -ne $deployConfigSummary.IsLab) {
+                $facts.counts['isLabDeployment'] = $(if ($deployConfigSummary.IsLab) { 1 } else { 0 })
+            }
+        }
         if ($null -ne $cafReqTags) {
             $subTagCounts = Get-AvdSubscriptionDirectTagCount -SubscriptionDirectory $folder -RequiredTagKeys $cafReqTags.requiredTagKeys
             $govTotalResources += [int]$subTagCounts.total
@@ -3330,6 +3636,9 @@ try {
         foreach ($st in @(Read-Dataset -Directory $folder -Name 'storage-accounts')) { $targets["$(Get-Prop $st 'StorageAccountName' '')".ToLowerInvariant()] = Get-Pseudonym 'st' (Get-Prop $st 'Id' '') }
         $targetsBySub[$id] = $targets
         $subscriptions += $facts
+    }
+    if ($null -ne $deployConfigSummary -and -not $matchedDeploySub) {
+        Write-FactsLog 'DeployConfig targetSubscriptionId did not match any collected subscription; waiver and isLab counts were not attached.' -Level WARN
     }
 
     # Latest validator run per subscription and mode

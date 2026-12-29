@@ -21,6 +21,8 @@ The collector and validator packages hold tenant data: subscription and object I
 | `-EstateIndexRoot` | string | no |  | Optional path to a redacted C36 Estate RAG index directory. Writes a separate avd-narrative-<timestamp>.json sidecar beside the C11/C21 outputs. |
 | `-CafBindingPath` | string[] | no | `@()` | Optional paths to 1 or 2 local C37 CAF binding files (avd-caf-binding/v1, org and/or stamp) for presence-only governance tag compliance counts. |
 | `-SchemaPath` | string | no |  | Optional path to the C11 current-state-facts.schema.json file used to gate optional schema-dependent fields (`policy.builtInDefinitions`, `hostPools/*/sizing`, and `hostPools/*/regionalCapacityStatus`). Defaults to `contracts/current-state-facts.schema.json`; suppressed automatically when the schema does not declare those fields. |
+| `-DeployConfigPath` | string | no |  | Optional path to a local deploy-config/v2 JSON file. When supplied, validates `securityWaivers[]` offline against `contracts/threat-register.json` and attaches aggregate-only counts (`activeWaiverCount`, `expiredWaiverCount`, `invalidWaiverCount`, `isLabDeployment`) into `subscriptions[].counts` for the matching `targetSubscriptionId` only. |
+| `-NowUtc` | object | no | `$null` | Optional ISO-8601 UTC timestamp string or `DateTime` for deterministic offline waiver evaluation. Defaults to the current UTC clock when omitted. |
 
 ## Examples
 

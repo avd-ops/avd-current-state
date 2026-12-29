@@ -661,6 +661,45 @@ function ConvertTo-AvdcsStatusMarkdown {
         $lines.Add('No host pools collected in this snapshot.')
     }
 
+    $waiverSubs = @(foreach ($s in $subs) {
+            $cnt = Get-AvdcsStatusProp $s 'counts'
+            if ($null -eq $cnt) { continue }
+            $vLab = Get-AvdcsStatusProp $cnt 'isLabDeployment'
+            $vAct = Get-AvdcsStatusProp $cnt 'activeWaiverCount'
+            $vExp = Get-AvdcsStatusProp $cnt 'expiredWaiverCount'
+            $vInv = Get-AvdcsStatusProp $cnt 'invalidWaiverCount'
+            $vTag = Get-AvdcsStatusProp $cnt 'tagDerivedWaiverCount'
+            if ($null -ne $vLab -or $null -ne $vAct -or $null -ne $vExp -or $null -ne $vInv -or $null -ne $vTag) {
+                [pscustomobject]@{
+                    SubId   = "$(Get-AvdcsStatusProp $s 'id')"
+                    IsLab   = $vLab
+                    Active  = $vAct
+                    Expired = $vExp
+                    Invalid = $vInv
+                    TagOnly = $vTag
+                }
+            }
+        })
+    if ($waiverSubs.Count -gt 0) {
+        $lines.Add('')
+        $lines.Add('## Deployment posture')
+        $lines.Add('')
+        $lines.Add('| Subscription | Lab | Active waivers | Expired waivers | Invalid waivers | Status |')
+        $lines.Add('|---|---|---|---|---|---|')
+        foreach ($ws in $waiverSubs) {
+            $labText = if ($null -eq $ws.IsLab) { 'unknown' } elseif ([int]$ws.IsLab -gt 0) { 'Yes' } else { 'No' }
+            $actText = if ($null -ne $ws.Active) { "$([int]$ws.Active)" } elseif ($null -ne $ws.TagOnly) { "$([int]$ws.TagOnly) (tag-derived)" } else { 'n/a' }
+            $expText = if ($null -ne $ws.Expired) { "$([int]$ws.Expired)" } else { 'n/a' }
+            $invText = if ($null -ne $ws.Invalid) { "$([int]$ws.Invalid)" } else { 'n/a' }
+            $invNum = if ($null -ne $ws.Invalid) { [int]$ws.Invalid } else { 0 }
+            $expNum = if ($null -ne $ws.Expired) { [int]$ws.Expired } else { 0 }
+            $actNum = if ($null -ne $ws.Active) { [int]$ws.Active } else { 0 }
+            $isLabNum = if ($null -ne $ws.IsLab) { [int]$ws.IsLab } else { 0 }
+            $wPill = if ($invNum -gt 0) { 'FAIL' } elseif ($expNum -gt 0 -or $actNum -gt 0 -or $isLabNum -gt 0 -or $null -ne $ws.TagOnly) { 'WARN' } else { 'PASS' }
+            $lines.Add("| ``$($ws.SubId)`` | $labText | $actText | $expText | $invText | $wPill |")
+        }
+    }
+
     $lines.Add('')
     $lines.AddRange([string[]](Format-AvdcsProvenanceMarkdown -ScriptName 'avd_current_state_facts.ps1' -ScriptVersion $ScriptVersion -StartUtc $genUtc -EndUtc $genUtc -Redacted $true))
     return $lines.ToArray()
