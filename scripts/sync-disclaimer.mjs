@@ -1,5 +1,5 @@
 // Syncs user-facing readonly notice blocks from site/assets/disclaimer.json into static portals,
-// interrogate-core.mjs (plus its sha384 SRI integrity attribute in site/interrogate/index.html),
+// interrogate-core.js (plus its sha384 SRI integrity attribute in site/interrogate/index.html),
 // README.md, and llms.txt. Zero dependencies; pure ASCII output.
 // Usage: node scripts/sync-disclaimer.mjs [--check]
 import { createHash } from 'node:crypto';
@@ -128,12 +128,12 @@ function planUpdate(relPath, transform, requireAscii = true) {
   updates.push({ relPath, fullPath, current, next });
 }
 
-// 1. interrogate-core.mjs first so we can compute its updated sha384 SRI digest for site/interrogate/index.html.
+// 1. interrogate-core.js first so we can compute its updated sha384 SRI digest for site/interrogate/index.html.
 let interrogateCoreBytes = null;
-planUpdate('site/interrogate/interrogate-core.mjs', (text) => {
+planUpdate('site/interrogate/interrogate-core.js', (text) => {
   const updated = replaceBlock(
     text,
-    'site/interrogate/interrogate-core.mjs',
+    'site/interrogate/interrogate-core.js',
     '/* generated:disclaimer-oneline */',
     '/* /generated:disclaimer-oneline */',
     ` ${JSON.stringify(d.oneLine)} `,
@@ -184,7 +184,7 @@ planUpdate('site/status/index.html', (text) => {
   return next;
 });
 
-// 5. site/interrogate/index.html (notice, footer, and interrogate-core.mjs sha384 SRI)
+// 5. site/interrogate/index.html (notice, footer, and interrogate-core.js sha384 SRI)
 planUpdate('site/interrogate/index.html', (text) => {
   let next = replaceBlock(text, 'site/interrogate/index.html', '<!-- shell:notice -->', '<!-- /shell:notice -->', noticeHtml, true);
   next = replaceBlock(
@@ -195,9 +195,9 @@ planUpdate('site/interrogate/index.html', (text) => {
     `<footer class="disclaimer">${summaryLong} ${warrantyHtml} ${affiliation}</footer>`,
     true,
   );
-  const sriRe = /(<link\s+rel="modulepreload"\s+href="interrogate-core\.mjs"\s+integrity=")sha384-[A-Za-z0-9+/=]+(")/;
+  const sriRe = /(<script\s+defer\s+src="interrogate-core\.js"\s+integrity=")sha384-[A-Za-z0-9+/=]+(")/;
   if (!sriRe.test(next)) {
-    fail('site/interrogate/index.html: could not locate modulepreload integrity attribute for interrogate-core.mjs');
+    fail('site/interrogate/index.html: could not locate script defer integrity attribute for interrogate-core.js');
   }
   next = next.replace(sriRe, `$1${interrogateCoreSri}$2`);
   return next;
@@ -235,11 +235,11 @@ if (checkOnly) {
     console.error(`sync-disclaimer: drift detected in ${drifted.map((u) => u.relPath).join(', ')}`);
     process.exit(1);
   }
-  console.log(`RESULT PASS disclaimer notices current (${updates.length} files, interrogate-core.mjs ${interrogateCoreSri})`);
+  console.log(`RESULT PASS disclaimer notices current (${updates.length} files, interrogate-core.js ${interrogateCoreSri})`);
   process.exit(0);
 }
 
 for (const u of drifted) {
   writeFileSync(u.fullPath, u.next, 'utf8');
 }
-console.log(`RESULT PASS synced ${drifted.length}/${updates.length} file(s) (interrogate-core.mjs ${interrogateCoreSri})`);
+console.log(`RESULT PASS synced ${drifted.length}/${updates.length} file(s) (interrogate-core.js ${interrogateCoreSri})`);

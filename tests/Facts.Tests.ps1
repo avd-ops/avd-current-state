@@ -80,9 +80,10 @@ BeforeAll {
   }
 
   function Invoke-Facts {
-    param([string[]] $Packages, [string] $Key, [switch] $NewKey, [string] $Out, [string[]] $EmergencyAccessIds = @())
+    param([string[]] $Packages, [string] $Key, [switch] $NewKey, [string] $Out, [string[]] $EmergencyAccessIds = @(), [string] $SchemaPath = '')
     $params = @{ PackagePath = $Packages; KeyPath = $Key; NewKey = $NewKey; OutputPath = $Out }
     if ($EmergencyAccessIds.Count -gt 0) { $params['EmergencyAccessIds'] = $EmergencyAccessIds }
+    if ($SchemaPath) { $params['SchemaPath'] = $SchemaPath }
     $file = & $script:facts @params 6>$null
     [pscustomobject]@{ Path = $file; Text = Get-Content -LiteralPath $file -Raw; Data = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json }
   }
@@ -1268,6 +1269,16 @@ Describe 'ADR 0074 Wave 1 C11 hostPools sizing and regionalCapacityStatus' {
       $schemaDoc | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutPath -Encoding UTF8
       return $OutPath
     }
+    function New-V590Schema {
+      param([string]$OutPath)
+      $schemaDoc = Get-Content -LiteralPath $script:schema -Raw | ConvertFrom-Json
+      $hpProps = $schemaDoc.properties.subscriptions.items.properties.hostPools.items.properties
+      $hpProps.PSObject.Properties.Remove('sizing')
+      $hpProps.PSObject.Properties.Remove('regionalCapacityStatus')
+      $schemaDoc | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutPath -Encoding UTF8
+      return $OutPath
+    }
+    $script:v590Schema = New-V590Schema -OutPath (Join-Path $TestDrive 'current-state-facts-v590.schema.json')
     $script:wave1Schema = New-Wave1ExtendedSchema -OutPath (Join-Path $TestDrive 'current-state-facts-wave1.schema.json')
     $script:w1Key = Join-Path $TestDrive 'w1-vault/facts.key'
   }
@@ -1279,12 +1290,12 @@ Describe 'ADR 0074 Wave 1 C11 hostPools sizing and regionalCapacityStatus' {
     Write-TestJson "$subDir/rebuild/rest/compute-capacity.json" @(
       @{ region = 'eastus2'; vmSizes = @('Standard_D4ads_v5'); regionalCapacityStatus = 'available' }
     )
-    $r = Invoke-Facts -Packages $dir -Key $script:w1Key -NewKey -Out (Join-Path $TestDrive 'out-w1-v590')
+    $r = Invoke-Facts -Packages $dir -Key $script:w1Key -NewKey -Out (Join-Path $TestDrive 'out-w1-v590') -SchemaPath $script:v590Schema
     $hp = $r.Data.subscriptions[0].hostPools[0]
     $hp.PSObject.Properties.Name | Should -Not -Contain 'sizing'
     $hp.PSObject.Properties.Name | Should -Not -Contain 'regionalCapacityStatus'
     $errs = $null
-    Test-Json -Json $r.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    Test-Json -Json $r.Text -SchemaFile $script:v590Schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
   }
 
   It 'emits schema-valid sizing (including deallocatedHostCount, osDiskSku, osDiskGiB, sessionHostConfigEnabled) and regionalCapacityStatus with -SchemaPath' {

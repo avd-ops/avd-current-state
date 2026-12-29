@@ -5,15 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';">
 <title>Deterministic Design Interrogation</title>
-<meta name="description" content="Zero-LLM deterministic AVD design interrogation workbench (ADR 0062). Verifies the rule pack via WebCrypto SHA-256 before parsing. Volatile in-memory state only.">
+<meta name="description" content="Zero-LLM deterministic AVD design interrogation and workload planning workbench (ADR 0062 / ADR 0074). Verifies rule pack and pricing catalog via WebCrypto SHA-256 before parsing. Volatile in-memory state only.">
 <link rel="icon" href="../assets/brand/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../assets/avd-ops.css">
 <link rel="stylesheet" href="../assets/avd-ops-portal.css">
 <link rel="stylesheet" href="../assets/avd-ops-shell.css">
-<link rel="stylesheet" href="interrogate.css" integrity="sha384-lrAIE6dHplVTjpwpAacRXlEC5+Oeo6Z8An+BAM5mBUOe3wtTGjBZMlMr+Ozq5g4W">
-<link rel="modulepreload" href="interrogation-pack-pin.mjs" integrity="sha384-ODcimnPdAQ1c7YK4s6k7XhwwB64btG8os1gaOejy9ET8tQoR9WpX4OhaQ1+vGlU7">
-<link rel="modulepreload" href="interrogate-core.mjs" integrity="sha384-IkPDy0fkFCt2liVNV4YNTkHauQI1hYKbNE1qbQNkS71Wv0SUohyuXXqgSRCloH08">
-<script src="../assets/theme.js" integrity="sha384-kW6r/mEL/CXegMIkORXtyivdPziClUfON6lgutaB1iHYXe0KrGO6h5WPO51lwLAE"></script>
+<link rel="stylesheet" href="interrogate.css" integrity="sha384-onhy/hGvvgXlb5JCskXlXkCda+LeUIef5TSxY2oW026gBlcRgBPrkf2KG/JLxCLk">
+<script src="../assets/portal-theme.js" integrity="sha384-2WUrs/h30FBEaFVE650WRQbTFZ3Oy/fcsJMZCaa/nHt4VgvrvMLQ7WM2r+s5ilnb"></script>
 </head>
 <body class="portal shell">
 <header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
@@ -26,8 +24,8 @@
 <div class="tools"><button class="iconbtn theme" type="button" aria-label="Switch theme"><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.8v2.2M10 16v2.2M1.8 10H4M16 10h2.2M4.2 4.2l1.6 1.6M14.2 14.2l1.6 1.6M4.2 15.8l1.6-1.6M14.2 5.8l1.6-1.6"/></svg><svg class="moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9Z"/></svg></button></div></div></header>
 <main class="ig-wrap">
   <h1>Deterministic Design Interrogation</h1>
-  <p class="purpose">Zero-LLM Dynamic CSP intake alignment (ADR 0062). State stays strictly in volatile memory.</p>
-  <p id="pack-status" class="muted" role="status">Initializing pack integrity verification...</p>
+  <p class="purpose">Zero-LLM Dynamic CSP intake alignment and offline workload planning (ADR 0062 / ADR 0074). State stays strictly in volatile memory.</p>
+  <p id="pack-status" class="muted" role="status">Initializing pack and catalog integrity verification...</p>
 
   <section class="ig-card" aria-labelledby="preflight-title">
     <h2 id="preflight-title">Step 0: External bootstrap preflight</h2>
@@ -50,6 +48,40 @@
         <label class="field"><span>Profile storage tier (for split cost guard)</span>
           <select id="storage-tier"><option value="v1-premium">Azure Files Premium v1</option><option value="v2-ssd">Azure Files v2 SSD</option><option value="v2-hdd">Azure Files v2 HDD</option></select></label>
       </div>
+      <div class="row">
+        <label class="field"><span>Target region (workload plan)</span>
+          <select id="target-region">
+            <option value="commercial:eastus2">Commercial: eastus2</option>
+            <option value="commercial:centralus">Commercial: centralus</option>
+            <option value="commercial:eastus">Commercial: eastus</option>
+            <option value="usgov:usgovvirginia">US Gov: usgovvirginia</option>
+            <option value="usgov:usgovarizona">US Gov: usgovarizona</option>
+            <option value="usgov:usgovtexas">US Gov: usgovtexas</option>
+          </select></label>
+        <label class="field"><span>FOR standing preset (Layer C)</span>
+          <select id="for-preset">
+            <option value="none">none ($0.00/mo, non-apples-to-apples vs. W365)</option>
+            <option value="nz_clean">nz_clean ($1.70/mo)</option>
+            <option value="nz_clean_with_jit_dr">nz_clean_with_jit_dr ($6.70/mo)</option>
+            <option value="ent_std_q3_floor">ent_std_q3_floor</option>
+            <option value="ent_std_q4_e5">ent_std_q4_e5</option>
+            <option value="ent_full_q4_e5_anf">ent_full_q4_e5_anf</option>
+            <option value="nz_leaked">nz_leaked</option>
+          </select></label>
+        <label class="field"><span>Workload plan export mode</span>
+          <select id="export-mode">
+            <option value="public-redacted" selected>public-redacted (default, strips override dollars)</option>
+            <option value="local-attach">local-attach (local only, never share publicly)</option>
+          </select></label>
+      </div>
+      <div class="row">
+        <label class="ig-checkbox-field"><input type="checkbox" id="ahub-attested"><span>AHUB eligible attested (use ahbHourly compute meter)</span></label>
+      </div>
+      <div class="row">
+        <label class="filedrop"><input type="file" id="overrides-file" accept=".json,application/json"><span class="what">Optional local avd-pricing-overrides/v1 JSON</span><span class="hint">Volatile in memory only; forces exportable: false and customOverridesApplied: true.</span></label>
+        <button type="button" class="secondary" id="clear-overrides">Clear overrides</button>
+      </div>
+      <p id="overrides-status" class="muted" role="status"></p>
       <fieldset class="ig-card">
         <legend>Optional use-case personas (omitted from intake.json when none selected)</legend>
         <div id="use-cases-host" class="use-cases-grid"></div>
@@ -66,21 +98,31 @@
     </section>
 
     <section class="ig-card" aria-labelledby="export-title">
-      <h2 id="export-title">Step 3: Export redacted artifacts (avd-interrogation-bundle/v2 &amp; avd-intake/v2)</h2>
-      <p class="muted">Small cohorts (&lt;10 users) and single-remaining complementary cells are suppressed from exported bundles. Downloads are generated locally in memory.</p>
+      <h2 id="export-title">Step 3: Export redacted artifacts (bundle/v2, intake/v2 &amp; avd-workload-plan/v1)</h2>
+      <p class="muted">Small cohorts (&lt;10 users) and single-remaining complementary cells are suppressed from exported bundles and workload plans. Downloads are generated locally in memory.</p>
       <div class="actions">
-        <button type="button" id="build-bundle">Build redacted bundle</button>
+        <button type="button" id="build-bundle">Build redacted bundle &amp; workload plan</button>
         <button type="button" class="secondary" id="download-bundle" disabled>Download interrogation-bundle.json</button>
         <button type="button" class="secondary" id="download-intake" disabled>Download intake.json</button>
         <button type="button" class="secondary" id="download-md" disabled>Download decision-register.md</button>
+        <button type="button" class="secondary" id="download-workload-plan" disabled>Download workload-plan.json</button>
+        <button type="button" class="secondary" id="download-workload-md" disabled>Download workload-plan.md</button>
+        <button type="button" class="secondary" id="download-workload-csv" disabled>Download workload-plan.csv</button>
       </div>
       <p id="export-status" class="muted" role="status"></p>
+      <pre id="workload-plan-preview" class="ig-preview" aria-live="polite"></pre>
     </section>
   </div>
 
   <!-- shell:disclaimer-footer --><footer class="disclaimer">Read-only community tool. Use at your own risk. No warranty. Provided &quot;as is&quot;, without warranty of any kind, under the <a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>. You use it at your own risk and own any Azure charges incurred. Built on my own time as an open-source community tool. Not affiliated with, endorsed by or supported by my employer or Microsoft.</footer><!-- /shell:disclaimer-footer -->
   <p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p>
 </main>
-<script type="module" src="interrogate-ui.mjs" integrity="sha384-PnILLBQIBt/TX2NdY8fMI+c45mMu0djtrvHlWRV0/j/99sFUar7aBuJ+XiMalpzU"></script>
+<script defer src="interrogation-pack-pin.js" integrity="sha384-3rDMIejGofZWByzlct2gtUizHC3ZGOMH6/q5jOXH04+paFk+qqn7jeAYlrEyukat"></script>
+<script defer src="interrogation-pack-data.js" integrity="sha384-rozx/AAs4ys2xXLz2qlwqaQm1le0Zpq443uyu2hNntoOTGMj0COWOUiz/UqPMPyV"></script>
+<script defer src="pricing-catalog-pin.js" integrity="sha384-LF3l7MNlx/tyIC9NxY51sqFbkBd2hKQ3ayA1E/jYmZBV078Ykj0vfriULfEXs0UG"></script>
+<script defer src="pricing-catalog-data.js" integrity="sha384-lhs4XR85KZg/v52jbnuQEa47G+MJixKYEEKu6a6A0gkf13GDTsWoPfI/UlbsVqQP"></script>
+<script defer src="interrogate-core.js" integrity="sha384-XD15wTK/THwFKFduOHpsZZH46xDtRiq6AfIKg2iUmlDGo4f6rMi82PIrQUNvWyUo"></script>
+<script defer src="workload-plan-core.js" integrity="sha384-AzUnIIM7KUljHRn9lO7xUJv/FHxHBBfUt2vGePNTwxvG4ZrO3PM4Kd3LeXUYRaGm"></script>
+<script defer src="interrogate-ui.js" integrity="sha384-191jFI/dn/NWKHKf+wSw0tR/29xPhS7CrG9Ya6PaZSoGNPXKdQ2m75gCK/h3DjNr"></script>
 </body>
 </html>

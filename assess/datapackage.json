@@ -2,8 +2,8 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "5.9.0",
-  "created": "2026-12-28T14:22:47-06:00",
+  "version": "5.10.0",
+  "created": "2026-12-28T18:57:59-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.",
   "licenses": [
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "ae3b01126ec6adc1861c809522126ed0be3503c7",
-    "tag": "v5.9.0",
+    "commit": "56ca0d4a947218eeab4810cdcbcbde55e2d2e821",
+    "tag": "v5.10.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -88,8 +88,8 @@
       "path": "contracts/README.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 14182,
-      "hash": "sha256:a1f5afd16db30434fbf7c2461f37095711195430ea15047554144823fd9cab27"
+      "bytes": 15596,
+      "hash": "sha256:e8efa834f419166ff5eb5aaee21c7e6e0a962dc82ce408015acb177da2b31306"
     },
     {
       "name": "c26-bindings",
@@ -273,8 +273,8 @@
       "path": "contracts/examples/assess/measured-usage.example.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 1325,
-      "hash": "sha256:7aeced5238d952d00352566205aabbd1f9e952547baafaf1c50a509cf02f9bdf",
+      "bytes": 1648,
+      "hash": "sha256:e0cfe5562885724f03431bfa6475b60b74c0de796cbcbe04296d4f58d8060027",
       "schemaString": "avd-measured-usage/v1",
       "jsonSchema": "contracts/schemas/measured-usage.schema.json"
     },
@@ -337,6 +337,36 @@
       "hash": "sha256:28163fe48f0f9021e46783e93d1937fe0ada9903963745825c238cdc99a7726d",
       "schemaString": "avd-assess-predicates/v1",
       "jsonSchema": "contracts/schemas/assess-predicates.schema.json"
+    },
+    {
+      "name": "example-assess-pricing-catalog-lock",
+      "path": "contracts/examples/assess/pricing-catalog-lock.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 289,
+      "hash": "sha256:3f7b38ad8169eeafc664b618458a762cec2d78e9ee1dee18b7b1a0398b0b7a1c",
+      "schemaString": "avd-pricing-catalog-lock/v1",
+      "jsonSchema": "contracts/schemas/pricing-catalog-lock.schema.json"
+    },
+    {
+      "name": "example-assess-pricing-catalog",
+      "path": "contracts/examples/assess/pricing-catalog.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 6502,
+      "hash": "sha256:b1dbaff39c4f8ba7ea0af88e3073484800c76bf5fcc227fd77b1061eef7defae",
+      "schemaString": "avd-pricing-catalog/v1",
+      "jsonSchema": "contracts/schemas/pricing-catalog.schema.json"
+    },
+    {
+      "name": "example-assess-pricing-overrides",
+      "path": "contracts/examples/assess/pricing-overrides.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 925,
+      "hash": "sha256:0baaf4bd534e0b08f9c4a912b9116e1458f78e090e81b18be76f7a9525922995",
+      "schemaString": "avd-pricing-overrides/v1",
+      "jsonSchema": "contracts/schemas/pricing-overrides.schema.json"
     },
     {
       "name": "example-assess-review",
@@ -407,6 +437,26 @@
       "hash": "sha256:78d3569b206eda9af31d78f5d98630bc802926d44a09d5da1a704b8cf08c6467",
       "schemaString": "avd-wave-plan/v1",
       "jsonSchema": "contracts/schemas/wave-plan.schema.json"
+    },
+    {
+      "name": "example-assess-win365-handoff",
+      "path": "contracts/examples/assess/win365-handoff.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 851,
+      "hash": "sha256:09ddaebd30d070e3f9c1f28839e6f866c155b6ad6bf2b8ba9fd50510a3c88887",
+      "schemaString": "win365-handoff/v1",
+      "jsonSchema": "contracts/schemas/win365-handoff.schema.json"
+    },
+    {
+      "name": "example-assess-workload-plan",
+      "path": "contracts/examples/assess/workload-plan.example.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 2557,
+      "hash": "sha256:b371e1305f6de9de050b75ffdda1818a6c2cf0ca8fb3237a0aa35332d7ce0a9f",
+      "schemaString": "avd-workload-plan/v1",
+      "jsonSchema": "contracts/schemas/workload-plan.schema.json"
     },
     {
       "name": "example-checks-catalog",
@@ -498,8 +548,8 @@
       "path": "contracts/fact-register.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 105518,
-      "hash": "sha256:9f6f9d44dd09f9233fa67d75aea179746d4653337f481c32347aed689c16989c",
+      "bytes": 106096,
+      "hash": "sha256:a43354703e3169a38f34f095a3aa1e005dfa612d85ecdcd22198f6b5f8013668",
       "schemaString": "avd-fact-register/v1",
       "jsonSchema": "contracts/schemas/fact-register.schema.json",
       "idPaths": [
@@ -655,8 +705,8 @@
       "path": "contracts/schemas/current-state-facts.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 39577,
-      "hash": "sha256:e2137e22e73c2cc9c2d86a53820320531d2008b90283c10e57be8773a00ef4c7"
+      "bytes": 40791,
+      "hash": "sha256:596cca36c0099e3d08785ec3507898b6df5e2c7deb765cc2e2d54232795c3bda"
     },
     {
       "name": "schema-deployment-landscape",
@@ -799,8 +849,8 @@
       "path": "contracts/schemas/measured-usage.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 5324,
-      "hash": "sha256:b8aa9dea2e7c8907dbf91485673a51befb7e6ac2335b8fd7053ae9395bd5fcee"
+      "bytes": 6048,
+      "hash": "sha256:455a4ec78bde90685a39fed6ce81a3df6408d20df8a3ecb6c1144fffae2f658b"
     },
     {
       "name": "schema-migration-scenarios",
@@ -857,6 +907,30 @@
       "mediatype": "application/json",
       "bytes": 6989,
       "hash": "sha256:12aec8c1d95f77cb34cbbf3e8c2ec958f7eee76da72f79c63f083b937ef0888a"
+    },
+    {
+      "name": "schema-pricing-catalog-lock",
+      "path": "contracts/schemas/pricing-catalog-lock.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 1159,
+      "hash": "sha256:3d7817970dc4246029d61ee4815952ebd25cbf8bdde93a7330188c8340935fc6"
+    },
+    {
+      "name": "schema-pricing-catalog",
+      "path": "contracts/schemas/pricing-catalog.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 19009,
+      "hash": "sha256:201d3587963f250027953ed80298761dbde6628a35069c205b24af3da223e5f5"
+    },
+    {
+      "name": "schema-pricing-overrides",
+      "path": "contracts/schemas/pricing-overrides.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 3644,
+      "hash": "sha256:f12794dee0b962fa766f925b571cdbdfe4a6588569b8d057ac3d4a01318fd43e"
     },
     {
       "name": "schema-remediation-plan",
@@ -931,12 +1005,47 @@
       "hash": "sha256:d35e16d8c7fd95daadbab58a34d9591773adc176e14331e583200db83d49bd4f"
     },
     {
+      "name": "schema-vm-skus",
+      "path": "contracts/schemas/vm-skus.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 2125,
+      "hash": "sha256:ed844414f866cfe7ffd894b045e4d017f1c3f62cf5611c831a3322a2cfec13e9"
+    },
+    {
       "name": "schema-wave-plan",
       "path": "contracts/schemas/wave-plan.schema.json",
       "format": "json",
       "mediatype": "application/json",
       "bytes": 4411,
       "hash": "sha256:0594545666efda69d23ed153dc2bcfaac4364985e4675d172da0190747d13868"
+    },
+    {
+      "name": "schema-win365-handoff",
+      "path": "contracts/schemas/win365-handoff.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 3217,
+      "hash": "sha256:a4cb4320a5ac42b43329a334725db9a378a5e01cb95c43ce46a3ca6a3bb25882"
+    },
+    {
+      "name": "schema-workload-plan",
+      "path": "contracts/schemas/workload-plan.schema.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 29730,
+      "hash": "sha256:b59a82822fd5ed9bb7f71f8e08f633fbf7da82d77db3033959006a10a026fb38"
+    },
+    {
+      "name": "vm-skus",
+      "path": "contracts/vm-skus.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 13348,
+      "hash": "sha256:945959113806d14b81e84de8f03e5313f8e7b77306e6e943af6d7aeeb04a62c2",
+      "schemaString": "avd-vm-skus/v1",
+      "jsonSchema": "contracts/schemas/vm-skus.schema.json",
+      "idPaths": []
     },
     {
       "name": "docs-math-spec-md",
@@ -1555,8 +1664,8 @@
       "path": "index.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 595718,
-      "hash": "sha256:a2efacd3d310b929cc1f643d55ab2f55f3d7907a20111b8eec0de680afb058b9",
+      "bytes": 600953,
+      "hash": "sha256:fc04cdd77177ef4c3eda1a65557862957b4c7c58eae4d2055bc108308573a5d5",
       "schemaString": "avd-assess-index/v1",
       "jsonSchema": "contracts/schemas/assess-index.schema.json",
       "idPaths": [
@@ -1571,8 +1680,8 @@
       "path": "interrogation-pack.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 57342,
-      "hash": "sha256:e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
+      "bytes": 66236,
+      "hash": "sha256:5dc919379468b951d1ce6d9a113bd4711baf5298b066451cb9e2a4d4d7d45388",
       "schemaString": "avd-interrogation-pack/v1",
       "jsonSchema": "contracts/schemas/interrogation-pack.schema.json"
     },
@@ -1582,7 +1691,7 @@
       "format": "txt",
       "mediatype": "text/plain",
       "bytes": 90,
-      "hash": "sha256:18604faeb70795ebe2ab9d24556676fed8872d62466085f384abab22482052f5"
+      "hash": "sha256:dbea3945361313ef4bb828b5064c7ac2fab79d238321f13052ac80b6c8de9278"
     },
     {
       "name": "llms-txt",
@@ -1597,8 +1706,8 @@
       "path": "map.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 393468,
-      "hash": "sha256:e1c27ac185cea988ce7519e15bc96804943aa7695cb2ba39ba6725bb3abcbc54",
+      "bytes": 407763,
+      "hash": "sha256:1247fcddf1ae58146db3c6ad5ceedf1556792efcfd90a3067adf8910b8202104",
       "schemaString": "avd-assess-map/v1",
       "jsonSchema": "contracts/schemas/assess-map.schema.json",
       "idPaths": [
@@ -1902,8 +2011,8 @@
       "path": "tests/fixtures/interrogation/interrogation-conformance-transcripts.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 35642,
-      "hash": "sha256:ac6fd9350d0e700ea870851b38efbf5c96b5ea2b404fac74df34b7d7fd23236e"
+      "bytes": 35727,
+      "hash": "sha256:cc85da21afd44566acb7d1f6670099e828ee2738845f672998515b630924e329"
     },
     {
       "name": "tests-fixtures-interrogation-interrogation-jcs-vectors-json",

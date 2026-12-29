@@ -216,25 +216,50 @@ jobs:
               print(f'{path} is valid')
           PY
 
-      # Current v5.9.0 (v2) contract validation against the vendored schemas and pinned avd-assess commit.
-      - name: Portal fixtures and schemas match avd-assess v5.9.0 (v2)
+      # Current v5.10.0 (v2) contract validation against the vendored schemas and pinned avd-assess commit.
+      - name: Portal fixtures and schemas match avd-assess v5.10.0 (v2)
         env:
-          ASSESS_COMMIT: ae3b01126ec6adc1861c809522126ed0be3503c7
+          ASSESS_COMMIT: 56ca0d4a947218eeab4810cdcbcbde55e2d2e821
         run: |
           pip install --quiet jsonschema
           base="https://raw.githubusercontent.com/avd-ops/avd-assess/$ASSESS_COMMIT/contracts"
-          curl -fsSL "$base/schemas/assessment-review.schema.json" -o /tmp/review-v590.schema.json
+          curl -fsSL "$base/schemas/assessment-review.schema.json" -o /tmp/review-v510.schema.json
           curl -fsSL "$base/examples/assess/assessment.example.json" -o /tmp/assessment-v2.example.json
+          curl -fsSL "$base/schemas/vm-skus.schema.json" -o /tmp/vm-skus-v510.schema.json
+          curl -fsSL "$base/examples/assess/workload-plan.example.json" -o /tmp/workload-plan.example.json
           python3 - <<'PY'
-          import json, jsonschema
+          import hashlib, json, jsonschema
+          from pathlib import Path
+
           def check(schema, path, name):
               jsonschema.Draft202012Validator(json.load(open(schema))).validate(json.load(open(path)))
               print(f'{path} is valid {name}')
+
           check('contracts/intake-v2.schema.json', 'tests/portal/fixtures/intake-v2.json', 'avd-intake/v2')
-          check('/tmp/review-v590.schema.json', 'tests/portal/fixtures/review.json', 'avd-assessment-review/v1')
-          check('/tmp/review-v590.schema.json', 'tests/portal/fixtures/review-method.json', 'avd-assessment-review/v1')
+          check('/tmp/review-v510.schema.json', 'tests/portal/fixtures/review.json', 'avd-assessment-review/v1')
+          check('/tmp/review-v510.schema.json', 'tests/portal/fixtures/review-method.json', 'avd-assessment-review/v1')
           check('contracts/remediation-plan.schema.json', 'tests/portal/fixtures/plan.json', 'avd-remediation-plan/v1')
           check('contracts/assessment.schema.json', '/tmp/assessment-v2.example.json', 'avd-assessment/v2')
+          check('/tmp/vm-skus-v510.schema.json', 'contracts/vm-skus.json', 'avd-vm-skus/v1')
+
+          wp_schema = json.loads(Path('contracts/workload-plan.schema.json').read_text(encoding='utf-8'))
+          jsonschema.Draft202012Validator.check_schema(wp_schema)
+          wp_validator = jsonschema.Draft202012Validator(wp_schema)
+          wp_validator.validate(json.loads(Path('/tmp/workload-plan.example.json').read_text(encoding='utf-8')))
+          print('/tmp/workload-plan.example.json is valid avd-workload-plan/v1')
+
+          wf = json.loads(Path('tests/portal/fixtures/workload-conformance-transcripts.json').read_text(encoding='utf-8'))
+          for case in wf['cases']:
+              if 'expectedWorkloadPlan' in case:
+                  wp_validator.validate(case['expectedWorkloadPlan'])
+          print(f"workload-conformance-transcripts.json ({len(wf['cases'])} cases) valid avd-workload-plan/v1")
+
+          cat_bytes = Path('site/interrogate/pricing-catalog.snapshot.json').read_bytes()
+          assert b'\r' not in cat_bytes, 'CR bytes in pricing-catalog.snapshot.json'
+          lock = json.loads(Path('site/interrogate/pricing-catalog.lock.json').read_text(encoding='utf-8'))
+          assert len(cat_bytes) == lock['bytes'], 'pricing catalog byte count mismatch'
+          assert ('sha256:' + hashlib.sha256(cat_bytes).hexdigest()) == lock['rawLfSha256'], 'pricing catalog sha256 mismatch'
+          print('site/interrogate/pricing-catalog.snapshot.json matches pricing-catalog.lock.json')
           PY
 
   lz-parameters:

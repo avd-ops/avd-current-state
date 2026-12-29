@@ -34,7 +34,11 @@
       "properties": {
         "p50": { "type": "number", "minimum": 0 },
         "p95": { "type": "number", "minimum": 0 },
-        "p99": { "type": "number", "minimum": 0 }
+        "p99": { "type": "number", "minimum": 0 },
+        "n": { "type": "integer", "minimum": 1 },
+        "quantileMethod": {
+          "enum": ["linear-r7-inclusive", "exact-hf7", "nearest-rank", "kql-tdigest"]
+        }
       }
     }
   },
@@ -67,6 +71,10 @@
         }
       }
     },
+    "hasSuppressedSmallCohorts": {
+      "type": "boolean",
+      "description": "True when one or more cohorts under k=10 (or complementary suppression cells) were withheld from groups."
+    },
     "measurementGate": {
       "type": "object",
       "required": ["windowStart", "windowEnd", "daysObserved", "coveragePercent", "peakIncluded", "passed"],
@@ -77,7 +85,14 @@
         "daysObserved": { "type": "integer", "minimum": 1 },
         "coveragePercent": { "type": "number", "minimum": 0, "maximum": 100 },
         "peakIncluded": { "type": "boolean" },
-        "passed": { "type": "boolean" }
+        "passed": { "type": "boolean" },
+        "n": { "type": "integer", "minimum": 0 },
+        "quantileMethod": {
+          "enum": ["linear-r7-inclusive", "exact-hf7", "nearest-rank", "kql-tdigest"]
+        },
+        "windowDays": { "type": "integer", "minimum": 1, "maximum": 365 },
+        "windowStartUtc": { "$ref": "#/$defs/utc" },
+        "windowEndUtc": { "$ref": "#/$defs/utc" }
       }
     },
     "groups": {

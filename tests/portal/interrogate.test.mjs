@@ -7,12 +7,19 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
-import { PACK_ASSESS_COMMIT, PACK_BYTES, PACK_SHA256 } from '../../site/interrogate/interrogation-pack-pin.mjs';
-import * as ig from '../../site/interrogate/interrogate-core.mjs';
-import * as ui from '../../site/interrogate/interrogate-ui.mjs';
+const require = createRequire(import.meta.url);
+const { PACK_ASSESS_COMMIT, PACK_BYTES, PACK_SHA256 } = require('../../site/interrogate/interrogation-pack-pin.js');
+const { PACK_RAW_JSON } = require('../../site/interrogate/interrogation-pack-data.js');
+const { CATALOG_SHA256, CATALOG_BYTES, CATALOG_PRICED_AT_UTC, SNAPSHOT_WARN_DAYS } = require('../../site/interrogate/pricing-catalog-pin.js');
+const { CATALOG_RAW_JSON } = require('../../site/interrogate/pricing-catalog-data.js');
+const ig = require('../../site/interrogate/interrogate-core.js');
+const wp = require('../../site/interrogate/workload-plan-core.js');
+const ui = require('../../site/interrogate/interrogate-ui.js');
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (f) => readFileSync(join(root, f), 'utf8');
@@ -49,7 +56,7 @@ const HARD_CONSTRAINTS = [
   { ruleId: 'non-ms-app-pooled', varsUsed: ['appMultiSessionCompat', 'poolType'], check: (a) => !(a.appMultiSessionCompat === 'incompatible' && a.poolType === 'pooled') }
 ];
 
-test('Gate 1: vendored pack matches external SHA-256, contracts/PINS.json, LF-only bytes, and WebCrypto rejects tampered bytes before JSON.parse', async () => {
+test('Gate 1: vendored pack & catalog match external SHA-256, lock/pin parity, LF-only bytes, and WebCrypto/fallback verify-before-parse', async () => {
   const packBytes = readBytes('site/interrogate/interrogation-pack.json');
   const contractPackBytes = readBytes('contracts/interrogation-pack.json');
   assert.ok(packBytes.equals(contractPackBytes), 'site/interrogate/interrogation-pack.json must be byte-identical to contracts/interrogation-pack.json');
@@ -58,10 +65,27 @@ test('Gate 1: vendored pack matches external SHA-256, contracts/PINS.json, LF-on
   assert.ok(readBytes('site/interrogate/interrogation-pack.sha256').equals(contractShaBytes), 'interrogation-pack.sha256 must match contracts/');
   assert.equal(packBytes.length, PACK_BYTES);
   assert.equal(shaFile, PACK_SHA256);
+  assert.ok(Buffer.from(PACK_RAW_JSON, 'utf8').equals(packBytes), 'interrogation-pack-data.js PACK_RAW_JSON must be byte-identical to interrogation-pack.json');
 
   const contractsPins = JSON.parse(read('contracts/PINS.json'));
   assert.equal(PACK_SHA256, contractsPins.files['interrogation-pack.json'], 'PACK_SHA256 must match contracts/PINS.json');
   assert.equal(PACK_ASSESS_COMMIT, contractsPins.commit, 'PACK_ASSESS_COMMIT must match contracts/PINS.json commit');
+  assert.equal(contractsPins.release, 'v5.10.0');
+  assert.equal(PACK_ASSESS_COMMIT, '56ca0d4a947218eeab4810cdcbcbde55e2d2e821');
+  assert.equal(PACK_SHA256, '5dc919379468b951d1ce6d9a113bd4711baf5298b066451cb9e2a4d4d7d45388');
+
+  // Gate 1 pricing catalog byte-identical parity across snapshot, lock, pin, and data payload.
+  const catBytes = readBytes('site/interrogate/pricing-catalog.snapshot.json');
+  const catLock = JSON.parse(read('site/interrogate/pricing-catalog.lock.json'));
+  const wpFixtures = JSON.parse(read('tests/portal/fixtures/workload-conformance-transcripts.json'));
+  assert.equal(catBytes.length, CATALOG_BYTES, 'CATALOG_BYTES must match pricing-catalog.snapshot.json length');
+  assert.equal(catLock.bytes, CATALOG_BYTES, 'pricing-catalog.lock.json bytes must match CATALOG_BYTES');
+  assert.equal(catLock.rawLfSha256, `sha256:${CATALOG_SHA256}`, 'pricing-catalog.lock.json rawLfSha256 must match CATALOG_SHA256');
+  assert.equal(catLock.pricedAtUtc, CATALOG_PRICED_AT_UTC, 'pricing-catalog.lock.json pricedAtUtc must match CATALOG_PRICED_AT_UTC');
+  assert.equal(SNAPSHOT_WARN_DAYS, 30);
+  assert.equal(wpFixtures.catalogSha256, `sha256:${CATALOG_SHA256}`, 'workload-conformance-transcripts.json catalogSha256 must match CATALOG_SHA256');
+  assert.equal(wpFixtures.catalogPricedAtUtc, CATALOG_PRICED_AT_UTC);
+  assert.ok(Buffer.from(CATALOG_RAW_JSON, 'utf8').equals(catBytes), 'pricing-catalog-data.js CATALOG_RAW_JSON must be byte-identical to pricing-catalog.snapshot.json');
 
   for (const [dir, pred] of [
     ['site/interrogate', () => true],
@@ -76,16 +100,94 @@ test('Gate 1: vendored pack matches external SHA-256, contracts/PINS.json, LF-on
     }
   }
 
-  const pack = await ig.verifyAndParsePack(new Uint8Array(packBytes), PACK_SHA256);
+  const pack = await ig.verifyAndParsePack(new Uint8Array(packBytes), PACK_SHA256, { expectedBytes: PACK_BYTES, strictLf: true });
   assert.equal(pack.schema, 'avd-interrogation-pack/v1');
   assert.ok(pack.questions.length >= 21);
 
-  // Malformed non-JSON tampered payload must throw PackIntegrityError, NOT SyntaxError.
+  const catalog = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: SNAPSHOT_WARN_DAYS,
+    nowUtc: CATALOG_PRICED_AT_UTC,
+    strictLf: true
+  });
+  assert.equal(catalog.schema, 'avd-pricing-catalog/v1');
+  assert.equal(catalog._stalePriceSnapshot, false);
+
+  // Pure-JS SHA-256 fallback matches WebCrypto digest when crypto.subtle is absent.
+  assert.equal(ig.sha256BytesHexSync(new Uint8Array(packBytes)), PACK_SHA256);
+  assert.equal(ig.sha256BytesHexSync(new Uint8Array(catBytes)), CATALOG_SHA256);
+  assert.equal(ig.sha256BytesHexSync(new TextEncoder().encode('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+
+  // Malformed non-JSON tampered payload, BOM, and CRLF must throw PackIntegrityError / CatalogIntegrityError BEFORE JSON.parse.
   const tampered = new TextEncoder().encode('{not valid json');
   await assert.rejects(() => ig.verifyAndParsePack(tampered, PACK_SHA256), (err) => {
     assert.equal(err.name, 'PackIntegrityError');
     return true;
   });
+  await assert.rejects(() => ig.verifyAndParseCatalog(tampered, CATALOG_SHA256), (err) => {
+    assert.equal(err.name, 'CatalogIntegrityError');
+    return true;
+  });
+  const bomPack = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), packBytes]);
+  await assert.rejects(() => ig.verifyAndParsePack(new Uint8Array(bomPack), PACK_SHA256), (err) => err.name === 'PackIntegrityError');
+  const bomCat = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), catBytes]);
+  await assert.rejects(() => ig.verifyAndParseCatalog(new Uint8Array(bomCat), CATALOG_SHA256), (err) => err.name === 'CatalogIntegrityError');
+  const crlfPack = Buffer.from(read('site/interrogate/interrogation-pack.json').replace(/\n/g, '\r\n'), 'utf8');
+  await assert.rejects(() => ig.verifyAndParsePack(new Uint8Array(crlfPack), PACK_SHA256, { strictLf: true }), (err) => err.name === 'PackIntegrityError');
+  const crlfCat = Buffer.from(read('site/interrogate/pricing-catalog.snapshot.json').replace(/\n/g, '\r\n'), 'utf8');
+  await assert.rejects(() => ig.verifyAndParseCatalog(new Uint8Array(crlfCat), CATALOG_SHA256, { strictLf: true }), (err) => err.name === 'CatalogIntegrityError');
+
+  // Freshness clock boundaries: 30d passes, 31d sets stalePriceSnapshot + 'unknown' pricing guard (or throws under strictStale), -1d throws StaleCatalogError.
+  const day30 = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: 30,
+    nowUtc: '2027-01-27T00:00:00Z'
+  });
+  assert.equal(day30._stalePriceSnapshot, false);
+  assert.equal(day30._pricingStatus, 'priced');
+
+  const day31Exploratory = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: 30,
+    nowUtc: '2027-01-28T00:00:01Z',
+    strictStale: false
+  });
+  assert.equal(day31Exploratory._stalePriceSnapshot, true);
+  assert.equal(day31Exploratory._pricingStatus, 'unknown');
+  const stalePlan = wp.buildWorkloadPlan(wpFixtures.cases[0].intake, day31Exploratory, {
+    exportMode: 'public-redacted',
+    saltBytes: wpFixtures.cases[0].saltHex
+  });
+  assert.equal(stalePlan.stalePriceSnapshot, true);
+  assert.equal(stalePlan.estateSummary.pricedCompleteTotalUsd, null);
+  assert.equal(stalePlan.estateSummary.hasUnknownMeters, true);
+  assert.ok(stalePlan.tcoDisclosure.unknownMeters.includes('stale_price_snapshot'));
+  for (const cohort of stalePlan.cohorts) {
+    assert.equal(cohort.recommendation.primaryCandidateId, null);
+    for (const cand of cohort.candidates) {
+      assert.equal(cand.status, 'partial-quote-required');
+      assert.equal(cand.recurringMonthlyTco, null);
+    }
+  }
+  assert.match(wp.renderWorkloadPlanMarkdown(stalePlan), /stale_price_snapshot/);
+
+  await assert.rejects(() => ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: 30,
+    nowUtc: '2027-01-28T00:00:01Z',
+    strictStale: true
+  }), (err) => err.name === 'StaleCatalogError');
+
+  await assert.rejects(() => ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: 30,
+    nowUtc: '2026-12-27T00:00:00Z'
+  }), (err) => err.name === 'StaleCatalogError');
 });
 
 test('Gate 6 & 10: 20 adversarial cases, UNKNOWN timeout, GAC chain, priority FastDiag, joint replacement, R_retired, observed-c11 immutability', () => {
@@ -186,10 +288,16 @@ test('Gate 7 & 11: joint cross-cohort aggregate rules and three-valued cost guar
   assert.equal(ig.evaluateCostGuard(snap, '2027-06-01', 'pooled-to-pooled', 7, 9, 0, 'v1-premium', 200, [195, 5]).outcome, 'unknown');
 });
 
-test('Gate 8: RFC 8785 JCS canonicalization vectors and designFingerprint / assessmentScopeDigest golden vectors', async () => {
+test('Gate 8: RFC 8785 JCS canonicalization vectors, NFC collision rejection, and designFingerprint / assessmentScopeDigest golden vectors', async () => {
   const vecs = JSON.parse(read('tests/portal/fixtures/interrogation-jcs-vectors.json'));
   for (const ev of vecs.edgeVectors) {
-    assert.equal(ig.jcsDumps(ev.input), ev.expectedJcs, ev.name);
+    if (ev.name === 'no-unicode-nfc-nfd') {
+      assert.throws(() => ig.jcsDumps(ev.input), (err) => err.name === 'BoundedJsonError', 'default jcsDumps must reject NFC key collision');
+      assert.equal(ig.jcsDumps(ev.input, { nfc: false }), ev.expectedJcs, `${ev.name} raw RFC 8785`);
+    } else {
+      assert.equal(ig.jcsDumps(ev.input), ev.expectedJcs, ev.name);
+      assert.equal(ig.jcsDumps(ev.input, { nfc: false }), ev.expectedJcs, `${ev.name} raw RFC 8785`);
+    }
   }
   assert.throws(() => ig.jcsDumps(Number(vecs.rejectedEdgeValues.unsafeInt)), RangeError);
   assert.throws(() => ig.jcsDumps(Number(vecs.rejectedEdgeValues.unsafeNegativeInt)), RangeError);
@@ -666,7 +774,7 @@ test('Gate 14: Python-to-JS golden conformance transcripts (T1-T6) match byte fo
 });
 
 test('Gate 15: Mode B UI exports real helpers covering blocked aggregates, scopePrefixForVar, non-colliding splits, priors reset, and storage IDs', async () => {
-  const uiSrc = read('site/interrogate/interrogate-ui.mjs');
+  const uiSrc = read('site/interrogate/interrogate-ui.js');
   const html = read('site/interrogate/index.html');
   assert.match(uiSrc, /compilePackLocalConstraints\s*\(/);
   assert.match(uiSrc, /runDeterministicSolveStep\s*\(/);
@@ -772,31 +880,54 @@ test('Gate 13: browser CSP, _headers frame-ancestors, exact SRI sha384 hashes, b
     'switcher links must include Workbench after Docs and canonical Assess/Status URLs'
   );
 
-  // Every script, modulepreload, and local stylesheet must carry an exact sha384 SRI integrity hash.
+  // Classic offline bundle: zero type="module", zero modulepreload, zero crossorigin, exact 9 SRI-pinned assets.
+  assert.doesNotMatch(html, /<script\b[^>]*type="module"/i, 'index.html must not use type="module"');
+  assert.doesNotMatch(html, /<link\b[^>]*rel="modulepreload"/i, 'index.html must not use rel="modulepreload"');
+  assert.doesNotMatch(html, /\bcrossorigin\b/i, 'index.html must not set crossorigin (breaks file:// offline zip SRI in Chromium/Edge)');
+
+  // Every script and local stylesheet must carry an exact sha384 SRI integrity hash.
   const refs = [...html.matchAll(/<(?:script|link)\b[^>]+(?:src|href)="([^"]+)"[^>]*>/g)];
   let sriCount = 0;
+  let deferScriptCount = 0;
   for (const m of refs) {
     const tag = m[0];
     const target = m[1];
     if (!target.endsWith('.js') && !target.endsWith('.mjs') && !(target.endsWith('.css') && !target.startsWith('../assets/'))) continue;
     const integrity = (tag.match(/integrity="(sha384-[A-Za-z0-9+/=]+)"/) || [])[1];
     assert.ok(integrity, `Missing sha384 SRI on ${target}`);
+    assert.doesNotMatch(tag, /crossorigin/i, `Unexpected crossorigin attribute on ${target}`);
     const resolved = join(root, 'site/interrogate', target);
     assert.ok(existsSync(resolved), `Missing asset ${resolved}`);
     const actual = 'sha384-' + createHash('sha384').update(readFileSync(resolved)).digest('base64');
     assert.equal(integrity, actual, `SRI mismatch for ${target}`);
     sriCount += 1;
+    if (tag.startsWith('<script') && !target.startsWith('../assets/')) {
+      assert.match(tag, /\bdefer\b/, `Expected defer on local script ${target}`);
+      deferScriptCount += 1;
+    }
   }
-  assert.equal(sriCount, 5, 'Expected 5 SRI-pinned assets (4 scripts/modulepreloads + interrogate.css)');
+  assert.equal(sriCount, 9, 'Expected 9 SRI-pinned assets (../assets/portal-theme.js, interrogate.css, and 7 defer .js scripts)');
+  assert.equal(deferScriptCount, 7, 'Expected 7 <script defer> local .js scripts');
 
   const definedTokens = new Set([...read('site/assets/avd-ops.css').matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
 
-  // Strict DOM, storage, eval, and style bans.
-  for (const f of ['site/interrogate/index.html', 'site/interrogate/interrogate.css', 'site/interrogate/interrogation-pack-pin.mjs', 'site/interrogate/interrogate-core.mjs', 'site/interrogate/interrogate-ui.mjs']) {
+  // Strict DOM, storage, eval, network, and style bans across all site/interrogate assets.
+  const interrogateFiles = [
+    'site/interrogate/index.html',
+    'site/interrogate/interrogate.css',
+    'site/interrogate/interrogation-pack-pin.js',
+    'site/interrogate/interrogation-pack-data.js',
+    'site/interrogate/pricing-catalog-pin.js',
+    'site/interrogate/pricing-catalog-data.js',
+    'site/interrogate/interrogate-core.js',
+    'site/interrogate/workload-plan-core.js',
+    'site/interrogate/interrogate-ui.js'
+  ];
+  for (const f of interrogateFiles) {
     const src = read(f);
     assert.doesNotMatch(src, /[^\x00-\x7e]/, `${f}: ASCII only`);
     assert.doesNotMatch(src, /\b(colour|organis|behaviour|licence|analys(e|ing)\b|catalogue|centre)\w*/i, `${f}: American English`);
-    assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage|\beval\s*\(|new Function/, `${f}: banned API`);
+    assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage|\beval\s*\(|new Function|\bfetch\s*\(|XMLHttpRequest/, `${f}: banned API`);
     if (f.endsWith('.html')) {
       assert.doesNotMatch(src, /<style\b/i, `${f}: no inline <style> tags`);
       assert.doesNotMatch(src, /style="/, `${f}: no inline style attributes`);
@@ -808,15 +939,13 @@ test('Gate 13: browser CSP, _headers frame-ancestors, exact SRI sha384 hashes, b
         assert.ok(definedTokens.has(tok), `${f}: ${tok} is not an avd-ops token`);
       }
     }
-    if (f.endsWith('.mjs')) {
+    if (f.endsWith('.js')) {
       assert.match(src.split('\n')[0], /Read-only community tool, provided as is without warranty; not affiliated with the author's employer or Microsoft\./, f);
     }
   }
-  assert.doesNotMatch(read('site/interrogate/interrogate-core.mjs'), /\bfetch\s*\(/, 'interrogate-core.mjs must never call fetch');
 });
 
-test('Wave 1: pack metadata helpers allowlist changeImpact, validate guidance triad, and surface disables[]', async () => {
-  const ui = await import('../../site/interrogate/interrogate-ui.mjs');
+test('Wave 1: pack metadata helpers allowlist changeImpact, validate guidance triad, and surface disables[]', () => {
   const pack = JSON.parse(read('site/interrogate/interrogation-pack.json'));
 
   assert.equal(ui.normalizeChangeImpact({ level: 'immutable', note: 'Cannot change in place.' }).label, 'One-way door (immutable)');
@@ -854,4 +983,491 @@ test('Wave 1: pack metadata helpers allowlist changeImpact, validate guidance tr
       }
     }
   }
+});
+
+test('Wave 2: workload-conformance-transcripts.json parity, roundingVectors, nfcJcsVectors, suppression, overrides egress, Markdown/CSV guards, and Draft202012 schema', async () => {
+  const catBytes = readBytes('site/interrogate/pricing-catalog.snapshot.json');
+  const catalog = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: SNAPSHOT_WARN_DAYS,
+    nowUtc: CATALOG_PRICED_AT_UTC,
+    strictLf: true
+  });
+  const doc = JSON.parse(read('tests/portal/fixtures/workload-conformance-transcripts.json'));
+
+  // 1. roundingVectors (normalizing -0 to 0)
+  const normZero = (v) => (Object.is(v, -0) ? 0 : v);
+  for (const rv of doc.roundingVectors) {
+    const fn = rv.op === 'roundUnitHour' ? wp.roundUnitHour : wp.roundUsd;
+    const actual = normZero(fn(rv.input));
+    assert.equal(actual, normZero(rv.expected), `roundingVector ${rv.op}(${rv.input})`);
+  }
+
+  // 2. nfcJcsVectors (equivalence, planFingerprint visible projection, and NFC collision rejections)
+  for (const eqv of doc.nfcJcsVectors.equivalenceVectors) {
+    assert.equal(ig.jcsDumps(eqv.inputNfd), eqv.expectedJcs, `${eqv.name} NFD`);
+    assert.equal(ig.jcsDumps(eqv.inputNfc), eqv.expectedJcs, `${eqv.name} NFC`);
+    assert.equal(await ig.sha256JcsHex(eqv.inputNfd), eqv.expectedSha256, `${eqv.name} sha256 NFD`);
+    assert.equal(await ig.sha256JcsHex(eqv.inputNfc), eqv.expectedSha256, `${eqv.name} sha256 NFC`);
+  }
+  const fpVec = doc.nfcJcsVectors.planFingerprintNfcAndVisibleProjectionVector;
+  assert.equal(
+    wp.computePlanFingerprint(fpVec.withHiddenSuppressedCohortAndNfd),
+    fpVec.expectedFingerprint,
+    'hidden suppressed cohort + NFD must match expectedFingerprint'
+  );
+  assert.equal(
+    wp.computePlanFingerprint(fpVec.visibleOnlyWithNfc),
+    fpVec.expectedFingerprint,
+    'visible NFC projection must match expectedFingerprint'
+  );
+  for (const col of doc.nfcJcsVectors.rejectedNfcKeyCollisions) {
+    assert.throws(() => ig.parseBoundedJson(col.rawJson), (err) => err.name === 'BoundedJsonError', `parseBoundedJson must reject ${col.name}`);
+  }
+
+  // 3. All 7 workload conformance cases (w1a..w4b)
+  assert.equal(doc.cases.length, 7, 'Expected 7 workload conformance cases');
+  const emittedPlans = [];
+  for (const c of doc.cases) {
+    const actual = wp.buildWorkloadPlan(c.intake, catalog, {
+      overrides: c.overrides || null,
+      exportMode: c.exportMode || 'public-redacted',
+      saltBytes: c.saltHex
+    });
+    const exp = c.expectedWorkloadPlan;
+    assert.equal(actual.planFingerprint, c.expectedFingerprint, `${c.id}: planFingerprint mismatch`);
+    assert.equal(actual.planFingerprint, exp.planFingerprint, `${c.id}: expectedWorkloadPlan.planFingerprint mismatch`);
+    assert.equal(wp.jcsDumps(actual), wp.jcsDumps(exp), `${c.id}: full JCS parity mismatch`);
+
+    for (let i = 0; i < exp.cohorts.length; i++) {
+      for (let j = 0; j < exp.cohorts[i].candidates.length; j++) {
+        const ac = actual.cohorts[i].candidates[j];
+        const ec = exp.cohorts[i].candidates[j];
+        if (typeof ec.recurringMonthlyTco === 'number') {
+          assert.ok(Math.abs(ac.recurringMonthlyTco - ec.recurringMonthlyTco) <= 0.01, `${c.id} candidate ${ec.candidateId} TCO parity`);
+        }
+      }
+    }
+
+    const a = c.assertions || {};
+    if (a.forPreset) assert.equal(actual.tcoDisclosure.includedForPreset, a.forPreset, c.id);
+    if (a.computeMeterName) assert.equal(actual.cohorts[0].candidates[0].costModels.computeMeterName, a.computeMeterName, c.id);
+    if (a.expectRiTrapDetected) {
+      const avdCand = actual.cohorts[0].candidates.find((cand) => Object.values(cand.costModels?.models || {}).some((m) => m.riTrapDetected === true));
+      assert.ok(avdCand, `${c.id}: expected riTrapDetected`);
+    }
+    if (a.spStatus === 'unavailable') {
+      const avdCand = actual.cohorts[0].candidates.find((cand) => cand.target === 'avd-pooled');
+      assert.equal(avdCand.costModels.models.sp1y.status, 'unavailable', `${c.id}: US Gov sp1y must fail closed to unavailable`);
+    }
+    if (a.win365Status === 'partial-quote-required') {
+      const w365 = actual.cohorts[0].candidates.find((cand) => cand.target === 'win365-enterprise');
+      assert.equal(w365.status, 'partial-quote-required', `${c.id}: US Gov Win365 must fail closed`);
+    }
+    if (a.hasSuppressedSmallCohorts !== undefined) {
+      assert.equal(actual.hasSuppressedSmallCohorts, a.hasSuppressedSmallCohorts, c.id);
+      assert.equal(actual.cohorts.length, a.visibleCohortCount, c.id);
+    }
+    if (a.customOverridesApplied) {
+      assert.equal(actual.customOverridesApplied, true, c.id);
+      assert.equal(actual.exportable, false, c.id);
+      assert.equal(actual.pricingBasis, 'local-override', c.id);
+      if (a.dollarsStripped) {
+        assert.equal(actual.estateSummary, undefined, `${c.id}: estateSummary must be stripped`);
+        assert.equal(actual.cohorts[0].candidates[0].costModels, undefined, `${c.id}: costModels must be stripped`);
+        assert.equal(actual.cohorts[0].candidates[0].costBreakdown, undefined, `${c.id}: costBreakdown must be stripped`);
+        assert.equal(actual.cohorts[0].candidates[0].recurringMonthlyTco, undefined, `${c.id}: recurringMonthlyTco must be stripped`);
+      } else {
+        assert.ok(actual.estateSummary !== undefined, `${c.id}: local-attach retains estateSummary`);
+        assert.throws(() => wp.enforceExportPolicy(actual, 'public-redacted'), (err) => err.name === 'OverrideEgressError');
+        assert.throws(() => wp.renderWorkloadPlanMarkdown(actual), (err) => err.name === 'OverrideEgressError');
+        assert.throws(() => wp.renderWorkloadPlanCsv(actual), (err) => err.name === 'OverrideEgressError');
+      }
+    }
+
+    // Raw-HTML-free Markdown & neutralized CSV assertions on every emitted plan
+    const md = wp.renderWorkloadPlanMarkdown(actual, { allowLocalAttach: actual.exportMode === 'local-attach' });
+    assert.doesNotMatch(md, /<[a-z!/]/i, `${c.id}: Markdown must contain zero raw HTML tags`);
+    assert.doesNotMatch(md, /!\[[^\]]*\]\(/, `${c.id}: Markdown must contain zero images`);
+    const csv = wp.renderWorkloadPlanCsv(actual, { allowLocalAttach: actual.exportMode === 'local-attach' });
+    assert.ok(csv.includes('CohortId,PersonaId,'), c.id);
+
+    emittedPlans.push({ id: c.id, plan: actual });
+  }
+
+  // Escaping and CSV formula neutralization unit guards
+  const evilPlan = JSON.parse(JSON.stringify(emittedPlans[0].plan));
+  evilPlan.cohorts[0].cohortId = '=cmd|bad<script>alert(1)</script>[x](https://evil.example)';
+  const evilMd = wp.renderWorkloadPlanMarkdown(evilPlan);
+  assert.doesNotMatch(evilMd, /<script>/i);
+  assert.match(evilMd, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.equal(wp.neutralizeCsvCell('=1+1'), '"\'=1+1"');
+  assert.equal(wp.neutralizeCsvCell(' +SUM(A1)'), '"\' +SUM(A1)"');
+  assert.equal(wp.neutralizeCsvCell('\t@cmd'), '"\'\t@cmd"');
+  assert.equal(wp.neutralizeCsvCell('-2+3'), '"\'-2+3"');
+  assert.equal(wp.neutralizeCsvCell('|calc'), '"\'|calc"');
+
+  // 4. Draft202012Validator validation of all emitted workload-plan-core.js outputs against contracts/workload-plan.schema.json
+  const pyBin = process.platform === 'win32' ? 'py' : 'python3';
+  const pyArgs = process.platform === 'win32' ? ['-3', '-c'] : ['-c'];
+  const pyScript = [
+    'import json, sys, jsonschema',
+    'schema = json.loads(open(sys.argv[1], encoding="utf-8").read())',
+    'plans = json.loads(sys.stdin.read())',
+    'v = jsonschema.Draft202012Validator(schema)',
+    '[v.validate(item["plan"]) for item in plans]',
+    'print(f"validated {len(plans)} emitted plans")'
+  ].join('\n');
+  const proc = spawnSync(pyBin, [...pyArgs, pyScript, join(root, 'contracts/workload-plan.schema.json')], {
+    input: JSON.stringify(emittedPlans),
+    encoding: 'utf8'
+  });
+  assert.equal(proc.status, 0, `Draft202012Validator failed: ${proc.stderr || proc.stdout}`);
+  assert.match(proc.stdout, /validated 7 emitted plans/);
+});
+
+test('Wave 2: interrogate-ui.js enforces textContent-only DOM updates and pagehide/pageshow volatile state scrubbing', () => {
+  const uiSrc = read('site/interrogate/interrogate-ui.js');
+  assert.match(uiSrc, /\.textContent\s*=/);
+  assert.doesNotMatch(uiSrc, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  assert.match(uiSrc, /addEventListener\(\s*'pagehide'\s*,\s*wipeVolatileState\s*\)/);
+  assert.match(uiSrc, /addEventListener\(\s*'pageshow'/);
+
+  // Execute interrogate-ui.js in a minimal DOM sandbox and fire pagehide + pageshow(persisted:true)
+  const makeNode = (id) => ({
+    id,
+    value: 'dirty',
+    textContent: 'dirty',
+    disabled: false,
+    className: '',
+    firstChild: null,
+    children: [],
+    classList: {
+      hidden: false,
+      add(cls) { if (cls === 'hidden') this.hidden = true; },
+      remove(cls) { if (cls === 'hidden') this.hidden = false; }
+    },
+    appendChild(child) { this.children.push(child); this.firstChild = this.children[0] || null; },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      this.firstChild = this.children[0] || null;
+    },
+    addEventListener() {},
+    querySelectorAll() { return []; }
+  });
+
+  const nodes = new Map();
+  for (const id of [
+    'c11-file', 'overrides-file', 'preload-summary', 'conflict-host', 'question-host', 'summary-host',
+    'workload-plan-preview', 'c11-error', 'overrides-status', 'export-status', 'preflight-status',
+    'workspace', 'download-bundle', 'download-intake', 'download-md',
+    'download-workload-plan', 'download-workload-md', 'download-workload-csv', 'pack-status'
+  ]) {
+    nodes.set(id, makeNode(id));
+  }
+  nodes.get('preload-summary').appendChild(makeNode('child'));
+
+  const listeners = {};
+  const ctx = vm.createContext({
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    Set,
+    Map,
+    Date,
+    Math,
+    JSON,
+    Object,
+    Array,
+    Number,
+    String,
+    Boolean,
+    Error,
+    setTimeout,
+    URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
+    InterrogationPackPin: require('../../site/interrogate/interrogation-pack-pin.js'),
+    InterrogationPackData: require('../../site/interrogate/interrogation-pack-data.js'),
+    PricingCatalogPin: require('../../site/interrogate/pricing-catalog-pin.js'),
+    PricingCatalogData: require('../../site/interrogate/pricing-catalog-data.js'),
+    InterrogateCore: ig,
+    WorkloadPlanCore: wp,
+    document: {
+      getElementById: (id) => nodes.get(id) || null,
+      createElement: (tag) => makeNode(tag),
+      body: makeNode('body')
+    },
+    window: {
+      addEventListener(type, fn) {
+        listeners[type] = listeners[type] || [];
+        listeners[type].push(fn);
+      }
+    }
+  });
+  ctx.globalThis = ctx;
+  vm.runInContext(uiSrc, ctx);
+
+  assert.ok(listeners.pagehide && listeners.pagehide.length >= 1, 'pagehide listener must be registered');
+  assert.ok(listeners.pageshow && listeners.pageshow.length >= 1, 'pageshow listener must be registered');
+
+  // Dirty fields before triggering pagehide
+  nodes.get('c11-file').value = 'C:\\fake\\facts.json';
+  nodes.get('overrides-file').value = 'C:\\fake\\overrides.json';
+  nodes.get('workload-plan-preview').textContent = 'sensitive preview';
+  nodes.get('workspace').classList.hidden = false;
+  nodes.get('download-workload-plan').disabled = false;
+
+  listeners.pagehide[0]();
+  assert.equal(nodes.get('c11-file').value, '');
+  assert.equal(nodes.get('overrides-file').value, '');
+  assert.equal(nodes.get('workload-plan-preview').textContent, '');
+  assert.equal(nodes.get('preload-summary').children.length, 0);
+  assert.equal(nodes.get('workspace').classList.hidden, true);
+  assert.equal(nodes.get('download-workload-plan').disabled, true);
+
+  // Re-dirty and verify pageshow({ persisted: true }) also scrubs
+  nodes.get('overrides-file').value = 'dirty-again';
+  nodes.get('workload-plan-preview').textContent = 'dirty-preview';
+  listeners.pageshow[0]({ persisted: true });
+  assert.equal(nodes.get('overrides-file').value, '');
+  assert.equal(nodes.get('workload-plan-preview').textContent, '');
+});
+
+test('PR #230 review regressions: full override redaction, k >= 10 floor, override pricing, stale fail-closed, osFamily, and UI invalidation', async () => {
+  const catBytes = readBytes('site/interrogate/pricing-catalog.snapshot.json');
+  const wpFixtures = JSON.parse(read('tests/portal/fixtures/workload-conformance-transcripts.json'));
+  const catalog = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: SNAPSHOT_WARN_DAYS,
+    nowUtc: CATALOG_PRICED_AT_UTC,
+    strictLf: true
+  });
+
+  // 1. Full override dollar redaction: w4a has zero leaked dollar keys or prose amounts.
+  const w4a = wpFixtures.cases.find((c) => c.id === 'w4a-custom-overrides-public-redacted');
+  const w4aPlan = wp.buildWorkloadPlan(w4a.intake, catalog, {
+    overrides: w4a.overrides,
+    exportMode: 'public-redacted',
+    saltBytes: w4a.saltHex
+  });
+  assert.equal(wp.hasExactOverrideDollars(w4aPlan), false);
+  const forbiddenOverrideKeys = new Set([
+    'costPerGoodUserHour',
+    'costPerModeledUserHour',
+    'deltaMonthlyUsd',
+    'breakEvenPerUnitUsd',
+    'monthlyCostUsd',
+    'floorDeltaUsd',
+    'effectiveHourlyUsd',
+    'commitmentHourlyUsd',
+    'partialMinActiveCommitmentMonthlyUsd',
+    'quoteRequiredAlternatives'
+  ]);
+  const walkKeys = (node) => {
+    if (Array.isArray(node)) { node.forEach(walkKeys); return; }
+    if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) {
+        assert.equal(forbiddenOverrideKeys.has(k), false, `w4a leaked dollar key "${k}"`);
+        if (k === 'runnerUpSimplicityCallouts') assert.deepEqual(v, []);
+        walkKeys(v);
+      }
+    }
+  };
+  walkKeys(w4aPlan);
+  for (const probe of [
+    { costPerGoodUserHour: 0.03 },
+    { costPerModeledUserHour: 0.04 },
+    { deltaMonthlyUsd: 12.0 },
+    { breakEvenPerUnitUsd: 33.0 },
+    { monthlyCostUsd: 18.1 },
+    { floorDeltaUsd: 4.5 },
+    { effectiveHourlyUsd: 0.25 },
+    { commitmentHourlyUsd: 0.18 },
+    { partialMinActiveCommitmentMonthlyUsd: 90.0 },
+    { callout: 'Costs +$12.00/mo more' },
+    { guidance: 'Wins if <= $33.00/user/mo' }
+  ]) {
+    assert.equal(wp.hasExactOverrideDollars(probe), true, `expected detection for ${JSON.stringify(probe)}`);
+  }
+
+  // 2. k >= 10 privacy floor strictly enforced.
+  assert.throws(() => wp.applyKAnonymityAndComplementarySuppression([{ userCount: 5 }], 9), RangeError);
+  assert.throws(() => wp.applyKAnonymityAndComplementarySuppression([{ userCount: 5 }], 1), RangeError);
+  assert.throws(() => wp.buildWorkloadPlan(wpFixtures.cases[0].intake, catalog, { kAnonymity: 1 }), RangeError);
+  assert.throws(() => wp.buildWorkloadPlan(wpFixtures.cases[0].intake, catalog, { kAnonymity: 9 }), RangeError);
+
+  // 3. Valid overrides actually change computed TCOs; invalid overrides rejected.
+  const baseIntake = wpFixtures.cases[0].intake;
+  const baseline = wp.buildWorkloadPlan(baseIntake, catalog, {
+    exportMode: 'local-attach',
+    saltBytes: wpFixtures.cases[0].saltHex
+  });
+  const customOverrides = {
+    schema: 'avd-pricing-overrides/v1',
+    exportable: false,
+    vmRates: {
+      'commercial:centralus:Standard_D4as_v6': {
+        ahbHourly: { value: 0.05, billingUnit: 'perHour', priceSemantics: 'hourly' }
+      }
+    },
+    windows365Monthly: {
+      'commercial:enterprise:4vcpu_16gb_128gb': { value: 25, billingUnit: 'perMonth', priceSemantics: 'monthly' }
+    },
+    hybridAndLocal: {
+      avdHybridUserFeeMonthly: { value: 8, billingUnit: 'perMonth', priceSemantics: 'monthly' }
+    },
+    physicalPcBaseline: {
+      deviceCostUsd: 1200,
+      refreshMonths: 36,
+      supportMonthlyUsd: 15
+    }
+  };
+  const parsedOv = wp.parsePricingOverrides(JSON.stringify(customOverrides));
+  const overridden = wp.buildWorkloadPlan(baseIntake, catalog, {
+    overrides: parsedOv,
+    exportMode: 'local-attach',
+    saltBytes: wpFixtures.cases[0].saltHex
+  });
+  const baseD4 = baseline.cohorts[0].candidates.find((c) => c.candidateId === 'avd-pooled:Standard_D4as_v6');
+  const ovD4 = overridden.cohorts[0].candidates.find((c) => c.candidateId === 'avd-pooled:Standard_D4as_v6');
+  assert.ok(baseD4 && ovD4 && ovD4.recurringMonthlyTco < baseD4.recurringMonthlyTco, 'vmRates override must lower D4as_v6 TCO');
+  const ovW365 = overridden.cohorts[0].candidates.find((c) => c.target === 'win365-enterprise');
+  assert.equal(ovW365.recurringMonthlyTco, 25 * 40);
+  const ovHybrid = overridden.cohorts[0].candidates.find((c) => c.target === 'avd-hybrid');
+  assert.equal(ovHybrid.status, 'priced');
+  assert.equal(ovHybrid.recurringMonthlyTco, 8 * 40);
+  const ovPc = overridden.cohorts[0].candidates.find((c) => c.target === 'retain-physical-pc');
+  assert.equal(ovPc.status, 'priced');
+  assert.ok(ovPc.recurringMonthlyTco > 0);
+  assert.throws(() => wp.parsePricingOverrides(JSON.stringify({ schema: 'avd-pricing-overrides/v1', exportable: true })), wp.PricingError);
+  assert.throws(() => wp.parsePricingOverrides(JSON.stringify({ schema: 'avd-pricing-overrides/v1', exportable: false, badKey: 1 })), wp.PricingError);
+  assert.throws(() => wp.parsePricingOverrides(JSON.stringify({
+    schema: 'avd-pricing-overrides/v1',
+    exportable: false,
+    vmRates: { 'commercial:centralus:Standard_D4as_v6': { ahbHourly: { value: -1, billingUnit: 'perHour', priceSemantics: 'hourly' } } }
+  })), wp.PricingError);
+
+  // Validate overridden local-attach plan and stale plan against Draft202012Validator.
+  const day31 = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: 30,
+    nowUtc: '2027-01-28T00:00:01Z',
+    strictStale: false
+  });
+  const stalePlan = wp.buildWorkloadPlan(baseIntake, day31, {
+    exportMode: 'public-redacted',
+    saltBytes: wpFixtures.cases[0].saltHex
+  });
+  const pyExe = process.platform === 'win32' ? 'py' : 'python3';
+  const pyArgs = process.platform === 'win32' ? ['-3', '-c'] : ['-c'];
+  const valProc = spawnSync(
+    pyExe,
+    [
+      ...pyArgs,
+      'import json, sys, jsonschema; s=json.load(open(sys.argv[1], encoding="utf-8")); v=jsonschema.Draft202012Validator(s); [v.validate(p) for p in json.loads(sys.stdin.read())]; print("OK")',
+      join(root, 'contracts/workload-plan.schema.json')
+    ],
+    { input: JSON.stringify([w4aPlan, overridden, stalePlan]), encoding: 'utf8' }
+  );
+  assert.equal(valProc.status, 0, `Draft202012Validator failed: ${valProc.stderr || valProc.stdout}`);
+
+  // 4. Canonical osFamily normalization ('windows-server' / 'windows-client').
+  assert.equal(wp.normalizeOsFamily('windows-server'), 'server');
+  assert.equal(wp.normalizeOsFamily('windows-client'), 'client');
+  const srvRes = wp.stage1EliminateTargets({ osFamily: 'windows-server', identityLane: 'entra-id' }, { cloudEnv: 'commercial' });
+  assert.equal(srvRes.feasible.some((t) => wp.WIN365_TARGETS.has(t)), false);
+  assert.equal(srvRes.feasible.includes('avd-hybrid'), false);
+  assert.ok(srvRes.eliminated.some((e) => e.ruleId === 'win365-single-session-only'));
+  assert.ok(srvRes.eliminated.some((e) => e.ruleId === 'avd-hybrid-no-entra-only-server'));
+  const cliMultiRes = wp.stage1EliminateTargets({ osFamily: 'windows-client', multiSessionRequired: true }, { cloudEnv: 'commercial' });
+  assert.equal(cliMultiRes.feasible.includes('avd-hybrid'), false);
+  assert.ok(cliMultiRes.eliminated.some((e) => e.ruleId === 'avd-hybrid-no-client-multisession'));
+
+  // 5. UI invalidates stale workload plan & downloads when overrides are replaced or cleared.
+  const uiSrc = read('site/interrogate/interrogate-ui.js');
+  const eventMap = new Map();
+  const makeUiNode = (id) => ({
+    id,
+    value: '',
+    textContent: '',
+    disabled: false,
+    checked: false,
+    className: '',
+    firstChild: null,
+    children: [],
+    classList: {
+      hidden: false,
+      add(cls) { if (cls === 'hidden') this.hidden = true; },
+      remove(cls) { if (cls === 'hidden') this.hidden = false; }
+    },
+    appendChild(child) { this.children.push(child); this.firstChild = this.children[0] || null; },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      this.firstChild = this.children[0] || null;
+    },
+    addEventListener(type, fn) {
+      const key = `${id}:${type}`;
+      eventMap.set(key, fn);
+    },
+    querySelectorAll() { return []; }
+  });
+  const uiNodes = new Map();
+  for (const id of [
+    'c11-file', 'overrides-file', 'clear-overrides', 'build-bundle', 'preload-summary',
+    'conflict-host', 'question-host', 'summary-host', 'workload-plan-preview',
+    'c11-error', 'overrides-status', 'export-status', 'preflight-status',
+    'workspace', 'download-bundle', 'download-intake', 'download-md',
+    'download-workload-plan', 'download-workload-md', 'download-workload-csv', 'pack-status'
+  ]) {
+    uiNodes.set(id, makeUiNode(id));
+  }
+  const uiCtx = vm.createContext({
+    TextEncoder, TextDecoder, Uint8Array, Set, Map, Date, Math, JSON, Object, Array, Number, String, Boolean, Error,
+    setTimeout,
+    URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
+    InterrogationPackPin: require('../../site/interrogate/interrogation-pack-pin.js'),
+    InterrogationPackData: require('../../site/interrogate/interrogation-pack-data.js'),
+    PricingCatalogPin: require('../../site/interrogate/pricing-catalog-pin.js'),
+    PricingCatalogData: require('../../site/interrogate/pricing-catalog-data.js'),
+    InterrogateCore: ig,
+    WorkloadPlanCore: wp,
+    document: {
+      getElementById: (id) => uiNodes.get(id) || null,
+      createElement: (tag) => makeUiNode(tag),
+      body: makeUiNode('body')
+    },
+    window: { addEventListener() {} }
+  });
+  uiCtx.globalThis = uiCtx;
+  vm.runInContext(uiSrc, uiCtx);
+  await new Promise((r) => setTimeout(r, 25));
+
+  // Build initial plan
+  await eventMap.get('build-bundle:click')();
+  assert.ok(uiNodes.get('workload-plan-preview').textContent.length > 0);
+  assert.equal(uiNodes.get('download-workload-plan').disabled, false);
+
+  // Loading replacement overrides invalidates previous workload plan and disables workload downloads.
+  const ovBytes = new TextEncoder().encode(JSON.stringify(customOverrides));
+  await eventMap.get('overrides-file:change')({
+    target: { files: [{ arrayBuffer: async () => ovBytes.buffer.slice(ovBytes.byteOffset, ovBytes.byteOffset + ovBytes.byteLength) }] }
+  });
+  assert.equal(uiNodes.get('workload-plan-preview').textContent, '');
+  assert.equal(uiNodes.get('download-workload-plan').disabled, true);
+  assert.equal(uiNodes.get('download-workload-md').disabled, true);
+  assert.equal(uiNodes.get('download-workload-csv').disabled, true);
+  assert.match(uiNodes.get('overrides-status').textContent, /Previous workload plan invalidated/);
+
+  // Rebuild, then clear overrides -> invalidates again.
+  await eventMap.get('build-bundle:click')();
+  assert.equal(uiNodes.get('download-workload-plan').disabled, false);
+  eventMap.get('clear-overrides:click')();
+  assert.equal(uiNodes.get('workload-plan-preview').textContent, '');
+  assert.equal(uiNodes.get('download-workload-plan').disabled, true);
+  assert.equal(uiNodes.get('download-workload-md').disabled, true);
+  assert.equal(uiNodes.get('download-workload-csv').disabled, true);
 });

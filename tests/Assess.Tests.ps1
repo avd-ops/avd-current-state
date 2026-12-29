@@ -105,7 +105,7 @@ Describe 'Pinned copies' {
     foreach ($c in $script:method.checks) { foreach ($f in $c.facts) { $ids | Should -Contain $f -Because $c.id } }
   }
 
-  It 'site/interrogate pack and sha256 match contracts/ and interrogation-pack-pin.mjs PACK_SHA256' {
+  It 'site/interrogate pack and sha256 match contracts/ and interrogation-pack-pin.js PACK_SHA256' {
     $cPack = [System.IO.File]::ReadAllBytes((Join-Path $script:root 'contracts/interrogation-pack.json'))
     $sPack = [System.IO.File]::ReadAllBytes((Join-Path $script:root 'site/interrogate/interrogation-pack.json'))
     [System.Linq.Enumerable]::SequenceEqual($cPack, $sPack) | Should -BeTrue
@@ -113,8 +113,9 @@ Describe 'Pinned copies' {
     $sSha = [System.IO.File]::ReadAllBytes((Join-Path $script:root 'site/interrogate/interrogation-pack.sha256'))
     [System.Linq.Enumerable]::SequenceEqual($cSha, $sSha) | Should -BeTrue
     $cPins = Read-TestJson 'contracts/PINS.json'
-    $pinJs = Get-Content -LiteralPath (Join-Path $script:root 'site/interrogate/interrogation-pack-pin.mjs') -Raw -Encoding UTF8
+    $pinJs = Get-Content -LiteralPath (Join-Path $script:root 'site/interrogate/interrogation-pack-pin.js') -Raw -Encoding UTF8
     $pinJs | Should -Match ("PACK_SHA256\s*=\s*'" + [regex]::Escape($cPins.files.'interrogation-pack.json') + "'")
+    $pinJs | Should -Match ("PACK_ASSESS_COMMIT\s*=\s*'" + [regex]::Escape($cPins.commit) + "'")
   }
 }
 

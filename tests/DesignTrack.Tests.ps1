@@ -248,8 +248,8 @@ Describe 'H4.1 Two-axis design-track evaluator (T4 / ADR 0058 + ADR 0061)' {
 }
 
 Describe 'ADR 0061 generic constraints.yaml engine, scopes, 4-state N/A, waivers, and assessmentScopeDigest' {
-  It 'matches avd-assess check_constraints.py fixtures across all 19 vendored rules in map.json' {
-    @($script:constraints.rules).Count | Should -Be 19
+  It 'matches avd-assess check_constraints.py fixtures across all 32 vendored rules in map.json' {
+    @($script:constraints.rules).Count | Should -Be 32
     foreach ($rule in @($script:constraints.rules)) {
       $pos = @(Invoke-AvdConstraintTable -ConstraintRules @($rule) -Facts $rule.positiveFixture -ScopeId 'hp-00000001')
       $pos[0].outcome | Should -Be $rule.defaultOutcome -Because "$($rule.id) positiveFixture"

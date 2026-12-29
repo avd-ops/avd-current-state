@@ -6,6 +6,8 @@ BeforeAll {
     $script:exporter = Join-Path $script:root 'Export-AvdInsightsUsage.ps1'
     $script:schema = Join-Path $script:root 'contracts/measured-usage.schema.json'
     $script:helpDoc = Join-Path $script:root 'docs/reference/Export-AvdInsightsUsage.md'
+    $script:workloadFixtures = Join-Path $script:root 'tests/portal/fixtures/workload-conformance-transcripts.json'
+    Import-Module (Join-Path $script:root 'lib/AvdBenchmark.psm1') -Force
     Import-Module (Join-Path $script:root 'lib/AvdPseudonym.psm1') -Force
 
     function New-Wave1MeasuredUsageSchemaFile {
@@ -77,7 +79,7 @@ Describe 'Contract C27 Tier 2 Measured-Usage Exporter (Export-AvdInsightsUsage.p
         $doc.groups[0].userCount | Should -BeGreaterOrEqual 10
         $doc.groups[0].hourlyConcurrency.Count | Should -Be 24
         $doc.groups[0].memoryPerUserGiB.p99 | Should -BeGreaterThan $doc.groups[0].memoryPerUserGiB.p95
-        $doc.PSObject.Properties['hasSuppressedSmallCohorts'] | Should -BeNullOrEmpty
+        $doc.hasSuppressedSmallCohorts | Should -BeFalse
     }
 
     It 'fails closed in non-synthetic mode when no telemetry is provided rather than inventing userCount = 150' {
@@ -331,6 +333,20 @@ Describe 'Contract C27 Tier 2 Measured-Usage Exporter (Export-AvdInsightsUsage.p
         $doc.groups.Count | Should -Be $poolNames.Count
         foreach ($g in $doc.groups) {
             $g.sourcePoolId | Should -Match '^hp-[0-9a-f]{8}$'
+        }
+    }
+
+    It 'matches every linear-r7-inclusive vector in workload-conformance-transcripts.json percentileVectors' {
+        $fixtures = Get-Content -LiteralPath $script:workloadFixtures -Raw | ConvertFrom-Json
+        $fixtures.percentileVectors.Count | Should -BeGreaterOrEqual 7
+        foreach ($vec in $fixtures.percentileVectors) {
+            $dist = Get-AvdUsageDistribution -Values $vec.values -IncludeP99 -IncludeMetadata -Decimals ([int]$vec.decimals)
+            $dist | Should -Not -BeNullOrEmpty -Because $vec.name
+            $dist.n | Should -Be ([int]$vec.expected.n) -Because $vec.name
+            $dist.quantileMethod | Should -Be $vec.expected.quantileMethod -Because $vec.name
+            $dist.p50 | Should -Be ([double]$vec.expected.p50) -Because $vec.name
+            $dist.p95 | Should -Be ([double]$vec.expected.p95) -Because $vec.name
+            $dist.p99 | Should -Be ([double]$vec.expected.p99) -Because $vec.name
         }
     }
 
