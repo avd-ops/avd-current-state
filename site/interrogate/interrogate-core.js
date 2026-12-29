@@ -463,7 +463,7 @@
           if (key === null) return;
           const nfc = key.normalize('NFC');
           const lower = nfc.toLowerCase();
-          if (RESERVED_JSON_KEYS.has(lower) || /^PS/.test(key)) {
+          if (RESERVED_JSON_KEYS.has(lower) || lower.startsWith('ps')) {
             throw new BoundedJsonError(`Rejected disallowed JSON key "${key}"`);
           }
           if (top.seenNfc.has(nfc)) {

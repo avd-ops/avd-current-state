@@ -1644,3 +1644,135 @@ test('PR #230 follow-up regressions: meter-key unit/semantics, Stage 3 UX-gate e
     /does not match Step 0 preflight cloud/
   );
 });
+
+test('PR #547 engine parity regressions: EXACT_DOLLAR_KEYS, case-folded ps*, ANF hourly x730, nz_leaked, partial commitment uplift, AHUB fail-closed, v1/v2 storage, and residual disclosures', async () => {
+  const catBytes = readBytes('site/interrogate/pricing-catalog.snapshot.json');
+  const catalog = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: SNAPSHOT_WARN_DAYS,
+    nowUtc: CATALOG_PRICED_AT_UTC,
+    strictLf: true
+  });
+  const central = wp.getRegionData(catalog, 'commercial', 'centralus');
+
+  // 1. EXACT_DOLLAR_KEYS includes breakEvenUtilizationPct and forStandingAllocatedInfo
+  for (const key of ['breakEvenUtilizationPct', 'forStandingAllocatedInfo']) {
+    const probe = { schema: 'avd-workload-plan/v1', exportable: false, customOverridesApplied: true, [key]: 42.5 };
+    assert.equal(wp.hasExactOverrideDollars(probe), true, `hasExactOverrideDollars must flag ${key}`);
+    const stripped = wp.stripOverrideDollars(probe);
+    assert.equal(Object.prototype.hasOwnProperty.call(stripped, key), false, `stripOverrideDollars must strip ${key}`);
+  }
+
+  // 2. Case-folded ps* reserved key rejection in parseBoundedJson
+  for (const badKey of ['psComputerName', 'pScustom', 'PSVersionTable']) {
+    assert.throws(
+      () => ig.parseBoundedJson(JSON.stringify({ [badKey]: 'x' })),
+      (err) => err.name === 'BoundedJsonError',
+      `parseBoundedJson must reject ${badKey}`
+    );
+  }
+
+  // 3. ANF hourly x 730 ($604.00/mo for 4 TiB centralus ANF Standard) + Layer C floor delta dedup
+  const anfTier = wp.selectStorageTier(0, 0, 0, central.profileStorage, { preferFederalAnfFloor: true });
+  const anfEval = anfTier.evaluatedTiers.find((t) => t.tier === 'anf:standard');
+  assert.equal(anfEval.monthlyCostUsd, 604.0);
+  assert.equal(anfEval.hoursPerMonthBasis, 730);
+  const for0 = wp.computeForStandingLandingZone('ent_full_q4_e5_anf', central, { allocatedAnfGiB: 0 });
+  const for1024 = wp.computeForStandingLandingZone('ent_full_q4_e5_anf', central, { allocatedAnfGiB: 1024 });
+  const for4096 = wp.computeForStandingLandingZone('ent_full_q4_e5_anf', central, { allocatedAnfGiB: 4096 });
+  assert.equal(for0.components.anfPoolFloor, 604.0);
+  assert.equal(for1024.components.anfPoolFloor, 453.0);
+  assert.equal(for4096.components.anfPoolFloor, 0.0);
+
+  // 4. nz_leaked ($95.00/mo, sentinelIncluded: false, publicIpStatic, fixedMiscBase: 1.70), no hardcoded Defender fallback, NAT publicIpStatic
+  const nzLeaked = wp.computeForStandingLandingZone('nz_leaked', central);
+  assert.equal(nzLeaked.status, 'priced');
+  assert.equal(nzLeaked.monthlyUsd, 95.0);
+  assert.equal(nzLeaked.sentinelIncluded, false);
+  assert.equal(nzLeaked.fixedMiscMonthlyUsd, 1.7);
+  assert.equal(nzLeaked.components.fixedMiscBase, 1.7);
+  assert.ok(nzLeaked.components.publicIpStatic > 0);
+  const regionMissingMdatp = JSON.parse(JSON.stringify(central));
+  delete regionMissingMdatp.networkAndStanding.defenderForServersP2MdatpHourly;
+  const entMissingDef = wp.computeForStandingLandingZone('ent_std_q4_e5', regionMissingMdatp);
+  assert.equal(entMissingDef.status, 'unavailable');
+  assert.ok(entMissingDef.missingMeters.includes('defenderForServersP2MdatpHourly'));
+  const entNat = wp.computeForStandingLandingZone('ent_std_q3_floor', central, { defaultRouting: 'nat' });
+  assert.equal(entNat.status, 'priced');
+  assert.ok(entNat.components.publicIpStatic > 0);
+
+  // 5. Non-AHUB partialMinActiveCommitment Windows OS uplift + rate-inversion guard
+  const synthVm = {
+    ahbHourly: { value: 0.1, billingUnit: 'perHour', priceSemantics: 'hourly' },
+    windowsPaygHourly: { value: 0.15, billingUnit: 'perHour', priceSemantics: 'hourly' },
+    sp1yHourly: { value: 0.06, billingUnit: 'perHour', priceSemantics: 'hourly' },
+    sp3yHourly: { value: 0.04, billingUnit: 'perHour', priceSemantics: 'hourly' },
+    ri1yTotal: { value: 438.0, billingUnit: 'perTermUpfront', priceSemantics: 'upfront-total' },
+    ri3yTotal: { value: 876.0, billingUnit: 'perTermUpfront', priceSemantics: 'upfront-total' }
+  };
+  const nonAhub = wp.computeFiveModels(synthVm, 2, 1000, { ahubEligibleAttested: false, minActiveHosts: 1 });
+  // floorHours=730, floorActiveHours=730, delta=0.05 -> partialBase=730*0.06+730*0.05=80.30; burst=270*0.15=40.50 -> 120.80
+  assert.equal(nonAhub.models.sp1y.partialMinActiveCommitmentMonthlyUsd, 120.8);
+  const invertedVm = {
+    ...synthVm,
+    windowsPaygHourly: { value: 0.08, billingUnit: 'perHour', priceSemantics: 'hourly' }
+  };
+  const inverted = wp.computeFiveModels(invertedVm, 2, 1000, { ahubEligibleAttested: false, minActiveHosts: 1 });
+  assert.equal(inverted.models.sp1y.status, 'unavailable');
+  assert.equal(inverted.models.sp1y.reason, 'rate-inversion');
+
+  // 6. extractInterrogationRateSnapshot fail-closed default vs explicit ahubEligibleAttested: true
+  const defaultSnap = wp.extractInterrogationRateSnapshot(catalog);
+  assert.equal(defaultSnap.vmRateMeterName, 'windowsPaygHourly');
+  assert.equal(defaultSnap.d8adsV5HourlyUsd, null);
+  assert.equal(defaultSnap.d4adsV5ProxyHourlyUsd, null);
+  const ahubSnap = wp.extractInterrogationRateSnapshot(catalog, null, { ahubEligibleAttested: true });
+  assert.equal(ahubSnap.vmRateMeterName, 'ahbHourly');
+  assert.equal(ahubSnap.d8adsV5HourlyUsd, 0.466);
+  assert.equal(ahubSnap.d4adsV5ProxyHourlyUsd, 0.233);
+
+  // 7. stormArrivalFactor, Files v1 multi-share floor, Files v2 peak billing / smbMetadataCaching / sharding
+  assert.throws(() => wp.sizeProfileStorage({ userCount: 10, peakConcurrentUsers: 10, profileP95GiB: 10, steadyIopsP95: 4, stormIopsP95: 100, stormArrivalFactor: 0 }), RangeError);
+  const arr = wp.sizeProfileStorage({ userCount: 10, peakConcurrentUsers: 10, profileP95GiB: 10, steadyIopsP95: 4, stormIopsP95: 100, stormArrivalFactor: 0.5 });
+  assert.equal(arr.peakStormIops, 500);
+  const fakePs = {
+    filesPremiumV1Lrs: { minGiB: 100, maxPoolGiB: 102400, packIops: 80000, maxShareIops: 100000, gibMonthUsd: { value: 0.16 } },
+    filesProvisionedV2SsdLrs: {
+      minGiB: 32, maxPoolGiB: 102400, freeIopsBase: 3000, freeIopsPerGiB: 0, freeThroughputBaseMibps: 100, freeThroughputPerGiBMibps: 0,
+      gibHourUsd: { value: 0.0001 }, iopsHourUsd: { value: 0.00001 }, throughputMibpsHourUsd: { value: 0.0001 }
+    }
+  };
+  const v1Multi = wp.selectStorageTier(50, 160000, 1000, fakePs);
+  const v1Eval = v1Multi.evaluatedTiers.find((t) => t.tier === 'filesPremiumV1');
+  assert.equal(v1Eval.sharesRequired, 2);
+  assert.equal(v1Eval.billableGiB, 200);
+  const v2NoCache = wp.selectStorageTier(100, 20000, 500, fakePs, { smbMetadataCaching: false, allowSharding: false });
+  assert.equal(v2NoCache.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Ssd').status, 'iops-ceiling-exceeded');
+  const v2NoCacheShard = wp.selectStorageTier(100, 20000, 500, fakePs, { smbMetadataCaching: false, allowSharding: true });
+  const ssdShard = v2NoCacheShard.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Ssd');
+  assert.equal(ssdShard.feasible, true);
+  assert.equal(ssdShard.sharesRequired, 2);
+  assert.equal(ssdShard.maxIops, 24000);
+  const v2Cached = wp.selectStorageTier(100, 20000, 500, fakePs, { smbMetadataCaching: true, allowSharding: false });
+  const ssdCached = v2Cached.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Ssd');
+  assert.equal(ssdCached.feasible, true);
+  assert.equal(ssdCached.maxIops, 35000);
+  // Peak IOPS billing (20000 - 3000 = 17000 billable IOPS, NOT monthlyAvgIops 500):
+  // cap: 100*0.0001*730=7.30; iops: 17000*0.00001*730=124.10; tp prior=max(60, 20000*16/1024)=312.5 -> billable 212.5*0.0001*730=15.5125 -> total 146.91
+  assert.equal(ssdCached.monthlyCostUsd, 146.91);
+
+  // 8. sessionHostConfigEnabled multi-session AVD candidates emit partial-quote-required + dynamic excluded/unknown meters
+  const wpFixtures = JSON.parse(read('tests/portal/fixtures/workload-conformance-transcripts.json'));
+  const shcIntake = JSON.parse(JSON.stringify(wpFixtures.cases[0].intake));
+  shcIntake.cohorts = [{ ...shcIntake.cohorts[0], sessionHostConfigEnabled: true }];
+  const shcPlan = wp.buildWorkloadPlan(shcIntake, catalog, { exportMode: 'public-redacted', saltBytes: wpFixtures.cases[0].saltHex });
+  const pooledCand = shcPlan.cohorts[0].candidates.find((c) => c.target === 'avd-pooled');
+  assert.equal(pooledCand.status, 'partial-quote-required');
+  assert.equal(pooledCand.statusReason, 'automated-host-pool-unmodeled-residual-meters');
+  assert.ok(shcPlan.tcoDisclosure.excludedMeters.includes('backup:not-modeled'));
+  assert.ok(shcPlan.tcoDisclosure.excludedMeters.includes('automatedHostPool:helperVm'));
+  assert.ok(shcPlan.tcoDisclosure.excludedMeters.includes('automatedHostPool:managedHsm'));
+  assert.ok(shcPlan.tcoDisclosure.excludedMeters.includes('automatedHostPool:keepOneOrphanHosts'));
+  assert.ok(shcPlan.tcoDisclosure.unknownMeters.length > 0);
+});
