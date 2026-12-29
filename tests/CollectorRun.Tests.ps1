@@ -441,3 +441,216 @@ Describe 'collector: RG-scoped Arc RBAC helper (standing: guarded) offline matri
     $arcRbacRows[0].errorCode | Should -Be 'RBAC_READ_FORBIDDEN'
   }
 }
+
+Describe 'collector: least-privilege Get-AvdRegionalCapacityStatus (capacity-toolkit pattern)' {
+  BeforeAll {
+    $script:root = Split-Path -Parent $PSScriptRoot
+    $script:pwsh = (Get-Process -Id $PID).Path
+    Import-Module (Join-Path $script:root 'lib/AvdRebuild.psm1') -Force
+    $script:capSubId = '11111111-2222-4333-8444-555555555555'
+    $script:capHpId = "/subscriptions/$($script:capSubId)/resourceGroups/rg-avd/providers/Microsoft.DesktopVirtualization/hostPools/hp-cap"
+    $script:capVmId = "/subscriptions/$($script:capSubId)/resourceGroups/rg-avd/providers/Microsoft.Compute/virtualMachines/avdhost-cap-0"
+  }
+
+  It 'evaluates available, constrained (>= 0.85 * limit), and quota-exceeded (strictly > limit) boundaries' {
+    $mkInvoker = {
+      param([int]$Used, [int]$Limit, [string]$RestrictionType = '')
+      return {
+        param($path)
+        if ($path -like '*Microsoft.Compute/skus*') {
+          $rest = if ($RestrictionType) { @(@{ type = $RestrictionType; values = @('eastus2'); reasonCode = 'NotAvailableForSubscription' }) } else { @() }
+          return @{
+            StatusCode = 200
+            Content    = (@{
+              value = @(@{
+                resourceType = 'virtualMachines'
+                name         = 'Standard_D8as_v6'
+                family       = 'standardDASv6Family'
+                locations    = @('eastus2')
+                restrictions = $rest
+              })
+            } | ConvertTo-Json -Depth 8)
+          }
+        }
+        if ($path -like '*locations/eastus2/usages*') {
+          return @{
+            StatusCode = 200
+            Content    = (@{
+              value = @(@{
+                name         = @{ value = 'standardDASv6Family'; localizedValue = 'Standard DASv6 Family vCPUs' }
+                currentValue = $Used
+                limit        = $Limit
+                unit         = 'Count'
+              })
+            } | ConvertTo-Json -Depth 8)
+          }
+        }
+        return @{ StatusCode = 404; Content = '' }
+      }.GetNewClosure()
+    }
+
+    # 80 + 0 < 85 -> available
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RequestedVcpu 0 -RestInvoker (& $mkInvoker 80 100 '') | Should -Be 'available'
+
+    # 80 + 5 = 85 == 0.85 * 100 -> constrained
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RequestedVcpu 5 -RestInvoker (& $mkInvoker 80 100 '') | Should -Be 'constrained'
+
+    # 80 + 20 = 100 == limit (not strictly >) -> constrained
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RequestedVcpu 20 -RestInvoker (& $mkInvoker 80 100 '') | Should -Be 'constrained'
+
+    # 80 + 21 = 101 > 100 -> quota-exceeded
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RequestedVcpu 21 -RestInvoker (& $mkInvoker 80 100 '') | Should -Be 'quota-exceeded'
+
+    # limit == 0 with currentValue == 0 and RequestedVcpu == 0 -> quota-exceeded (zero regional quota)
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RequestedVcpu 0 -RestInvoker (& $mkInvoker 0 0 '') | Should -Be 'quota-exceeded'
+
+    # Location restriction on SKU -> quota-exceeded
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RequestedVcpu 0 -RestInvoker (& $mkInvoker 10 100 'Location') | Should -Be 'quota-exceeded'
+  }
+
+  It 'fails closed to unknown on 401/403/404/429/500, empty value[], missing SKU, missing family usage, and missing/throwing RestInvoker' {
+    # Missing RestInvoker
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') | Should -Be 'unknown'
+
+    # Throwing RestInvoker
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RestInvoker { param($p) $null = $p; throw 'network failure' } | Should -Be 'unknown'
+
+    # HTTP 401, 403, 404, 429, 500
+    foreach ($code in @(401, 403, 404, 429, 500)) {
+      $status = Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+        -SleepAction { param($s) $null = $s } -MaxRetries 1 -RestInvoker { param($p) $null = $p; @{ StatusCode = $code; Content = '' } }.GetNewClosure()
+      $status | Should -Be 'unknown' -Because "HTTP $code must fail closed to unknown"
+    }
+
+    # Empty {"value":[]} on skus or usages
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RestInvoker { param($p) $null = $p; @{ StatusCode = 200; Content = '{"value":[]}' } } | Should -Be 'unknown'
+
+    # Missing SKU in skus response
+    $missingSkuInv = {
+      param($p)
+      if ($p -like '*Microsoft.Compute/skus*') {
+        return @{ StatusCode = 200; Content = '{"value":[{"resourceType":"virtualMachines","name":"Standard_Other","family":"otherFam","locations":["eastus2"]}]}' }
+      }
+      return @{ StatusCode = 200; Content = '{"value":[{"name":{"value":"standardDASv6Family"},"currentValue":1,"limit":100}]}' }
+    }
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RestInvoker $missingSkuInv | Should -Be 'unknown'
+
+    # Missing family usage in usages response
+    $missingUsageInv = {
+      param($p)
+      if ($p -like '*Microsoft.Compute/skus*') {
+        return @{ StatusCode = 200; Content = '{"value":[{"resourceType":"virtualMachines","name":"Standard_D8as_v6","family":"standardDASv6Family","locations":["eastus2"]}]}' }
+      }
+      return @{ StatusCode = 200; Content = '{"value":[{"name":{"value":"unrelatedFamily"},"currentValue":1,"limit":100}]}' }
+    }
+    Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'eastus2' -VmSizes @('Standard_D8as_v6') `
+      -RestInvoker $missingUsageInv | Should -Be 'unknown'
+  }
+
+  It 'supports usgov nextLink pagination and never leaks subscription GUIDs, VM names, or ARM IDs in detail or compute-capacity.json' {
+    $seen = [System.Collections.Generic.List[string]]::new()
+    $govInv = {
+      param($p)
+      $seen.Add($p)
+      if ($p -like '*Microsoft.Compute/skus*' -and $p -notlike '*page=2*') {
+        return @{
+          StatusCode = 200
+          Content    = (@{
+            value             = @(@{ resourceType = 'virtualMachines'; name = 'Standard_D2as_v5'; family = 'standardDASv5Family'; locations = @('usgovvirginia') })
+            '@odata.nextLink' = "https://management.usgovcloudapi.net/subscriptions/$($script:capSubId)/providers/Microsoft.Compute/skus?page=2"
+          } | ConvertTo-Json -Depth 6)
+        }
+      }
+      if ($p -like '*page=2*') {
+        return @{
+          StatusCode = 200
+          Content    = '{"value":[{"resourceType":"virtualMachines","name":"Standard_D4ads_v5","family":"standardDADSv5Family","locations":["usgovvirginia"]}]}'
+        }
+      }
+      return @{
+        StatusCode = 200
+        Content    = '{"value":[{"name":{"value":"standardDADSv5Family"},"currentValue":10,"limit":100}]}'
+      }
+    }
+    $detail = Get-AvdRegionalCapacityStatus -SubscriptionId $script:capSubId -Region 'usgovvirginia' -VmSizes @('Standard_D4ads_v5') `
+      -Cloud 'usgov' -RestInvoker $govInv -AsDetail
+    $detail.regionalCapacityStatus | Should -Be 'available'
+    $detailJson = $detail | ConvertTo-Json -Depth 4
+    $detailJson | Should -Not -Match ([regex]::Escape($script:capSubId))
+    $detailJson | Should -Not -Match '/subscriptions/'
+    $seen.Count | Should -Be 3
+
+    # End-to-end collector run writes sanitized compute-capacity.json with zero GUIDs/VM names/ARM IDs
+    $out = Join-Path $TestDrive 'run-compute-cap'
+    $routesFile = Join-Path $TestDrive 'cap-routes.json'
+    New-Item -ItemType Directory -Path $out -Force | Out-Null
+    @(
+      @{
+        match   = "where type =~ 'microsoft\.desktopvirtualization/hostpools'"
+        status  = 200
+        content = @{ data = @(@{ id = $script:capHpId; name = 'hp-cap'; location = 'eastus2'; properties = @{ hostPoolType = 'Pooled'; loadBalancerType = 'BreadthFirst'; maxSessionLimit = 8 } }) }
+      },
+      @{
+        match   = "where type =~ 'microsoft\.desktopvirtualization/hostpools/sessionhosts'"
+        status  = 200
+        content = @{ data = @(@{ id = "$($script:capHpId)/sessionHosts/avdhost-cap-0"; properties = @{ resourceId = $script:capVmId; status = 'Available' } }) }
+      },
+      @{
+        match   = "where type =~ 'microsoft\.compute/virtualmachines'"
+        status  = 200
+        content = @{ data = @(@{ id = $script:capVmId; name = 'avdhost-cap-0'; location = 'eastus2'; properties = @{ hardwareProfile = @{ vmSize = 'Standard_D4ads_v5' } } }) }
+      },
+      @{
+        match   = '/providers/Microsoft\.Compute/skus'
+        status  = 200
+        content = @{ value = @(@{ resourceType = 'virtualMachines'; name = 'Standard_D4ads_v5'; family = 'standardDADSv5Family'; locations = @('eastus2'); restrictions = @() }) }
+      },
+      @{
+        match   = '/providers/Microsoft\.Compute/locations/eastus2/usages'
+        status  = 200
+        content = @{ value = @(@{ name = @{ value = 'standardDADSv5Family' }; currentValue = 90; limit = 100 }) }
+      }
+    ) | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $routesFile -Encoding UTF8
+
+    $saved = @{
+      PSModulePath         = $env:PSModulePath
+      FAKEAZ_SUBSCRIPTIONS = $env:FAKEAZ_SUBSCRIPTIONS
+      FAKEAZ_ROUTES        = $env:FAKEAZ_ROUTES
+    }
+    try {
+      $fakes = Join-Path $script:root 'tests/fakes'
+      $env:PSModulePath = $fakes
+      $env:FAKEAZ_SUBSCRIPTIONS = '1'
+      $env:FAKEAZ_ROUTES = $routesFile
+      $collector = Join-Path $script:root 'avd_current_state_collector.ps1'
+      $command = "`$env:PSModulePath = '$fakes'; & '$collector' -Planes @('azure') -OutputPath '$out'; exit `$LASTEXITCODE"
+      $log = & $script:pwsh -NoProfile -NonInteractive -Command $command 2>&1
+      $code = $LASTEXITCODE
+    } finally {
+      $env:PSModulePath = $saved.PSModulePath
+      $env:FAKEAZ_SUBSCRIPTIONS = $saved.FAKEAZ_SUBSCRIPTIONS
+      $env:FAKEAZ_ROUTES = $saved.FAKEAZ_ROUTES
+    }
+
+    $code | Should -Be 0 -Because ($log | Out-String)
+    $capFile = Get-ChildItem -Path $out -Recurse -Filter 'compute-capacity.json' | Select-Object -First 1
+    $capFile | Should -Not -BeNullOrEmpty
+    $capText = Get-Content -LiteralPath $capFile.FullName -Raw
+    $capText | Should -Not -Match ([regex]::Escape($script:capSubId))
+    $capText | Should -Not -Match '00000000-0000-0000-0000-000000000001'
+    $capText | Should -Not -Match 'avdhost-cap-0|hp-cap|/subscriptions/'
+    $capRows = @($capText | ConvertFrom-Json)
+    $capRows.Count | Should -Be 1
+    $capRows[0].region | Should -Be 'eastus2'
+    $capRows[0].regionalCapacityStatus | Should -Be 'constrained'
+  }
+}

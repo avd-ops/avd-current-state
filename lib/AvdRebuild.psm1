@@ -1510,6 +1510,223 @@ function Get-AvdSiemRuntimeTelemetry {
     )
 }
 
+function Get-AvdRegionalCapacityStatus {
+    <#
+    .SYNOPSIS
+        Least-privilege read-only probe for regional Compute SKU availability and vCPU quota
+        headroom (microsoft/capacity-toolkit pattern).
+
+    .DESCRIPTION
+        Queries Microsoft.Compute/skus/read and Microsoft.Compute/locations/usages/read via an
+        injectable -RestInvoker and evaluates SKU location restrictions and family vCPU quota:
+        - currentValue + RequestedVcpu > limit   -> 'quota-exceeded'
+        - currentValue + RequestedVcpu >= 0.85 * limit -> 'constrained'
+        - otherwise                               -> 'available'
+
+        Fails closed to 'unknown' on missing/failed -RestInvoker, HTTP 401/403/404/429/5xx,
+        empty responses, truncated pagination, missing SKU, or missing family usage.
+        Never emits subscription GUIDs, VM names, or ARM resource IDs.
+
+    .PARAMETER SubscriptionId
+        Azure subscription GUID used solely to construct the read-only ARM request paths.
+
+    .PARAMETER Region
+        Target Azure region name (for example 'eastus2' or 'usgovvirginia').
+
+    .PARAMETER VmSizes
+        One or more Azure VM SKU names (for example 'Standard_D4ads_v5') to evaluate.
+
+    .PARAMETER RequestedVcpu
+        Optional additional vCPU demand to test against remaining family quota. Defaults to 0.
+
+    .PARAMETER Cloud
+        Target Azure cloud ('commercial' or 'usgov'). Defaults to 'commercial'.
+
+    .PARAMETER RestInvoker
+        Injectable scriptblock taking a relative ARM path and returning @{ StatusCode; Content; Headers? }.
+        When omitted ($null), fails closed to 'unknown'.
+
+    .PARAMETER MaxRetries
+        Maximum bounded retries on HTTP 429/503 responses. Defaults to 3.
+
+    .PARAMETER MaxRetryDelaySeconds
+        Maximum per-retry backoff delay in seconds. Defaults to 30.
+
+    .PARAMETER SleepAction
+        Optional injectable sleep callback for deterministic offline retry tests.
+
+    .PARAMETER AsDetail
+        When set, returns a sanitized detail object { region, vmSizes, regionalCapacityStatus }
+        instead of a plain status string. Never contains subscription GUIDs, VM names, or ARM IDs.
+
+    .PARAMETER Log
+        Optional logging callback taking ($Message, $Level).
+
+    .EXAMPLE
+        Get-AvdRegionalCapacityStatus -SubscriptionId $subId -Region 'eastus2' -VmSizes @('Standard_D4ads_v5') -RestInvoker $invoker
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$SubscriptionId,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Region,
+        [string[]]$VmSizes = @(),
+        [int]$RequestedVcpu = 0,
+        [ValidateSet('commercial', 'usgov')] [string]$Cloud = 'commercial',
+        [scriptblock]$RestInvoker = $null,
+        [int]$MaxRetries = 3,
+        [int]$MaxRetryDelaySeconds = 30,
+        [scriptblock]$SleepAction = $null,
+        [switch]$AsDetail,
+        [scriptblock]$Log = { param($Message, $Level) $null = $Message, $Level }
+    )
+
+    $cleanVmSizes = @(
+        $VmSizes |
+            Where-Object { -not [string]::IsNullOrWhiteSpace("$_") } |
+            ForEach-Object { "$_".Trim() } |
+            Sort-Object -Unique
+    )
+    $regionNorm = if ([string]::IsNullOrWhiteSpace($Region)) { '' } else { ($Region.Trim().ToLowerInvariant() -replace '\s+', '') }
+    $subTrim = if ([string]::IsNullOrWhiteSpace($SubscriptionId)) { '' } else { $SubscriptionId.Trim() }
+    $returnDetail = [bool]$AsDetail
+
+    $formatResult = {
+        param([string]$StatusValue)
+        if ($returnDetail) {
+            return [pscustomobject][ordered]@{
+                region                 = $(if ($regionNorm) { $regionNorm } else { 'unknown' })
+                vmSizes                = @($cleanVmSizes)
+                regionalCapacityStatus = $StatusValue
+            }
+        }
+        return $StatusValue
+    }
+
+    if ($null -eq $RestInvoker) {
+        return (& $formatResult 'unknown')
+    }
+    if ([string]::IsNullOrWhiteSpace($subTrim) -or $subTrim -match '[\r\n/?#]') {
+        return (& $formatResult 'unknown')
+    }
+    if ([string]::IsNullOrWhiteSpace($regionNorm) -or $regionNorm -notmatch '^[a-z0-9]{2,40}$') {
+        return (& $formatResult 'unknown')
+    }
+    if ($cleanVmSizes.Count -eq 0 -or $RequestedVcpu -lt 0) {
+        return (& $formatResult 'unknown')
+    }
+
+    $armHost = 'management.azure.com'
+    try {
+        $envObj = Resolve-AvdCloudEnvironment -Cloud $Cloud
+        $ep = "$(Get-RebuildValue $envObj 'armEndpoint' 'https://management.azure.com')"
+        $parsedHost = ($ep -replace '^https?://', '').TrimEnd('/')
+        if (-not [string]::IsNullOrWhiteSpace($parsedHost)) {
+            $armHost = $parsedHost
+        }
+    } catch {
+        $armHost = 'management.azure.com'
+    }
+
+    $skusPath = "/subscriptions/$subTrim/providers/Microsoft.Compute/skus?api-version=2021-07-01&`$filter=location eq '$regionNorm'"
+    $usagesPath = "/subscriptions/$subTrim/providers/Microsoft.Compute/locations/$regionNorm/usages?api-version=2024-03-01"
+
+    $skusRes = Invoke-RebuildRestRead -Path $skusPath -Invoker $RestInvoker -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction -AllowedNextLinkHosts @($armHost)
+    if ($null -eq $skusRes -or $skusRes.Status -ne 'ok' -or -not $skusRes.Complete -or @($skusRes.Items).Count -eq 0) {
+        & $Log "  Compute SKUs probe unavailable for region '$regionNorm'; failing closed to unknown." 'WARN'
+        return (& $formatResult 'unknown')
+    }
+
+    $usagesRes = Invoke-RebuildRestRead -Path $usagesPath -Invoker $RestInvoker -MaxRetries $MaxRetries -MaxRetryDelaySeconds $MaxRetryDelaySeconds -SleepAction $SleepAction -AllowedNextLinkHosts @($armHost)
+    if ($null -eq $usagesRes -or $usagesRes.Status -ne 'ok' -or -not $usagesRes.Complete -or @($usagesRes.Items).Count -eq 0) {
+        & $Log "  Compute usages probe unavailable for region '$regionNorm'; failing closed to unknown." 'WARN'
+        return (& $formatResult 'unknown')
+    }
+
+    $skuByName = @{}
+    foreach ($item in @($skusRes.Items | Where-Object { $null -ne $_ })) {
+        $resType = "$(Get-RebuildValue $item 'resourceType' '')".Trim()
+        if ($resType -and $resType -ine 'virtualMachines') { continue }
+        $skuLocs = @(Get-RebuildValue $item 'locations' @() | ForEach-Object { "$_".Trim().ToLowerInvariant() } | Where-Object { $_ })
+        if ($skuLocs.Count -gt 0 -and $skuLocs -notcontains $regionNorm) { continue }
+        $skuKey = "$(Get-RebuildValue $item 'name' '')".Trim().ToLowerInvariant()
+        if ($skuKey) { $skuByName[$skuKey] = $item }
+    }
+
+    $usageByFamily = @{}
+    foreach ($u in @($usagesRes.Items | Where-Object { $null -ne $_ })) {
+        $rawName = Get-RebuildValue $u 'name'
+        $famKey = if ($rawName -is [string]) {
+            $rawName.Trim().ToLowerInvariant()
+        } else {
+            "$(Get-RebuildValue $u 'name.value' '')".Trim().ToLowerInvariant()
+        }
+        if ($famKey) { $usageByFamily[$famKey] = $u }
+    }
+
+    $rankMap = @{
+        'available'      = 0
+        'constrained'    = 1
+        'quota-exceeded' = 2
+        'unknown'        = 3
+    }
+    $rankToStatus = @('available', 'constrained', 'quota-exceeded', 'unknown')
+    $worstRank = 0
+
+    foreach ($skuName in $cleanVmSizes) {
+        $skuKey = $skuName.ToLowerInvariant()
+        if (-not $skuByName.ContainsKey($skuKey)) {
+            $worstRank = [math]::Max($worstRank, $rankMap['unknown'])
+            continue
+        }
+        $skuObj = $skuByName[$skuKey]
+        $locationRestricted = $false
+        foreach ($r in @(Get-RebuildValue $skuObj 'restrictions' @())) {
+            if ($null -eq $r) { continue }
+            $rType = "$(Get-RebuildValue $r 'type' '')".Trim()
+            if ($rType -ine 'Location') { continue }
+            $rValues = @(Get-RebuildValue $r 'values' @() | ForEach-Object { "$_".Trim().ToLowerInvariant() } | Where-Object { $_ })
+            $rLocs = @(Get-RebuildValue $r 'restrictionInfo.locations' @() | ForEach-Object { "$_".Trim().ToLowerInvariant() } | Where-Object { $_ })
+            if (($rValues.Count -eq 0 -and $rLocs.Count -eq 0) -or ($rValues -contains $regionNorm) -or ($rLocs -contains $regionNorm)) {
+                $locationRestricted = $true
+                break
+            }
+        }
+        if ($locationRestricted) {
+            $worstRank = [math]::Max($worstRank, $rankMap['quota-exceeded'])
+            continue
+        }
+
+        $famName = "$(Get-RebuildValue $skuObj 'family' '')".Trim().ToLowerInvariant()
+        if (-not $famName -or -not $usageByFamily.ContainsKey($famName)) {
+            $worstRank = [math]::Max($worstRank, $rankMap['unknown'])
+            continue
+        }
+        $usageObj = $usageByFamily[$famName]
+        $rawCurrent = Get-RebuildValue $usageObj 'currentValue'
+        $rawLimit = Get-RebuildValue $usageObj 'limit'
+        $curVal = 0.0
+        $limVal = 0.0
+        $okCur = ($null -ne $rawCurrent -and [double]::TryParse("$rawCurrent", [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$curVal))
+        $okLim = ($null -ne $rawLimit -and [double]::TryParse("$rawLimit", [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$limVal))
+        if (-not $okCur -or -not $okLim -or [double]::IsNaN($curVal) -or [double]::IsInfinity($curVal) -or [double]::IsNaN($limVal) -or [double]::IsInfinity($limVal) -or $curVal -lt 0 -or $limVal -lt 0) {
+            $worstRank = [math]::Max($worstRank, $rankMap['unknown'])
+            continue
+        }
+
+        $projected = $curVal + [double]$RequestedVcpu
+        $skuStatus = if ($limVal -le 0 -or $projected -gt $limVal) {
+            'quota-exceeded'
+        } elseif (($projected / $limVal) -ge 0.85) {
+            'constrained'
+        } else {
+            'available'
+        }
+        $worstRank = [math]::Max($worstRank, $rankMap[$skuStatus])
+    }
+
+    return (& $formatResult $rankToStatus[$worstRank])
+}
+
 function ConvertTo-SafeLongPath {
     <#
     .SYNOPSIS
@@ -1539,4 +1756,4 @@ function ConvertTo-SafeLongPath {
 Export-ModuleMember -Function Get-RebuildValue, Get-RebuildScope, Get-RebuildFileName, Get-RebuildQuery, Get-RebuildRestPath,
     ConvertTo-RebuildSafeObject, Get-RebuildSecretFinding, Get-RebuildRetryDelaySeconds, Invoke-RebuildGraphQuery, Invoke-RebuildRestRead, Get-RebuildEvidence, Get-RebuildDataset,
     Resolve-AvdPlanes, Test-AvdReadOnlyToken, Assert-AvdReadOnlyMgContext, Resolve-AvdCloudEnvironment, Resolve-AvdScopeUri, Get-AvdStateEntra, Get-AvdStateIntune, Get-AvdStateM365, Get-AvdStatePowerPlatform,
-    New-AvdRebuildBlueprint, Get-AvdSiemRuntimeTelemetry, ConvertTo-SafeLongPath
+    New-AvdRebuildBlueprint, Get-AvdSiemRuntimeTelemetry, Get-AvdRegionalCapacityStatus, ConvertTo-SafeLongPath

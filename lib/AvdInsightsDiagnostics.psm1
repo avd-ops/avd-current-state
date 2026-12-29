@@ -93,7 +93,8 @@ function Get-AvdInsightsDiagnosticQuerySet {
         [string]$HostPoolResourceId = '',
         [string]$UserName = '',
         [string]$CorrelationId = '',
-        [switch]$IncludePerf
+        [switch]$IncludePerf,
+        [ValidateRange(0, 500000)] [int]$MaxRows = 0
     )
 
     $poolClause = ''
@@ -224,10 +225,77 @@ union isfuzzy=false
 "@
     }
 
+    if ($MaxRows -gt 0) {
+        $q1 = "$q1`n| take $MaxRows"
+        $q2 = "$q2`n| take $MaxRows"
+        $q3 = "$q3`n| take $MaxRows"
+    }
+
     return [ordered]@{
         TimeToConnectAndCoverage = $q1
         AttributionAndClustering = $q2
         IngestionCostAudit       = $q3
+    }
+}
+
+function Get-AvdInsightsUsageQuerySet {
+    <#
+    .SYNOPSIS
+        Returns bounded, parameterized read-only Analytics-plan KQL queries for Export-AvdInsightsUsage.ps1.
+    #>
+    param(
+        [ValidateRange(7, 90)] [int]$LookbackDays = 21,
+        [ValidateRange(100, 500000)] [int]$MaxRows = 50000,
+        [string]$HostPoolResourceId = ''
+    )
+
+    $poolClause = ''
+    if (-not [string]::IsNullOrWhiteSpace($HostPoolResourceId)) {
+        $poolExpr = ConvertTo-AvdKqlBase64Filter -Column '_ResourceId' -Value $HostPoolResourceId -Operator 'EqualsInsensitive'
+        $poolClause = "`n| where $poolExpr"
+    }
+
+    $d = "$($LookbackDays)d"
+    return [ordered]@{
+        WVDConnections = @"
+WVDConnections
+| where TimeGenerated >= ago($d)$poolClause
+| project TimeGenerated, CorrelationId, State, SessionHostName, UserName, TransportType, UdpUse, TimeToConnectMs, _ResourceId
+| take $MaxRows
+"@
+        WVDConnectionNetworkData = @"
+WVDConnectionNetworkData
+| where TimeGenerated >= ago($d)
+| project TimeGenerated, CorrelationId, EstRoundTripTimeInMs, EstAvailableBandwidthKBps
+| take $MaxRows
+"@
+        WVDCheckpoints = @"
+WVDCheckpoints
+| where TimeGenerated >= ago($d)
+| where Name in ('ShellReady', 'RdpShellAppExecuted')
+| project TimeGenerated, CorrelationId, Name
+| take $MaxRows
+"@
+        Perf = @"
+Perf
+| where TimeGenerated >= ago($d)
+| where ObjectName in ('Processor Information', 'Processor', 'Memory', 'LogicalDisk', 'PhysicalDisk', 'User Input Delay per Session', 'User Input Delay per Process')
+| project TimeGenerated, Computer, ObjectName, CounterName, InstanceName, CounterValue
+| take $MaxRows
+"@
+        WVDAgentHealthStatus = @"
+WVDAgentHealthStatus
+| where TimeGenerated >= ago($d)$poolClause
+| project TimeGenerated, SessionHostName, Status, ActiveSessions, _ResourceId
+| take $MaxRows
+"@
+        _LogOperation = @"
+_LogOperation
+| where TimeGenerated >= ago($d)
+| where Category =~ 'Ingestion' and (Detail contains 'OverQuota' or Operation == 'Data collection stopped')
+| summarize QuotaEventCount = count()
+| take $MaxRows
+"@
     }
 }
 
@@ -747,4 +815,4 @@ function Resolve-AvdInsightsAttribution {
     }
 }
 
-Export-ModuleMember -Function Test-AvdKqlFilterValue, ConvertTo-AvdKqlBase64Filter, Get-AvdInsightsDiagnosticQuerySet, Test-AvdInsightsPerfQuotaHeadroom, Resolve-AvdInsightsAttribution
+Export-ModuleMember -Function Test-AvdKqlFilterValue, ConvertTo-AvdKqlBase64Filter, Get-AvdInsightsDiagnosticQuerySet, Get-AvdInsightsUsageQuerySet, Test-AvdInsightsPerfQuotaHeadroom, Resolve-AvdInsightsAttribution

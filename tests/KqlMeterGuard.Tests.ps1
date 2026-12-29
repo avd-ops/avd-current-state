@@ -85,6 +85,24 @@ Describe 'Metered KQL guard (Basic/Auxiliary table protection)' {
     }
   }
 
+  It 'keeps Get-AvdInsightsUsageQuerySet queries strictly on approved Analytics-plan tables with bounded ago() and take caps' {
+    $poolId = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-avd/providers/Microsoft.DesktopVirtualization/hostPools/hp-01'
+    $qSet = Get-AvdInsightsUsageQuerySet -LookbackDays 21 -MaxRows 2500 -HostPoolResourceId $poolId
+    $qSet.Keys.Count | Should -Be 6
+    foreach ($key in $qSet.Keys) {
+      $key | Should -BeIn $script:allowedTables
+      $q = "$($qSet[$key])"
+      (Find-MeteredKqlViolation -Query $q) | Should -BeNullOrEmpty -Because $key
+      $q | Should -Match 'ago\(21d\)'
+      $q | Should -Match '\|\s*take\s+2500\b'
+      $q | Should -Not -Match 'declare\s+query_parameters'
+      $q | Should -Not -Match '\$batch'
+    }
+    $qSet['WVDConnections'] | Should -Match "base64_decode_tostring\('"
+    $qSet['WVDConnections'] | Should -Not -Match 'hp-01'
+    { Get-AvdInsightsUsageQuerySet -LookbackDays 21 -MaxRows 2500 -HostPoolResourceId "' | union *" } | Should -Throw
+  }
+
   It 'catches planted Basic/Auxiliary tables and wildcard queries in self-test' {
     (Find-MeteredKqlViolation -Query 'ContainerLogV2 | where TimeGenerated > ago(1h)') | Should -Contain "banned metered table 'ContainerLogV2'"
     (Find-MeteredKqlViolation -Query 'StorageFileLogs | summarize count()') | Should -Contain "banned metered table 'StorageFileLogs'"

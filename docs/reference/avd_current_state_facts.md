@@ -17,6 +17,10 @@ The collector and validator packages hold tenant data: subscription and object I
 | `-Assess` | switch | no |  | Also run the avd-assess method pinned in assess/ over the snapshot and write avd-assessment-<timestamp>.json (contract C21) beside it: one outcome per check (pass, warn, gap, unknown), the pillar scores with their coverage, and each design decision's readiness. It holds only pseudonyms, fact IDs and outcomes. Nothing is fetched; the method's copy must match its hash in assess/PINS.json. |
 | `-IntakePath` | string | no |  | With -Assess, the estate's intake.json (contract C19, written by the assessment portal's Discover stage). It must be for the same estate as the snapshot. Without it, the decisions that need intake answers report needs-intake. |
 | `-StatusReport` | switch | no |  | Also write avd-status-<timestamp>.md and avd-status-<timestamp>.html beside the snapshot: a redacted estate status dashboard in the avd-ops look built from the C11 snapshot (and the C21 assessment report when -Assess is set). |
+| `-EmergencyAccessIds` | string[] | no | `@()` | Optional Entra user or group object IDs representing emergency-access (break-glass) accounts. Registered for redaction and never emitted in the snapshot. |
+| `-EstateIndexRoot` | string | no |  | Optional path to a redacted C36 Estate RAG index directory. Writes a separate avd-narrative-<timestamp>.json sidecar beside the C11/C21 outputs. |
+| `-CafBindingPath` | string[] | no | `@()` | Optional paths to 1 or 2 local C37 CAF binding files (avd-caf-binding/v1, org and/or stamp) for presence-only governance tag compliance counts. |
+| `-SchemaPath` | string | no |  | Optional path to the C11 current-state-facts.schema.json file used to gate optional schema-dependent fields (`policy.builtInDefinitions`, `hostPools/*/sizing`, and `hostPools/*/regionalCapacityStatus`). Defaults to `contracts/current-state-facts.schema.json`; suppressed automatically when the schema does not declare those fields. |
 
 ## Examples
 

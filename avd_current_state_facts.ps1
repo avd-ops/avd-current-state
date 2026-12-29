@@ -85,9 +85,10 @@
 
 .PARAMETER SchemaPath
     Optional path to the C11 current-state-facts.schema.json file used to gate optional
-    built-in Azure Policy definition-name output (policy.builtInDefinitions). Defaults to the
-    vendored contracts/current-state-facts.schema.json; suppressed automatically when the schema
-    does not declare that field (such as pinned v5.8.0).
+    schema-dependent fields (policy.builtInDefinitions, hostPools/*/sizing, and
+    hostPools/*/regionalCapacityStatus). Defaults to the vendored
+    contracts/current-state-facts.schema.json; suppressed automatically when the schema does not
+    declare those fields (such as pinned v5.8.0 or v5.9.0).
 
 .EXAMPLE
     .\avd_current_state_facts.ps1 -PackagePath .\avd-current-state-20261015T091500, .\avd-validation-20261016T100000.zip -KeyPath ..\avd-brain\.brain\facts.key -NewKey
@@ -479,6 +480,49 @@ function Add-KnownNamesFrom {
 
 # region Facts
 
+function Test-AvdFactsSchemaProperty {
+    <#
+    .SYNOPSIS
+        Returns $true when the C11 JSON schema at -SchemaPath (defaulting to the vendored
+        contracts/current-state-facts.schema.json) declares the given property path.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$SchemaPath = '',
+        [Parameter(Mandatory)][string[]]$PropertyPath
+    )
+
+    $resolvedPath = if (-not [string]::IsNullOrWhiteSpace($SchemaPath)) {
+        $SchemaPath
+    } elseif ($PSScriptRoot) {
+        Join-Path $PSScriptRoot 'contracts/current-state-facts.schema.json'
+    } else {
+        'contracts/current-state-facts.schema.json'
+    }
+    if ([string]::IsNullOrWhiteSpace($resolvedPath) -or -not (Test-Path -LiteralPath $resolvedPath -PathType Leaf)) {
+        return $false
+    }
+    try {
+        $schemaText = [System.IO.File]::ReadAllText($resolvedPath)
+        if ([string]::IsNullOrWhiteSpace($schemaText)) { return $false }
+        $node = $schemaText | ConvertFrom-Json
+        foreach ($seg in $PropertyPath) {
+            if ($null -eq $node) { return $false }
+            if ($node -is [System.Collections.IDictionary]) {
+                if (-not $node.Contains($seg) -or $null -eq $node[$seg]) { return $false }
+                $node = $node[$seg]
+            } else {
+                $p = $node.PSObject.Properties[$seg]
+                if ($null -eq $p -or $null -eq $p.Value) { return $false }
+                $node = $p.Value
+            }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Get-AvdBuiltInPolicyDefinitionNames {
     <#
     .SYNOPSIS
@@ -611,6 +655,8 @@ function Get-SubscriptionFact {
     # settings, the storage identity source and Defender plans. An older package has none of them,
     # and those facts are left out (a check then reads them as unknown).
     $rebuild = Join-Path $Directory 'rebuild'
+    $emitHpSizing = Test-AvdFactsSchemaProperty -SchemaPath $SchemaPath -PropertyPath @('properties', 'subscriptions', 'items', 'properties', 'hostPools', 'items', 'properties', 'sizing')
+    $emitHpCapacity = Test-AvdFactsSchemaProperty -SchemaPath $SchemaPath -PropertyPath @('properties', 'subscriptions', 'items', 'properties', 'hostPools', 'items', 'properties', 'regionalCapacityStatus')
     $rbById = @{}
     foreach ($type in @('microsoft.compute-virtualmachines', 'microsoft.storage-storageaccounts', 'microsoft.keyvault-vaults', 'microsoft.desktopvirtualization-hostpools')) {
         foreach ($row in @(Read-JsonFile -Path (Join-Path $rebuild "resources/$type.json"))) {
@@ -620,6 +666,22 @@ function Get-SubscriptionFact {
             }
             $rid = "$(Get-Prop $row 'id' '')".ToLowerInvariant()
             if ($rid) { $rbById[$rid] = $row }
+        }
+    }
+    $diskById = @{}
+    if ($emitHpSizing) {
+        foreach ($dk in @(Read-JsonFile -Path (Join-Path $rebuild 'resources/microsoft.compute-disks.json'))) {
+            Add-KnownName (Get-Prop $dk 'name')
+            Add-KnownName (Get-Prop $dk 'id')
+            $dkId = "$(Get-Prop $dk 'id' '')".ToLowerInvariant()
+            if ($dkId) { $diskById[$dkId] = $dk }
+        }
+    }
+    $capRows = @()
+    if ($emitHpCapacity) {
+        $capFile = Join-Path $rebuild 'rest/compute-capacity.json'
+        if (Test-Path -LiteralPath $capFile) {
+            $capRows = @(Read-JsonFile -Path $capFile | Where-Object { $null -ne $_ })
         }
     }
     $extRows = @(Read-JsonFile -Path (Join-Path $rebuild 'resources/microsoft.compute-virtualmachines-extensions.json'))
@@ -1342,6 +1404,150 @@ function Get-SubscriptionFact {
                 $img.hosts = $images[$_]
                 $img
             })
+
+        if ($emitHpSizing) {
+            $sizingVmSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+            $osDiskSkuCounts = @{}
+            $osDiskGiBCounts = @{}
+            $deallocatedCount = 0
+
+            foreach ($h in $hosts) {
+                $vmId = "$(Get-Prop $h 'ResourceId' '')".ToLowerInvariant()
+                $vmRow = if ($vmId -and $vmById.ContainsKey($vmId)) { $vmById[$vmId] } else { $null }
+                $rbVmRow = if ($vmId -and $rbById.ContainsKey($vmId)) { $rbById[$vmId] } else { $null }
+
+                $szCandidate = "$(Get-PathValue $rbVmRow 'properties.hardwareProfile.vmSize' (Get-Prop $vmRow 'VMSize' ''))".Trim()
+                if ($szCandidate -cmatch '^Standard_[A-Za-z0-9_]{1,40}$') {
+                    [void]$sizingVmSet.Add($szCandidate)
+                }
+
+                $psDisplay = "$(Get-Prop $vmRow 'PowerState' (Get-PathValue $rbVmRow 'properties.extended.instanceView.powerState.displayStatus' ''))"
+                $psCode = "$(Get-PathValue $rbVmRow 'properties.extended.instanceView.powerState.code' '')"
+                if ($psDisplay -match '(?i)\bdeallocated\b' -or $psCode -match '(?i)\bdeallocated\b') {
+                    $deallocatedCount++
+                }
+
+                $diffOpt = "$(Get-PathValue $rbVmRow 'properties.storageProfile.osDisk.diffDiskSettings.option' '')".Trim()
+                $diskSkuCandidate = ''
+                if ($diffOpt -and $diffOpt -ine 'None') {
+                    $diskSkuCandidate = 'Ephemeral'
+                } else {
+                    $diskSkuCandidate = "$(Get-PathValue $rbVmRow 'properties.storageProfile.osDisk.managedDisk.storageAccountType' '')".Trim()
+                    if (-not $diskSkuCandidate) {
+                        $osDiskId = "$(Get-PathValue $rbVmRow 'properties.storageProfile.osDisk.managedDisk.id' '')".Trim().ToLowerInvariant()
+                        if ($osDiskId -and $diskById.ContainsKey($osDiskId)) {
+                            $diskSkuCandidate = "$(Get-PathValue $diskById[$osDiskId] 'sku.name' '')".Trim()
+                        }
+                    }
+                    if (-not $diskSkuCandidate -and $null -ne $vmRow) {
+                        $diskSkuCandidate = "$(Get-Prop $vmRow 'OsDiskSku' (Get-Prop $vmRow 'OsDiskType' ''))".Trim()
+                    }
+                }
+                if ($diskSkuCandidate -cmatch '^[A-Za-z0-9_]{2,40}$') {
+                    if ($osDiskSkuCounts.ContainsKey($diskSkuCandidate)) { $osDiskSkuCounts[$diskSkuCandidate]++ }
+                    else { $osDiskSkuCounts[$diskSkuCandidate] = 1 }
+                }
+
+                $rawDiskGiB = Get-PathValue $rbVmRow 'properties.storageProfile.osDisk.diskSizeGB'
+                if ($null -eq $rawDiskGiB -or "$rawDiskGiB" -eq '') {
+                    $rawDiskGiB = Get-Prop $vmRow 'OsDiskSize'
+                }
+                if ($null -eq $rawDiskGiB -or "$rawDiskGiB" -eq '') {
+                    $osDiskId = "$(Get-PathValue $rbVmRow 'properties.storageProfile.osDisk.managedDisk.id' '')".Trim().ToLowerInvariant()
+                    if ($osDiskId -and $diskById.ContainsKey($osDiskId)) {
+                        $rawDiskGiB = Get-PathValue $diskById[$osDiskId] 'properties.diskSizeGB'
+                    }
+                }
+                $parsedGiB = 0
+                if ($null -ne $rawDiskGiB -and [int]::TryParse("$rawDiskGiB", [ref]$parsedGiB) -and $parsedGiB -ge 1) {
+                    if ($osDiskGiBCounts.ContainsKey($parsedGiB)) { $osDiskGiBCounts[$parsedGiB]++ }
+                    else { $osDiskGiBCounts[$parsedGiB] = 1 }
+                }
+            }
+
+            $sizingVmSize = if ($sizingVmSet.Count -eq 1) { @($sizingVmSet)[0] } else { $null }
+            $dominantOsDiskSku = $null
+            if ($osDiskSkuCounts.Count -gt 0) {
+                $dominantOsDiskSku = @($osDiskSkuCounts.Keys | Sort-Object -Property @(
+                        @{ Expression = { -$osDiskSkuCounts[$_] } },
+                        @{ Expression = { $_ } }
+                    ))[0]
+            }
+            $dominantOsDiskGiB = $null
+            if ($osDiskGiBCounts.Count -gt 0) {
+                $dominantOsDiskGiB = [int]@($osDiskGiBCounts.Keys | Sort-Object -Property @(
+                        @{ Expression = { -$osDiskGiBCounts[$_] } },
+                        @{ Expression = { -$_ } }
+                    ))[0]
+            }
+
+            $hpRowSizing = $hpRowByName[$pool]
+            $hpArmIdSizing = "$(Get-Prop $hpRowSizing 'Id' '')".ToLowerInvariant()
+            $hpRbSizing = if ($hpArmIdSizing -and $rbById.ContainsKey($hpArmIdSizing)) { $rbById[$hpArmIdSizing] } else { $null }
+            $mgmtType = "$(Get-PathValue $hpRbSizing 'properties.managementType' (Get-Prop $hpRowSizing 'ManagementType' ''))".Trim()
+            $shConfigObj = Get-PathValue $hpRbSizing 'properties.sessionHostConfiguration'
+            $shConfigFlag = Get-Prop $hpRowSizing 'SessionHostConfigEnabled' (Get-PathValue $hpRbSizing 'properties.sessionHostConfigEnabled')
+            $shConfigEnabled = ($mgmtType -ieq 'Automated' -or $null -ne $shConfigObj -or (Test-True $shConfigFlag))
+
+            $entry.sizing = [ordered]@{
+                vmSize                   = $sizingVmSize
+                osDiskSku                = $dominantOsDiskSku
+                osDiskGiB                = $dominantOsDiskGiB
+                maxSessionLimit          = $entry.maxSessionLimit
+                currentHostCount         = [int]$hosts.Count
+                deallocatedHostCount     = [int]$deallocatedCount
+                sessionHostConfigEnabled = [bool]$shConfigEnabled
+            }
+        }
+
+        if ($emitHpCapacity) {
+            $capRankMap = @{
+                'available'      = 0
+                'constrained'    = 1
+                'quota-exceeded' = 2
+                'unknown'        = 3
+            }
+            $capRankToStatus = @('available', 'constrained', 'quota-exceeded', 'unknown')
+            $poolKnownSkus = @($entry.vmSizes.Keys | Where-Object { $_ -ne 'unknown' })
+            $matchedStatuses = New-Object System.Collections.Generic.List[string]
+            $regionOnlyStatuses = New-Object System.Collections.Generic.List[string]
+
+            foreach ($cr in $capRows) {
+                $crRegion = "$(Get-Prop $cr 'region' '')".Trim().ToLowerInvariant()
+                if (-not $crRegion -or $crRegion -ne "$($entry.region)".ToLowerInvariant()) { continue }
+                $crStatus = "$(Get-Prop $cr 'regionalCapacityStatus' '')".Trim().ToLowerInvariant()
+                if (-not $capRankMap.ContainsKey($crStatus)) { continue }
+
+                $crSizes = @()
+                $rawSizes = Get-Prop $cr 'vmSizes'
+                if ($null -ne $rawSizes) {
+                    $crSizes += @($rawSizes | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") } | ForEach-Object { "$_".Trim() })
+                }
+                $rawSingle = "$(Get-Prop $cr 'vmSize' '')".Trim()
+                if ($rawSingle) { $crSizes += $rawSingle }
+
+                if ($crSizes.Count -eq 0) {
+                    [void]$regionOnlyStatuses.Add($crStatus)
+                } elseif ($poolKnownSkus.Count -gt 0) {
+                    $intersects = $false
+                    foreach ($ks in $poolKnownSkus) {
+                        if (@($crSizes | Where-Object { $_ -ieq $ks }).Count -gt 0) { $intersects = $true; break }
+                    }
+                    if ($intersects) { [void]$matchedStatuses.Add($crStatus) }
+                }
+            }
+
+            $selectedStatuses = @(if ($matchedStatuses.Count -gt 0) { @($matchedStatuses) } else { @($regionOnlyStatuses) })
+            if ($selectedStatuses.Count -eq 0) {
+                $entry.regionalCapacityStatus = 'unknown'
+            } else {
+                $worstCapRank = 0
+                foreach ($st in $selectedStatuses) {
+                    $worstCapRank = [math]::Max($worstCapRank, $capRankMap[$st])
+                }
+                $entry.regionalCapacityStatus = $capRankToStatus[$worstCapRank]
+            }
+        }
     }
 
     # Storage accounts, with whether a private endpoint targets them
