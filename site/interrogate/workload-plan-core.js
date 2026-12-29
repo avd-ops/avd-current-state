@@ -38,6 +38,7 @@
   const FILES_V1_PACK_IOPS = 80000;
 
   const FILES_V2_MIN_GIB = 32;
+  const FILES_V2_SSD_UNCACHED_META_IOPS = 12000;
   const FILES_V2_SSD_MAX_IOPS = 35000;
   const FILES_V2_HDD_MAX_IOPS = 50000;
   const FILES_V2_HDD_MAX_THROUGHPUT_MIBPS = 5120;
@@ -191,7 +192,9 @@
     'floorDeltaUsd',
     'effectiveHourlyUsd',
     'commitmentHourlyUsd',
-    'partialMinActiveCommitmentMonthlyUsd'
+    'partialMinActiveCommitmentMonthlyUsd',
+    'breakEvenUtilizationPct',
+    'forStandingAllocatedInfo'
   ]);
   const OVERRIDE_DOLLAR_PROSE_RE = /\$\s*\d/;
   const OVERRIDE_DOLLAR_AMOUNT_RE = /\$\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[A-Za-z]+)*/g;
@@ -975,7 +978,7 @@
     return data && typeof data === 'object' ? data : null;
   }
 
-  function extractInterrogationRateSnapshot(catalog, regionKey = null) {
+  function extractInterrogationRateSnapshot(catalog, regionKey = null, { ahubEligibleAttested = false } = {}) {
     const defaults = (catalog && typeof catalog.interrogationDefaults === 'object' && catalog.interrogationDefaults)
       ? catalog.interrogationDefaults
       : {};
@@ -988,11 +991,12 @@
     const vms = regionData.vms || {};
     const osDisks = regionData.osDisksMonthly || {};
     const profileStorage = regionData.profileStorage || {};
+    const vmMeterKey = ahubEligibleAttested ? 'ahbHourly' : 'windowsPaygHourly';
 
-    const vmHourly = (sku) => {
+    const vmMeter = (sku, meterKey) => {
       const spec = vms && typeof vms === 'object' ? vms[sku] : null;
-      if (!spec || typeof spec !== 'object' || !Object.prototype.hasOwnProperty.call(spec, 'windowsPaygHourly')) return null;
-      return resolveMeter(spec.windowsPaygHourly)[0];
+      if (!spec || typeof spec !== 'object' || !Object.prototype.hasOwnProperty.call(spec, meterKey)) return null;
+      return resolveMeter(spec[meterKey])[0];
     };
     const diskMonthly = (sku) => {
       if (!osDisks || typeof osDisks !== 'object' || !Object.prototype.hasOwnProperty.call(osDisks, sku)) return null;
@@ -1005,13 +1009,20 @@
     };
 
     const snapshot = { ...defaults };
-    const d8Hr = vmHourly('Standard_D8ads_v5');
-    const d4Hr = vmHourly('Standard_D4ads_v5');
+    const d8Hr = vmMeter('Standard_D8ads_v5', vmMeterKey);
+    const d4Hr = vmMeter('Standard_D4ads_v5', vmMeterKey);
     const p10Mo = diskMonthly('P10_LRS');
     const filesV1 = filesV1Monthly();
 
-    snapshot.d8adsV5HourlyUsd = d8Hr !== null ? d8Hr : snapshot.d8adsV5HourlyUsd;
-    snapshot.d4adsV5ProxyHourlyUsd = d4Hr !== null ? d4Hr : snapshot.d4adsV5ProxyHourlyUsd;
+    snapshot.vmRateMeterName = vmMeterKey;
+    snapshot.d8adsV5HourlyUsd = d8Hr;
+    snapshot.d4adsV5ProxyHourlyUsd = d4Hr !== null
+      ? d4Hr
+      : (
+        ahubEligibleAttested && d8Hr !== null && resolvedKey === defaults.catalogRegionKey
+          ? (defaults.d4adsV5ProxyHourlyUsd !== undefined ? defaults.d4adsV5ProxyHourlyUsd : null)
+          : null
+      );
     snapshot.p10OsDiskMonthlyUsd = p10Mo !== null ? p10Mo : snapshot.p10OsDiskMonthlyUsd;
     snapshot.premiumFilesV1PerGibMonthlyUsd = filesV1 !== null ? filesV1 : snapshot.premiumFilesV1PerGibMonthlyUsd;
 
@@ -1217,15 +1228,19 @@
     profileP95GiB,
     steadyIopsP95,
     stormIopsP95,
-    shareCapGiB = FILES_V1_MAX_POOL_GIB
+    shareCapGiB = FILES_V1_MAX_POOL_GIB,
+    stormArrivalFactor = 1.0
   }) {
     if (userCount < 0 || peakConcurrentUsers < 0) throw new RangeError('userCount and peakConcurrentUsers must be >= 0');
     if (profileP95GiB < 0 || steadyIopsP95 < 0 || stormIopsP95 < 0) throw new RangeError('profileP95GiB, steadyIopsP95, and stormIopsP95 must be >= 0');
     if (shareCapGiB <= 0) throw new RangeError('shareCapGiB must be > 0');
+    if (typeof stormArrivalFactor !== 'number' || !Number.isFinite(stormArrivalFactor) || !(stormArrivalFactor > 0.0 && stormArrivalFactor <= 1.0)) {
+      throw new RangeError('stormArrivalFactor must be in (0, 1]');
+    }
 
     const requiredGiB = Math.ceil(userCount * profileP95GiB * PROFILE_PACKING_FACTOR);
     const shareCount = requiredGiB > 0 ? Math.ceil(requiredGiB / shareCapGiB) : 0;
-    const peakStormIops = Math.ceil(peakConcurrentUsers * stormIopsP95);
+    const peakStormIops = Math.ceil(peakConcurrentUsers * stormIopsP95 * stormArrivalFactor);
     const monthlyAvgIops = peakConcurrentUsers * (0.75 * steadyIopsP95 + 0.25 * stormIopsP95);
 
     return {
@@ -1253,10 +1268,11 @@
     const packIops = Math.trunc(Number(tierData.packIops !== undefined ? tierData.packIops : FILES_V1_PACK_IOPS));
     const maxPoolGiB = Math.trunc(Number(tierData.maxPoolGiB !== undefined ? tierData.maxPoolGiB : FILES_V1_MAX_POOL_GIB));
 
-    const billableGiB = Math.max(requiredGiB, minGiB);
-    const sharesByCap = billableGiB > 0 ? Math.ceil(billableGiB / maxPoolGiB) : 1;
+    const baseGiB = Math.max(requiredGiB, minGiB);
+    const sharesByCap = requiredGiB > 0 ? Math.ceil(baseGiB / maxPoolGiB) : 1;
     const sharesByIops = peakStormIops > 0 ? Math.ceil(peakStormIops / packIops) : 1;
     const sharesRequired = Math.max(1, sharesByCap, sharesByIops);
+    const billableGiB = Math.max(requiredGiB, sharesRequired * minGiB);
     const floorGiB = Math.max(0, billableGiB - requiredGiB);
 
     const monthlyCost = roundUsd(decMul(billableGiB, gibRate));
@@ -1281,7 +1297,7 @@
     peakStormIops,
     monthlyAvgIops,
     tierData,
-    { maxShareIops, maxThroughputMibps, throughputMibps, hoursPerMonth }
+    { maxShareIops, maxThroughputMibps, throughputMibps, hoursPerMonth, allowSharding = true, smbMetadataCaching = null }
   ) {
     if (!tierData || typeof tierData !== 'object') {
       return { tier: tierName, feasible: false, status: 'unavailable', monthlyCostUsd: null };
@@ -1293,36 +1309,50 @@
       return { tier: tierName, feasible: false, status: e1 || e2 || e3 || 'unavailable', monthlyCostUsd: null };
     }
     const minGiB = Math.trunc(Number(tierData.minGiB !== undefined ? tierData.minGiB : FILES_V2_MIN_GIB));
-    if (peakStormIops > maxShareIops) {
-      return {
-        tier: tierName,
-        feasible: false,
-        status: 'iops-ceiling-exceeded',
-        reason: `peak_storm_iops (${peakStormIops}) > ceiling (${maxShareIops})`,
-        maxIops: maxShareIops,
-        monthlyCostUsd: null
-      };
-    }
-    if (maxThroughputMibps !== null && throughputMibps !== null && throughputMibps !== undefined && throughputMibps > maxThroughputMibps) {
-      return {
-        tier: tierName,
-        feasible: false,
-        status: 'throughput-ceiling-exceeded',
-        reason: `throughput_mibps (${throughputMibps}) > ceiling (${maxThroughputMibps})`,
-        maxIops: maxShareIops,
-        monthlyCostUsd: null
-      };
+    const maxPoolGiB = Math.trunc(Number(tierData.maxPoolGiB !== undefined ? tierData.maxPoolGiB : FILES_V1_MAX_POOL_GIB));
+    const throughputPriorApplied = throughputMibps === null || throughputMibps === undefined;
+    const reqTp = throughputPriorApplied
+      ? roundUsd(Math.max(60.0, (peakStormIops * 16.0) / 1024.0))
+      : Number(throughputMibps);
+
+    let sharesRequired;
+    if (!allowSharding) {
+      if (peakStormIops > maxShareIops) {
+        return {
+          tier: tierName,
+          feasible: false,
+          status: 'iops-ceiling-exceeded',
+          reason: `peak_storm_iops (${peakStormIops}) > ceiling (${maxShareIops})`,
+          maxIops: maxShareIops,
+          monthlyCostUsd: null
+        };
+      }
+      if (maxThroughputMibps !== null && reqTp > maxThroughputMibps) {
+        return {
+          tier: tierName,
+          feasible: false,
+          status: 'throughput-ceiling-exceeded',
+          reason: `throughput_mibps (${reqTp}) > ceiling (${maxThroughputMibps})`,
+          maxIops: maxShareIops,
+          monthlyCostUsd: null
+        };
+      }
+      sharesRequired = 1;
+    } else {
+      const sharesByCap = requiredGiB > 0 ? Math.ceil(Math.max(requiredGiB, minGiB) / maxPoolGiB) : 1;
+      const sharesByIops = peakStormIops > 0 ? Math.ceil(peakStormIops / maxShareIops) : 1;
+      const sharesByTp = (maxThroughputMibps !== null && reqTp > 0) ? Math.ceil(reqTp / maxThroughputMibps) : 1;
+      sharesRequired = Math.max(1, sharesByCap, sharesByIops, sharesByTp);
     }
 
-    const billableGiB = Math.max(requiredGiB, minGiB);
+    const billableGiB = Math.max(requiredGiB, sharesRequired * minGiB);
     const floorGiB = Math.max(0, billableGiB - requiredGiB);
     const hrs = parseDecimal(hoursPerMonth);
 
-    const freeIops = Number(tierData.freeIopsBase || 0) + Number(tierData.freeIopsPerGiB || 0) * billableGiB;
-    const billableIops = Math.max(0.0, monthlyAvgIops - freeIops);
+    const freeIops = sharesRequired * Number(tierData.freeIopsBase || 0) + Number(tierData.freeIopsPerGiB || 0) * billableGiB;
+    const billableIops = Math.max(0.0, Number(peakStormIops) - freeIops);
 
-    const reqTp = Number(throughputMibps || 0.0);
-    const freeTp = Number(tierData.freeThroughputBaseMibps || 0) + Number(tierData.freeThroughputPerGiBMibps || 0) * billableGiB;
+    const freeTp = sharesRequired * Number(tierData.freeThroughputBaseMibps || 0) + Number(tierData.freeThroughputPerGiBMibps || 0) * billableGiB;
     const billableTp = Math.max(0.0, reqTp - freeTp);
 
     const capUsd = decMul(decMul(billableGiB, gibHr), hrs);
@@ -1330,6 +1360,7 @@
     const tpUsd = decMul(decMul(billableTp, tpHr), hrs);
     const floorDelta = roundUsd(decMul(decMul(floorGiB, gibHr), hrs));
 
+    void smbMetadataCaching;
     return {
       tier: tierName,
       feasible: true,
@@ -1337,27 +1368,37 @@
       billableGiB,
       minGiB,
       floorDeltaUsd: floorDelta,
-      maxIops: maxShareIops,
-      sharesRequired: 1,
+      maxIops: sharesRequired * maxShareIops,
+      sharesRequired,
       hoursPerMonthBasis: hoursPerMonth,
       monthlyCostUsd: roundUsd(decAdd(decAdd(capUsd, iopsUsd), tpUsd))
     };
   }
 
-  function evalAnf(requiredGiB, anfData, { anfTier = 'standard', preferFederalAnfFloor = false } = {}) {
+  function isHourlyMeter(meterObj) {
+    return Boolean(
+      meterObj && typeof meterObj === 'object'
+      && (meterObj.priceSemantics === 'hourly' || meterObj.billingUnit === 'perHour')
+    );
+  }
+
+  function evalAnf(requiredGiB, anfData, { anfTier = 'standard', preferFederalAnfFloor = false, hoursPerMonth = HOURS_PER_MONTH } = {}) {
     if (!anfData || typeof anfData !== 'object' || !Object.prototype.hasOwnProperty.call(anfData, anfTier)) {
       return { tier: `anf:${anfTier}`, feasible: false, status: 'unavailable', monthlyCostUsd: null };
     }
-    const [gibRate, err] = resolveMeter(anfData[anfTier]);
+    const meterObj = anfData[anfTier];
+    const [gibRate, err] = resolveMeter(meterObj);
     if (gibRate === null) {
       return { tier: `anf:${anfTier}`, feasible: false, status: err || 'unavailable', monthlyCostUsd: null };
     }
+    const hourly = isHourlyMeter(meterObj);
+    const monthlyGibRate = hourly ? decMul(gibRate, hoursPerMonth) : parseDecimal(gibRate);
     const learnMinTib = Math.trunc(Number(anfData.learnMinPoolTiB !== undefined ? anfData.learnMinPoolTiB : ANF_LEARN_MIN_POOL_TIB));
     const fedMinTib = Math.trunc(Number(anfData.federalAvdTemplateFloorTiB !== undefined ? anfData.federalAvdTemplateFloorTiB : ANF_FEDERAL_AVD_TEMPLATE_FLOOR_TIB));
     const minGiB = (preferFederalAnfFloor ? fedMinTib : learnMinTib) * GIB_PER_TIB;
     const billableGiB = Math.max(requiredGiB, minGiB);
     const floorGiB = Math.max(0, billableGiB - requiredGiB);
-    return {
+    const outAnf = {
       tier: `anf:${anfTier}`,
       feasible: true,
       status: 'priced',
@@ -1365,11 +1406,15 @@
       minGiB,
       learnMinPoolTiB: learnMinTib,
       federalAvdTemplateFloorTiB: fedMinTib,
-      floorDeltaUsd: roundUsd(decMul(floorGiB, gibRate)),
+      floorDeltaUsd: roundUsd(decMul(floorGiB, monthlyGibRate)),
       maxIops: null,
       sharesRequired: 1,
-      monthlyCostUsd: roundUsd(decMul(billableGiB, gibRate))
+      monthlyCostUsd: roundUsd(decMul(billableGiB, monthlyGibRate))
     };
+    if (hourly) {
+      outAnf.hoursPerMonthBasis = hoursPerMonth;
+    }
+    return outAnf;
   }
 
   function selectStorageTier(
@@ -1381,11 +1426,14 @@
       throughputMibps = null,
       redundancy = 'LRS',
       preferFederalAnfFloor = false,
-      hoursPerMonth = HOURS_PER_MONTH
+      hoursPerMonth = HOURS_PER_MONTH,
+      smbMetadataCaching = false,
+      allowSharding = true
     } = {}
   ) {
     const suffix = String(redundancy || 'LRS').toUpperCase() === 'ZRS' ? 'Zrs' : 'Lrs';
     const ps = regionProfileStorage || {};
+    const ssdIopsCeiling = smbMetadataCaching ? FILES_V2_SSD_MAX_IOPS : FILES_V2_SSD_UNCACHED_META_IOPS;
     const candidates = [
       evalFilesV1(requiredGiB, peakStormIops, ps[`filesPremiumV1${suffix}`]),
       evalFilesV2(
@@ -1394,7 +1442,14 @@
         peakStormIops,
         monthlyAvgIops,
         ps[`filesProvisionedV2Ssd${suffix}`],
-        { maxShareIops: FILES_V2_SSD_MAX_IOPS, maxThroughputMibps: null, throughputMibps, hoursPerMonth }
+        {
+          maxShareIops: ssdIopsCeiling,
+          maxThroughputMibps: null,
+          throughputMibps,
+          hoursPerMonth,
+          allowSharding,
+          smbMetadataCaching
+        }
       ),
       evalFilesV2(
         'filesProvisionedV2Hdd',
@@ -1402,9 +1457,15 @@
         peakStormIops,
         monthlyAvgIops,
         ps[`filesProvisionedV2Hdd${suffix}`],
-        { maxShareIops: FILES_V2_HDD_MAX_IOPS, maxThroughputMibps: FILES_V2_HDD_MAX_THROUGHPUT_MIBPS, throughputMibps, hoursPerMonth }
+        {
+          maxShareIops: FILES_V2_HDD_MAX_IOPS,
+          maxThroughputMibps: FILES_V2_HDD_MAX_THROUGHPUT_MIBPS,
+          throughputMibps,
+          hoursPerMonth,
+          allowSharding
+        }
       ),
-      evalAnf(requiredGiB, ps.anf, { anfTier: 'standard', preferFederalAnfFloor })
+      evalAnf(requiredGiB, ps.anf, { anfTier: 'standard', preferFederalAnfFloor, hoursPerMonth })
     ];
 
     const feasible = candidates.filter((c) => c.feasible && c.monthlyCostUsd !== null && c.monthlyCostUsd !== undefined);
@@ -1853,6 +1914,14 @@
           annualUsd: null
         };
       }
+      if (!ahubEligibleAttested && windowsDelta.c < 0n) {
+        return {
+          status: 'unavailable',
+          reason: 'rate-inversion',
+          monthlyUsd: null,
+          annualUsd: null
+        };
+      }
 
       const commitmentHourly = riYears !== null ? riHourlyFromTotal(rawVal, riYears) : rawVal;
       const commDec = parseDecimal(commitmentHourly);
@@ -1869,8 +1938,15 @@
         riTrap = dutyCyclePct < breakEvenPct;
       }
 
-      const partialBase = decMul(decMul(minActiveHosts, hoursPerMonth), commDec);
-      const burstHours = Math.max(0.0, activeHostHours - (minActiveHosts * hoursPerMonth));
+      const floorHours = decMul(minActiveHosts, hoursPerMonth);
+      const activeHoursDec = parseDecimal(activeHostHours);
+      const floorActiveHours = decSub(activeHoursDec, floorHours).c < 0n ? activeHoursDec : floorHours;
+      const partialWindowsDelta = ahubEligibleAttested
+        ? parseDecimal(0)
+        : decMul(windowsDelta, floorActiveHours);
+      const partialBase = decAdd(decMul(floorHours, commDec), partialWindowsDelta);
+      const diffBurst = decSub(activeHoursDec, floorHours);
+      const burstHours = diffBurst.c > 0n ? diffBurst : parseDecimal(0);
       const partialBurst = decMul(burstHours, activePaygHourly);
       const partialMonthly = roundUsd(decAdd(partialBase, partialBurst));
 
@@ -1921,6 +1997,7 @@
       isReusedWorkspace = false,
       defaultRouting = 'default',
       anfFloorGiB = 4 * GIB_PER_TIB,
+      allocatedAnfGiB = 0,
       hoursPerMonth = HOURS_PER_MONTH_ANNUALIZED
     } = {}
   ) {
@@ -1966,22 +2043,29 @@
     if (preset === 'nz_leaked') {
       const peHr = resolveStandingMeter(ns, 'privateEndpointHourly', missing);
       const natHr = resolveStandingMeter(ns, 'natGatewayHourly', missing);
+      const pipHr = resolveStandingMeter(ns, 'publicIpStaticHourly', missing);
       const laGb = resolveStandingMeter(ns, 'logAnalyticsIngestionPerGb', missing);
-      const sentGb = resolveStandingMeter(ns, 'sentinelIngestionPerGb', missing);
       if (missing.length) {
         return { ...baseOut, status: 'unavailable', monthlyUsd: null, components: {}, missingMeters: missing };
       }
       const peCost = decMul(decMul(4, hrs), peHr);
       const natCost = decMul(hrs, natHr);
+      const pipCost = decMul(hrs, pipHr);
       const billableGb = Math.max(0, 15 - laGrant);
-      const logCost = decMul(billableGb, decAdd(laGb, sentGb));
+      const logCost = decMul(billableGb, laGb);
+      const fixedMisc = parseDecimal('1.70');
       components.privateEndpoints = roundUsd(peCost);
       components.natGateway = roundUsd(natCost);
-      components.logAnalyticsAndSentinel = roundUsd(logCost);
+      components.publicIpStatic = roundUsd(pipCost);
+      components.logAnalytics = roundUsd(logCost);
+      components.fixedMiscBase = roundUsd(fixedMisc);
+      const totalDec = decAdd(decAdd(decAdd(peCost, natCost), decAdd(pipCost, logCost)), fixedMisc);
       return {
         ...baseOut,
         status: 'priced',
-        monthlyUsd: roundUsd(decAdd(decAdd(peCost, natCost), logCost)),
+        sentinelIncluded: false,
+        fixedMiscMonthlyUsd: roundUsd(fixedMisc),
+        monthlyUsd: roundUsd(totalDec),
         billableLogGb: billableGb,
         components,
         missingMeters: []
@@ -1999,28 +2083,30 @@
     let defHr = null;
     if (preset === 'ent_std_q3_floor') {
       defHr = resolveStandingMeter(ns, 'defenderForServersHourly', missing);
-    } else if (Object.prototype.hasOwnProperty.call(ns, 'defenderForServersE5Hourly')) {
-      defHr = resolveStandingMeter(ns, 'defenderForServersE5Hourly', missing);
-    } else if (Object.prototype.hasOwnProperty.call(ns, 'defenderForServersHourly')) {
-      const [baseDef] = resolveMeter(ns.defenderForServersHourly);
-      if (baseDef === null) missing.push('defenderForServersHourly');
-      else defHr = parseDecimal('0.0137');
     } else {
-      missing.push('defenderForServersHourly');
+      defHr = resolveStandingMeter(ns, 'defenderForServersP2MdatpHourly', missing);
     }
 
     let natHr = null;
+    let pipHr = null;
     if (defaultRouting === 'nat') {
       natHr = resolveStandingMeter(ns, 'natGatewayHourly', missing);
+      pipHr = resolveStandingMeter(ns, 'publicIpStaticHourly', missing);
     }
 
     let anfGibRate = null;
+    let anfIsHourly = false;
     if (preset === 'ent_full_q4_e5_anf') {
       const anfObj = (regionData && regionData.profileStorage && regionData.profileStorage.anf) || {};
       if (typeof anfObj === 'object' && Object.prototype.hasOwnProperty.call(anfObj, 'standard')) {
-        const [rateVal] = resolveMeter(anfObj.standard);
-        if (rateVal === null) missing.push('anf.standard');
-        else anfGibRate = parseDecimal(rateVal);
+        const anfMeter = anfObj.standard;
+        const [rateVal] = resolveMeter(anfMeter);
+        if (rateVal === null) {
+          missing.push('anf.standard');
+        } else {
+          anfGibRate = parseDecimal(rateVal);
+          anfIsHourly = isHourlyMeter(anfMeter);
+        }
       } else {
         missing.push('anf.standard');
       }
@@ -2051,8 +2137,16 @@
       components.natGateway = roundUsd(natCost);
       totalDec = decAdd(totalDec, natCost);
     }
+    if (pipHr !== null) {
+      const pipCost = decMul(hrs, pipHr);
+      components.publicIpStatic = roundUsd(pipCost);
+      totalDec = decAdd(totalDec, pipCost);
+    }
     if (anfGibRate !== null) {
-      const anfCost = decMul(anfFloorGiB, anfGibRate);
+      const unusedAnfFloorGiB = Math.max(0, anfFloorGiB - Math.max(0, Math.trunc(Number(allocatedAnfGiB || 0))));
+      const anfCost = anfIsHourly
+        ? decMul(decMul(unusedAnfFloorGiB, anfGibRate), hrs)
+        : decMul(unusedAnfFloorGiB, anfGibRate);
       components.anfPoolFloor = roundUsd(anfCost);
       totalDec = decAdd(totalDec, anfCost);
     }
@@ -2816,7 +2910,12 @@
       const standingRank = C25_STANDING_RANK[sz.densityBasis] || 0;
       const isolationBonus = !isMultisession ? 1 : 0;
       const sovereignFit = cloudEnv !== 'commercial' ? 2 : 1;
-      const status = recurringTco !== null ? 'priced' : 'partial-quote-required';
+      let status = recurringTco !== null ? 'priced' : 'partial-quote-required';
+      let statusReason = null;
+      if (sessionHostConfig && isMultisession) {
+        status = 'partial-quote-required';
+        statusReason = 'automated-host-pool-unmodeled-residual-meters';
+      }
 
       const cand = {
         candidateId: `${target}:${sku}`,
@@ -2845,6 +2944,9 @@
         }
       };
       cand[unitHr.metricName] = unitHr.value;
+      if (statusReason !== null) {
+        cand.statusReason = statusReason;
+      }
       out.push(cand);
     }
     return out;
@@ -3079,6 +3181,37 @@
     let hasQuoteRequired = false;
     let hasUnknownMeters = isStaleCatalog;
     let totalEstateHosts = 0;
+    let totalActiveHostHours = 0.0;
+    let totalAllocatedAnfGiB = 0;
+    const excludedMeters = new Set(['backup:not-modeled']);
+    const unknownMeters = new Set();
+
+    const residualUsageMeters = [
+      'natGatewayPerGb',
+      'privateEndpointDataProcessedPerGb',
+      'privateDnsQueriesPerMillion',
+      'networkInterAzEgressPerGb',
+      'nvaDataProcessedPerGb',
+      'dcrDropProcessingPerGb',
+      'logAnalyticsExtendedRetentionPerGb',
+      'logAnalyticsBasicAuxQueryPerGb',
+      'monitorAlertRuleMonthly',
+      'backupVaultInstanceMonthly',
+      'filesSoftDeletedUsagePerGb',
+      'filesOverflowSnapshotPerGb',
+      'recoveryServicesVaultBaseMonthly',
+      'ddosNetworkProtectionMonthly',
+      'managedHsmStandardB1Hourly'
+    ];
+    const nsMeters = (regionData && typeof regionData === 'object' && regionData.networkAndStanding && typeof regionData.networkAndStanding === 'object')
+      ? regionData.networkAndStanding
+      : {};
+    for (const rkey of residualUsageMeters) {
+      const rval = nsMeters[rkey];
+      if (rval === undefined || rval === null || (typeof rval === 'object' && Object.prototype.hasOwnProperty.call(rval, 'status') && !Object.prototype.hasOwnProperty.call(rval, 'value'))) {
+        excludedMeters.add(rkey);
+      }
+    }
 
     visibleInputs.forEach((rawCohort, idx) => {
       const cohort = deepClonePlain(rawCohort);
@@ -3134,6 +3267,17 @@
           const sz = primaryCand.sizing || {};
           const hosts = Math.trunc(Number(sz.hosts || 0));
           totalEstateHosts += hosts;
+          const sched = primaryCand.autoscaleSchedule || {};
+          totalActiveHostHours += Number(sched.activeHostHours !== undefined ? sched.activeHostHours : hosts * 730);
+          const stTier = sz.storageTier;
+          if (stTier && typeof stTier === 'object' && String(stTier.tier || '').startsWith('anf:')) {
+            totalAllocatedAnfGiB += Math.trunc(Number(stTier.billableGiB || 0));
+          }
+          if (primaryCand.statusReason === 'automated-host-pool-unmodeled-residual-meters') {
+            excludedMeters.add('automatedHostPool:helperVm');
+            excludedMeters.add('automatedHostPool:managedHsm');
+            excludedMeters.add('automatedHostPool:keepOneOrphanHosts');
+          }
           quotaDemands.push({
             subscription: 'default',
             region,
@@ -3228,13 +3372,33 @@
         }
       : computeForStandingLandingZone(forPreset, regionData, {
           totalEstateHosts,
+          activeHostHours: totalActiveHostHours,
           isReusedWorkspace: isReusedWs,
-          defaultRouting
+          defaultRouting,
+          allocatedAnfGiB: totalAllocatedAnfGiB
         });
     if (forResult.status !== 'priced') hasUnknownMeters = true;
-    const unknownMeters = [...(forResult.missingMeters || [])];
-    if (isStaleCatalog && !unknownMeters.includes('stale_price_snapshot')) {
-      unknownMeters.push('stale_price_snapshot');
+    for (const m of forResult.missingMeters || []) {
+      unknownMeters.add(m);
+    }
+    if (isStaleCatalog) {
+      unknownMeters.add('stale_price_snapshot');
+    }
+    for (const cohortEntry of planCohorts) {
+      for (const cand of cohortEntry.candidates || []) {
+        if (cand.statusReason === 'automated-host-pool-unmodeled-residual-meters') {
+          excludedMeters.add('automatedHostPool:helperVm');
+          excludedMeters.add('automatedHostPool:managedHsm');
+          excludedMeters.add('automatedHostPool:keepOneOrphanHosts');
+        } else if (
+          cand.status !== 'priced'
+          && (cand.target === 'avd-pooled' || cand.target === 'avd-personal' || cand.target === 'avd-remoteapp')
+          && cand.costBreakdown
+          && cand.costBreakdown.compute === null
+        ) {
+          unknownMeters.add(`${cand.candidateId}:compute`);
+        }
+      }
     }
 
     const pricedTotal = (unpricedCount > 0 || hasUnknownMeters) ? null : addUsd(...pricedCompleteParts);
@@ -3262,8 +3426,8 @@
         includedLicensingLayer: effectiveCohorts.some((c) => Number(c.licensingDeltaPerUserMonthly || 0) > 0),
         includedDualRunLayer: effectiveCohorts.some((c) => Number(c.dualRunOneTimeUsd || 0) > 0),
         includedPhysicalPcBaseline: effectiveCohorts.some((c) => c.physicalPcBaseline !== null && c.physicalPcBaseline !== undefined),
-        excludedMeters: [],
-        unknownMeters,
+        excludedMeters: Array.from(excludedMeters).sort(utf16Compare),
+        unknownMeters: Array.from(unknownMeters).sort(utf16Compare),
         ceilingGateSeparate: true,
         survivingCohortsOnly: true,
         forStandingScope: 'landing-zone-estate'
