@@ -24,6 +24,12 @@ Optional switch to evaluate and emit the five Plane B Staff AI Governance postur
 
 .PARAMETER StaffAiGraphPosture
 Optional read-only Graph, Intune, Entra, or Purview posture object or hashtable for Plane B Staff AI checks. Passing this object enables Plane B evaluation; omitted or null fields report unknown (never false-pass).
+
+.PARAMETER DeployConfigPath
+Optional path to a local deploy-config/v2 JSON file. When supplied (or when C11 subscriptions[].counts carries isLabDeployment/waiver telemetry), emits additive aggregate-only C34 checks (sec-deploy-is-lab and sec-security-waivers-summary) without leaking controlId, threatId, approvedBy, reason, or IDs.
+
+.PARAMETER NowUtc
+Optional ISO-8601 UTC timestamp string used for deterministic offline securityWaivers[] evaluation when -DeployConfigPath is supplied. Defaults to the current UTC clock when omitted.
 #>
 [CmdletBinding()]
 param(
@@ -37,7 +43,11 @@ param(
 
     [switch]$IncludeStaffAiPosture,
 
-    [object]$StaffAiGraphPosture = $null
+    [object]$StaffAiGraphPosture = $null,
+
+    [string]$DeployConfigPath = '',
+
+    [object]$NowUtc = $null
 )
 
 Set-StrictMode -Version Latest
@@ -79,6 +89,239 @@ function Format-PostureItem {
         $item.remediationHint = $RemediationHint
     }
     return $item
+}
+
+function ConvertTo-PostureWaiverUtc {
+    param([object]$Value)
+    if ($null -eq $Value -or $Value -isnot [string]) { return $null }
+    $s = [string]$Value
+    if ($s -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$') { return $null }
+    $dt = [datetime]::MinValue
+    $styles = [System.Globalization.DateTimeStyles]([System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal)
+    $formats = [string[]]@(
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.f'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.ff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.ffff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.fffff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'"
+    )
+    if ([datetime]::TryParseExact($s, $formats, [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$dt)) {
+        return $dt.ToUniversalTime()
+    }
+    return $null
+}
+
+function Test-PostureWaiverReasonClean {
+    param([object]$ReasonValue)
+    if ($ReasonValue -isnot [string]) { return $false }
+    $reason = [string]$ReasonValue
+    if ($reason.Length -lt 12 -or $reason.Length -gt 480) { return $false }
+    if ($reason -notmatch '\S') { return $false }
+    $runeCount = 0
+    for ($idx = 0; $idx -lt $reason.Length; $idx++) {
+        $ch = $reason[$idx]
+        if ([char]::IsHighSurrogate($ch)) {
+            if (($idx + 1) -lt $reason.Length -and [char]::IsLowSurrogate($reason[$idx + 1])) {
+                $cp = [char]::ConvertToUtf32($reason, $idx)
+                $idx++
+            }
+            else {
+                return $false
+            }
+        }
+        elseif ([char]::IsLowSurrogate($ch)) {
+            return $false
+        }
+        else {
+            $cp = [int]$ch
+        }
+        $runeCount++
+        if (
+            ($cp -ge 0x0000 -and $cp -le 0x001F) -or
+            ($cp -ge 0x007F -and $cp -le 0x009F) -or
+            $cp -eq 0x00AD -or
+            $cp -eq 0x034F -or
+            $cp -eq 0x061C -or
+            ($cp -ge 0x200B -and $cp -le 0x200F) -or
+            ($cp -ge 0x2028 -and $cp -le 0x202E) -or
+            ($cp -ge 0x2060 -and $cp -le 0x2064) -or
+            ($cp -ge 0x2066 -and $cp -le 0x2069) -or
+            ($cp -ge 0xFE00 -and $cp -le 0xFE0F) -or
+            $cp -eq 0xFEFF -or
+            $cp -eq 0xFFFD -or
+            ($cp -ge 0xFFF9 -and $cp -le 0xFFFB) -or
+            ($cp -ge 0xE0000 -and $cp -le 0xE007F) -or
+            ($cp -ge 0xE0100 -and $cp -le 0xE01EF)
+        ) {
+            return $false
+        }
+    }
+    if ($runeCount -lt 12 -or $runeCount -gt 240) { return $false }
+    return $true
+}
+
+function Get-PostureDeployConfigWaiverSummary {
+    param(
+        [Parameter(Mandatory)][string]$ConfigPath,
+        [Parameter(Mandatory)][string]$ThreatRegisterPath,
+        [object]$EvaluationNowUtc = $null
+    )
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        throw "DeployConfigPath not found: $ConfigPath"
+    }
+    if (-not (Test-Path -LiteralPath $ThreatRegisterPath -PathType Leaf)) {
+        throw "Threat register not found: $ThreatRegisterPath"
+    }
+    $nowDt = if ($null -eq $EvaluationNowUtc -or ($EvaluationNowUtc -is [string] -and [string]::IsNullOrWhiteSpace($EvaluationNowUtc))) {
+        [datetime]::UtcNow
+    }
+    elseif ($EvaluationNowUtc -is [datetime]) {
+        $EvaluationNowUtc.ToUniversalTime()
+    }
+    elseif ($EvaluationNowUtc -is [DateTimeOffset]) {
+        $EvaluationNowUtc.UtcDateTime
+    }
+    else {
+        $parsedNow = ConvertTo-PostureWaiverUtc -Value $EvaluationNowUtc
+        if ($null -eq $parsedNow) {
+            throw "Invalid NowUtc timestamp: '$EvaluationNowUtc'"
+        }
+        $parsedNow
+    }
+
+    $cfgText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $ConfigPath).ProviderPath, [System.Text.Encoding]::UTF8)
+    $jsonParseParams = @{ ErrorAction = 'Stop' }
+    if ($PSVersionTable.PSVersion.Major -ge 7) { $jsonParseParams['DateKind'] = 'String' }
+    $cfg = $cfgText | ConvertFrom-Json @jsonParseParams
+    if ($null -eq $cfg) { throw "DeployConfigPath parsed to null: $ConfigPath" }
+    $cfgSchema = "$(Get-FactProp -Obj $cfg -Name 'schema' -Default '')".Trim()
+    if ($cfgSchema -and $cfgSchema -cne 'deploy-config/v2') {
+        throw "Expected deploy-config/v2 schema, got '$cfgSchema'"
+    }
+
+    $trText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $ThreatRegisterPath).ProviderPath, [System.Text.Encoding]::UTF8)
+    $tr = $trText | ConvertFrom-Json -ErrorAction Stop
+    $c38Controls = @{}
+    foreach ($t in @(Get-FactProp -Obj $tr -Name 'threats' -Default @())) {
+        $tid = "$(Get-FactProp -Obj $t -Name 'id' -Default '')".Trim()
+        foreach ($c in @(Get-FactProp -Obj $t -Name 'controls' -Default @())) {
+            $cid = "$(Get-FactProp -Obj $c -Name 'controlId' -Default '')".Trim()
+            if ($tid -and $cid) {
+                $wVal = Get-FactProp -Obj $c -Name 'waivable' -Default $false
+                $c38Controls["$tid|$cid"] = [bool]($wVal -eq $true -or "$wVal" -eq 'True' -or "$wVal" -eq '1')
+            }
+        }
+    }
+
+    $rawIsLab = Get-FactProp -Obj $cfg -Name 'isLab' -Default $null
+    $isLabBool = if ($null -eq $rawIsLab) { $null } else { [bool]($rawIsLab -eq $true -or "$rawIsLab" -eq 'True' -or "$rawIsLab" -eq '1') }
+
+    $waiversRaw = Get-FactProp -Obj $cfg -Name 'securityWaivers' -Default $null
+    $waivers = @(if ($null -ne $waiversRaw) { $waiversRaw })
+    $activeCount = 0
+    $expiredCount = 0
+    $invalidCount = 0
+    $seenPairs = @{}
+
+    $allowedWaiverProps = @('controlId', 'threatId', 'reason', 'issuedUtc', 'expiresUtc', 'approvedBy')
+    for ($idx = 0; $idx -lt $waivers.Count; $idx++) {
+        $w = $waivers[$idx]
+        if ($null -eq $w -or $w -is [string] -or $w -is [ValueType] -or $w -is [System.Collections.IList]) {
+            $invalidCount++
+            continue
+        }
+        if ($idx -ge 25) {
+            $invalidCount++
+            continue
+        }
+        $wPropNames = if ($w -is [System.Collections.IDictionary]) {
+            @($w.Keys | ForEach-Object { "$_" })
+        } else {
+            @($w.PSObject.Properties | ForEach-Object { $_.Name })
+        }
+        $hasDisallowedProp = $false
+        if ($wPropNames.Count -gt 6) {
+            $hasDisallowedProp = $true
+        } else {
+            foreach ($pName in $wPropNames) {
+                if ($allowedWaiverProps -cnotcontains $pName) {
+                    $hasDisallowedProp = $true
+                    break
+                }
+            }
+        }
+        if ($hasDisallowedProp) {
+            $invalidCount++
+            continue
+        }
+        $cid = Get-FactProp -Obj $w -Name 'controlId' -Default $null
+        $tid = Get-FactProp -Obj $w -Name 'threatId' -Default $null
+        $rawApprover = Get-FactProp -Obj $w -Name 'approvedBy' -Default $null
+        $rawReason = Get-FactProp -Obj $w -Name 'reason' -Default $null
+        $issuedRaw = Get-FactProp -Obj $w -Name 'issuedUtc' -Default $null
+        $expiresRaw = Get-FactProp -Obj $w -Name 'expiresUtc' -Default $null
+
+        if ($cid -isnot [string] -or $cid.Length -lt 1 -or $cid.Length -gt 64 -or $cid -cnotmatch '^[A-Za-z0-9._-]+$') {
+            $invalidCount++
+            continue
+        }
+        if ($tid -isnot [string] -or $tid.Length -lt 1 -or $tid.Length -gt 16 -or $tid -cnotmatch '^AVD-T\d{2}$') {
+            $invalidCount++
+            continue
+        }
+        $pairKey = "$tid|$cid"
+        if ($seenPairs.ContainsKey($pairKey)) {
+            $invalidCount++
+            continue
+        }
+        $seenPairs[$pairKey] = $true
+
+        if ($rawApprover -isnot [string] -or $rawApprover -cnotmatch '^[a-z0-9][a-z0-9._-]{1,63}$') {
+            $invalidCount++
+            continue
+        }
+        if (-not (Test-PostureWaiverReasonClean -ReasonValue $rawReason)) {
+            $invalidCount++
+            continue
+        }
+        $issuedDt = ConvertTo-PostureWaiverUtc -Value $issuedRaw
+        $expiresDt = ConvertTo-PostureWaiverUtc -Value $expiresRaw
+        if ($null -eq $issuedDt -or $null -eq $expiresDt) {
+            $invalidCount++
+            continue
+        }
+        if ($expiresDt -lt $issuedDt) {
+            $invalidCount++
+            continue
+        }
+        if (($expiresDt - $issuedDt).TotalDays -gt 180) {
+            $invalidCount++
+            continue
+        }
+        if ($issuedDt -gt $nowDt) {
+            $invalidCount++
+            continue
+        }
+        if (-not $c38Controls.ContainsKey($pairKey) -or -not $c38Controls[$pairKey]) {
+            $invalidCount++
+            continue
+        }
+        if ($expiresDt -lt $nowDt) {
+            $expiredCount++
+            continue
+        }
+        $activeCount++
+    }
+
+    return [pscustomobject]@{
+        IsLab              = $isLabBool
+        ActiveWaiverCount  = [int]$activeCount
+        ExpiredWaiverCount = [int]$expiredCount
+        InvalidWaiverCount = [int]$invalidCount
+    }
 }
 
 $doc = if ($PSCmdlet.ParameterSetName -eq 'Path') {
@@ -724,6 +967,84 @@ if ($IncludeStaffAiPosture.IsPresent -or $null -ne $StaffAiGraphPosture) {
     }
     else {
         $checks += (Format-PostureItem -Id 'sec-staff-ai-purview-copilot-dlp' -AssessCheckId '' -Pillar 'governance' -Status 'warn' -ClaimRef 'ref:purview-m365-copilot-dlp#copilot-dlp-location' -Message 'Tier 1 Purview DLP coverage is partial.' -RemediationHint 'Enable both the M365 Copilot DLP location and Edge for Business inline DLP, and retain hostname blocking for non-listed services such as claude.ai.')
+    }
+}
+
+# 10. Optional deploy-config/v2 isLab & aggregate securityWaivers[] posture checks (ADR 0079 Wave 1B)
+# Emitted ONLY when -DeployConfigPath is passed or C11 subscriptions[].counts carries waiver/isLab telemetry.
+$hasCountsLab = $false
+$countsAnyLab = $false
+$hasCountsWaivers = $false
+$countsActiveWaivers = 0
+$countsExpiredWaivers = 0
+$countsInvalidWaivers = 0
+$hasTagDerivedWaivers = $false
+$countsTagDerivedWaivers = 0
+
+foreach ($s in $subs) {
+    $subCounts = Get-FactProp -Obj $s -Name 'counts' -Default $null
+    if ($null -eq $subCounts) { continue }
+    $vLab = Get-FactProp -Obj $subCounts -Name 'isLabDeployment' -Default $null
+    if ($null -ne $vLab) {
+        $hasCountsLab = $true
+        if ([int]$vLab -gt 0) { $countsAnyLab = $true }
+    }
+    $vAct = Get-FactProp -Obj $subCounts -Name 'activeWaiverCount' -Default $null
+    $vExp = Get-FactProp -Obj $subCounts -Name 'expiredWaiverCount' -Default $null
+    $vInv = Get-FactProp -Obj $subCounts -Name 'invalidWaiverCount' -Default $null
+    if ($null -ne $vAct -or $null -ne $vExp -or $null -ne $vInv) {
+        $hasCountsWaivers = $true
+        if ($null -ne $vAct) { $countsActiveWaivers += [int]$vAct }
+        if ($null -ne $vExp) { $countsExpiredWaivers += [int]$vExp }
+        if ($null -ne $vInv) { $countsInvalidWaivers += [int]$vInv }
+    }
+    $vTag = Get-FactProp -Obj $subCounts -Name 'tagDerivedWaiverCount' -Default $null
+    if ($null -ne $vTag) {
+        $hasTagDerivedWaivers = $true
+        $countsTagDerivedWaivers += [int]$vTag
+    }
+}
+
+$deployEval = $null
+if (-not [string]::IsNullOrWhiteSpace($DeployConfigPath)) {
+    $threatRegPath = Join-Path $PSScriptRoot 'contracts/threat-register.json'
+    $deployEval = Get-PostureDeployConfigWaiverSummary -ConfigPath $DeployConfigPath -ThreatRegisterPath $threatRegPath -EvaluationNowUtc $NowUtc
+}
+
+if ($null -ne $deployEval -or $hasCountsLab -or $hasCountsWaivers -or $hasTagDerivedWaivers) {
+    $effectiveIsLab = if ($null -ne $deployEval) { $deployEval.IsLab } elseif ($hasCountsLab) { $countsAnyLab } else { $null }
+    if ($null -eq $effectiveIsLab) {
+        $checks += (Format-PostureItem -Id 'sec-deploy-is-lab' -AssessCheckId '' -Pillar 'governance' -Status 'unknown' -ClaimRef 'ref:avd-threat-register#is-lab' -Message 'No isLab deployment flag present in deploy-config or C11 counts.')
+    }
+    elseif ($effectiveIsLab -eq $true) {
+        $checks += (Format-PostureItem -Id 'sec-deploy-is-lab' -AssessCheckId '' -Pillar 'governance' -Status 'warn' -ClaimRef 'ref:avd-threat-register#is-lab' -Message 'Deployment is marked isLab=true (sandbox exemptions limited to Key Vault purge protection, <=31-day audit retention, and prod-only RSV immutability lock).' -RemediationHint 'Keep sandbox subscriptions isolated from production and verify teardownDeadlineUtc.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-deploy-is-lab' -AssessCheckId '' -Pillar 'governance' -Status 'pass' -ClaimRef 'ref:avd-threat-register#is-lab' -Message 'Deployment is marked isLab=false (full production secure-defaults floor applies).')
+    }
+
+    if ($null -ne $deployEval -or $hasCountsWaivers) {
+        $actTotal = if ($null -ne $deployEval) { $deployEval.ActiveWaiverCount } else { $countsActiveWaivers }
+        $expTotal = if ($null -ne $deployEval) { $deployEval.ExpiredWaiverCount } else { $countsExpiredWaivers }
+        $invTotal = if ($null -ne $deployEval) { $deployEval.InvalidWaiverCount } else { $countsInvalidWaivers }
+        if ($invTotal -gt 0) {
+            $checks += (Format-PostureItem -Id 'sec-security-waivers-summary' -AssessCheckId '' -Pillar 'governance' -Status 'fail' -ClaimRef 'ref:avd-threat-register#security-waivers' -Message "Security waivers summary: $actTotal active, $expTotal expired, $invTotal invalid waiver(s)." -RemediationHint 'Remove or fix invalid securityWaivers entries in deploy-config/v2 before deployment.')
+        }
+        elseif ($expTotal -gt 0) {
+            $checks += (Format-PostureItem -Id 'sec-security-waivers-summary' -AssessCheckId '' -Pillar 'governance' -Status 'warn' -ClaimRef 'ref:avd-threat-register#security-waivers' -Message "Security waivers summary: $actTotal active, $expTotal expired, 0 invalid waiver(s)." -RemediationHint 'Renew or remove expired security waivers and re-verify controls.')
+        }
+        elseif ($actTotal -gt 0) {
+            $checks += (Format-PostureItem -Id 'sec-security-waivers-summary' -AssessCheckId '' -Pillar 'governance' -Status 'warn' -ClaimRef 'ref:avd-threat-register#security-waivers' -Message "Security waivers summary: $actTotal active, 0 expired, 0 invalid waiver(s)." -RemediationHint 'Review active time-bounded waivers before expiry.')
+        }
+        else {
+            $checks += (Format-PostureItem -Id 'sec-security-waivers-summary' -AssessCheckId '' -Pillar 'governance' -Status 'pass' -ClaimRef 'ref:avd-threat-register#security-waivers' -Message 'Zero active, expired, or invalid security waivers recorded.')
+        }
+    }
+    elseif ($hasTagDerivedWaivers) {
+        $checks += (Format-PostureItem -Id 'sec-security-waivers-summary' -AssessCheckId '' -Pillar 'governance' -Status 'warn' -ClaimRef 'ref:avd-threat-register#security-waivers' -Message "Tag-derived unverified security waiver count reported ($countsTagDerivedWaivers); supply -DeployConfigPath for authoritative validation." -RemediationHint 'Pass -DeployConfigPath to evaluate securityWaivers[] offline against contracts/threat-register.json.')
+    }
+    else {
+        $checks += (Format-PostureItem -Id 'sec-security-waivers-summary' -AssessCheckId '' -Pillar 'governance' -Status 'unknown' -ClaimRef 'ref:avd-threat-register#security-waivers' -Message 'No security waiver counts present in C11 facts or -DeployConfigPath.')
     }
 }
 
