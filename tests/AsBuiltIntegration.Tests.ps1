@@ -45,7 +45,7 @@ Describe 'PR 2 integration: collector -AsBuilt and CollectorVersion provenance' 
 
     $raw | Should -Match '"\$\(\$script:RootDir\)-as-built"'
     $raw | Should -Match "Join-Path \`$script:RootDir 'as-built'"
-    $raw | Should -Match 'if \(\$LASTEXITCODE -and \$LASTEXITCODE -ne 0\)'
+    $raw | Should -Match 'if \(\$null -ne \$asBuiltExit -and \$asBuiltExit -ne 0\)'
     $raw | Should -Match 'Collected package and ZIP remain intact\.'
   }
 }
