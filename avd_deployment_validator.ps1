@@ -2271,7 +2271,7 @@ function Invoke-PreflightValidation {
 
     Invoke-Check -Category 'Policy' -Check 'AVD built-in policy coverage' -Scope $script:SubscriptionScope -Body {
         $targetCloud = if ($Cloud -eq 'usgov') { 'usgov' } else { 'commercial' }
-        $assignments = @(Get-AzPolicyAssignment -ErrorAction SilentlyContinue)
+        $assignments = @(Get-AzPolicyAssignment -IncludeDescendent -ErrorAction SilentlyContinue)
         $coverage = Get-AvdBuiltInPolicyCoverage -Assignments $assignments -TargetCloud $targetCloud
         if ($coverage.MatchedTotal -gt 0) {
             $detail = "Matched $($coverage.MatchedTotal) of $($coverage.ExpectedTotal) official AVD built-in policy/initiative name(s) ($targetCloud): " +

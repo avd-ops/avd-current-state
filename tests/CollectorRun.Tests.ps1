@@ -51,6 +51,23 @@ Describe 'collector: a full offline run' {
     $mdText | Should -Match '## Report Provenance'
     $mdText | Should -Match '\*\*Report Complete\*\*'
     $mdText | Should -Match 'No warnings recorded\.'
+    $genMatch = [regex]::Match($mdText, '\*\*Generated:\*\* (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC')
+    $genMatch.Success | Should -BeTrue -Because 'summary.md must include **Generated:** YYYY-MM-DD HH:mm:ss UTC'
+    $genUtc = [datetime]::ParseExact(
+      $genMatch.Groups[1].Value,
+      'yyyy-MM-dd HH:mm:ss',
+      [System.Globalization.CultureInfo]::InvariantCulture,
+      [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
+    )
+    $manifestFile = @(Get-ChildItem -Path $out -Recurse -Filter 'manifest.json')[0]
+    $manifestObj = Get-Content -Raw $manifestFile.FullName | ConvertFrom-Json
+    $manifestUtc = [datetime]::Parse(
+      [string]$manifestObj.GeneratedUtc,
+      [System.Globalization.CultureInfo]::InvariantCulture,
+      [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
+    )
+    [math]::Abs(($genUtc - $manifestUtc).TotalSeconds) | Should -BeLessThan 120 -Because "summary.md Generated timestamp ($genUtc) must be UTC, matching manifest GeneratedUtc ($manifestUtc)"
+    [math]::Abs(($genUtc - [datetime]::UtcNow).TotalSeconds) | Should -BeLessThan 120 -Because "summary.md Generated timestamp ($genUtc) must be UTC, not local time"
   }
 
   It 'writes collection-transcript.log inside -OutputPath (never the script directory) when -Log is set' {
