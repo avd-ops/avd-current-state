@@ -2909,6 +2909,7 @@
   function escapeMarkdownText(raw) {
     return String(raw === undefined || raw === null ? '' : raw)
       .replace(CONTROL_RE, '')
+      .replace(/\\/g, '\\\\')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
