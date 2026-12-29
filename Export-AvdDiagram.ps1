@@ -102,7 +102,7 @@ $script:ScriptRoot = $PSScriptRoot
 Import-Module (Join-Path $script:ScriptRoot 'lib/AvdPseudonym.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $script:ScriptRoot 'lib/AvdAsBuilt.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $script:ScriptRoot 'lib/AvdReport.psm1') -Force -ErrorAction Stop
-Import-Module (Join-Path $script:ScriptRoot 'lib/AvdDiagram.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $script:ScriptRoot 'lib/AvdDiagram.psm1') -Force -DisableNameChecking -ErrorAction Stop
 
 $hasKeyPath = -not [string]::IsNullOrWhiteSpace($KeyPath)
 if ($Mode -eq 'Unredacted' -and ($hasKeyPath -or $NewKey)) {

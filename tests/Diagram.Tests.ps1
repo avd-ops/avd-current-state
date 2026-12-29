@@ -600,4 +600,29 @@ Describe 'Peering gateway transit, MG chain order, and SVG label Z-order & routi
     # Upward same-column edge (sp at y=182 -> hp at y=98) starts at top of sp (182) and ends at bottom of hp (152)
     $avdSvg | Should -Match 'y1="182" x2="1028" y2="152"'
   }
+
+  It 'routes allowlist-substring source tokens to boundary checks without false-flagging Subscription' {
+    $names = @('script', 'contoso')
+    $ok = Test-AvdDiagramRedaction -Content '<svg xmlns="http://www.w3.org/2000/svg"><text>Subscription Summary</text></svg>' -Format Svg -Mode Redacted -SourceNames $names
+    $ok.Passed | Should -BeTrue
+
+    $tagLeak = Test-AvdDiagramRedaction -Content '<svg xmlns="http://www.w3.org/2000/svg"><text>&lt;script&gt;alert(1)&lt;/script&gt;</text></svg>' -Format Svg -Mode Redacted -SourceNames $names
+    $tagLeak.Passed | Should -BeFalse
+
+    $underscoreLeak = Test-AvdDiagramRedaction -Content '<svg xmlns="http://www.w3.org/2000/svg"><text>my_script</text></svg>' -Format Svg -Mode Redacted -SourceNames $names
+    $underscoreLeak.Passed | Should -BeFalse
+
+    $subLeak = Test-AvdDiagramRedaction -Content '<svg xmlns="http://www.w3.org/2000/svg"><text>contosoprod</text></svg>' -Format Svg -Mode Redacted -SourceNames $names
+    $subLeak.Passed | Should -BeFalse
+
+    # Static Draw.io style tokens (e.g. shape=image) are ignored in xml-attrs, while real node labels still fail closed
+    $drawioStyleOk = Test-AvdDiagramRedaction -Content '<mxfile><diagram><mxGraphModel><root><mxCell id="2" value="Safe Node" style="shape=image;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;aspect=fixed;image=img/lib/azure2/compute/Virtual_Machine.svg;html=0;fontColor=#0f1c1e;" vertex="1"/></root></mxGraphModel></diagram></mxfile>' -Format Drawio -Mode Redacted -SourceNames @('image')
+    $drawioStyleOk.Passed | Should -BeTrue
+    $drawioLabelLeak = Test-AvdDiagramRedaction -Content '<mxfile><diagram><mxGraphModel><root><mxCell id="2" value="image" style="rounded=1;html=0;" vertex="1"/></root></mxGraphModel></diagram></mxfile>' -Format Drawio -Mode Redacted -SourceNames @('image')
+    $drawioLabelLeak.Passed | Should -BeFalse
+
+    # JSON coverage key stripping matches longest dataset types first so /resourcegroups and /virtualnetworklinks do not leak prefixes
+    $jsonOk = Test-AvdDiagramRedaction -Content '{"coverage":{"microsoft.resources/subscriptions":"Collected","microsoft.resources/subscriptions/resourcegroups":"Collected","microsoft.network/privatednszones":"Collected","microsoft.network/privatednszones/virtualnetworklinks":"Collected"}}' -Format Json -Mode Redacted -SourceNames @('resourceGroups', 'link')
+    $jsonOk.Passed | Should -BeTrue
+  }
 }
