@@ -82,7 +82,11 @@ function Get-AvdPercentileValue {
 
         [Parameter(Mandatory = $true)]
         [ValidateRange(0, 100)]
-        [double]$Percentile
+        [double]$Percentile,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(0, 10)]
+        [int]$Decimals = 2
     )
     $nums = New-Object System.Collections.Generic.List[double]
     foreach ($v in @($Values)) {
@@ -97,14 +101,14 @@ function Get-AvdPercentileValue {
     if ($nums.Count -eq 0) { return $null }
     $nums.Sort()
     $n = $nums.Count
-    if ($n -eq 1) { return [Math]::Round($nums[0], 2) }
+    if ($n -eq 1) { return [Math]::Round($nums[0], $Decimals) }
     $pos = ($Percentile / 100.0) * ($n - 1)
     $lower = [int][Math]::Floor($pos)
     $upper = [int][Math]::Ceiling($pos)
-    if ($lower -eq $upper) { return [Math]::Round($nums[$lower], 2) }
+    if ($lower -eq $upper) { return [Math]::Round($nums[$lower], $Decimals) }
     $weight = $pos - $lower
     $interpolated = $nums[$lower] + (($nums[$upper] - $nums[$lower]) * $weight)
-    return [Math]::Round($interpolated, 2)
+    return [Math]::Round($interpolated, $Decimals)
 }
 
 function Get-AvdDistribution {
@@ -149,6 +153,55 @@ function Get-AvdDistribution {
     $dist.p99 = Get-AvdPercentileValue -Values $arr -Percentile 99
     $dist.min = [Math]::Round($arr[0], 2)
     $dist.max = [Math]::Round($arr[$arr.Count - 1], 2)
+    return $dist
+}
+
+function Get-AvdUsageDistribution {
+    <#
+    .SYNOPSIS
+    Computes a Contract C27 percentile object (p50, p95, optional p99, and optional n/quantileMethod)
+    using exact linear R-7 inclusive interpolation.
+    #>
+    param(
+        [Parameter(Mandatory = $false)]
+        [object[]]$Values = @(),
+
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludeP99,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludeMetadata,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(0, 6)]
+        [int]$Decimals = 2
+    )
+    $nums = New-Object System.Collections.Generic.List[double]
+    foreach ($v in @($Values)) {
+        if ($null -eq $v -or "$v".Trim() -eq '') { continue }
+        $parsed = 0.0
+        if ([double]::TryParse("$v", [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
+            if (-not [double]::IsNaN($parsed) -and -not [double]::IsInfinity($parsed) -and $parsed -ge 0) {
+                $nums.Add($parsed)
+            }
+        }
+    }
+    if ($nums.Count -eq 0) { return $null }
+    $nums.Sort()
+    $arr = $nums.ToArray()
+    $p50Raw = Get-AvdPercentileValue -Values $arr -Percentile 50 -Decimals $Decimals
+    $p95Raw = Get-AvdPercentileValue -Values $arr -Percentile 95 -Decimals $Decimals
+    $dist = [ordered]@{}
+    if ($IncludeMetadata) {
+        $dist['n'] = [int]$arr.Count
+        $dist['quantileMethod'] = 'linear-r7-inclusive'
+    }
+    $dist['p50'] = [double]$p50Raw
+    $dist['p95'] = [double]$p95Raw
+    if ($IncludeP99) {
+        $p99Raw = Get-AvdPercentileValue -Values $arr -Percentile 99 -Decimals $Decimals
+        $dist['p99'] = [double]$p99Raw
+    }
     return $dist
 }
 
@@ -445,10 +498,13 @@ function Find-AvdBenchmarkLeak {
         }
     }
     $lowerText = $text.ToLowerInvariant()
+    $isPseudonym = ($lowerText -match '^(est|hp|src|grp|dep)-[0-9a-f]{8}$')
     foreach ($name in @($KnownNames)) {
         if ($null -eq $name) { continue }
         $clean = "$name".Trim().ToLowerInvariant()
-        if ($clean.Length -ge 3 -and $lowerText.Contains($clean)) {
+        if ($clean.Length -lt 3) { continue }
+        $matched = if ($isPseudonym) { $lowerText -eq $clean } else { $lowerText.Contains($clean) }
+        if ($matched) {
             "known-name at $Path"
             break
         }
@@ -1273,6 +1329,7 @@ Export-ModuleMember -Function @(
     'Get-AvdSampleBand',
     'Get-AvdPercentileValue',
     'Get-AvdDistribution',
+    'Get-AvdUsageDistribution',
     'Resolve-AvdPublicVmSku',
     'Resolve-AvdJoinType',
     'Resolve-AvdTransportType',

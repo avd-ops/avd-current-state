@@ -1355,6 +1355,65 @@ function Get-AvdArcHostPoolRbacSummary {
         $writtenArcRbac = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'arc-rbac.json')) -Data @($arcRbacSummary.Records) -Label 'arc-rbac'
         $script:RebuildRest['arc-rbac'] = if ($null -ne $writtenArcRbac) { @($writtenArcRbac) } else { @() }
     }
+
+    $capHpRows = @(if ($rows.ContainsKey('microsoft.desktopvirtualization/hostpools')) {
+        @($rows['microsoft.desktopvirtualization/hostpools'] | Where-Object { $null -ne $_ })
+    })
+    if ($capHpRows.Count -gt 0 -and (Get-Command Get-AvdRegionalCapacityStatus -ErrorAction SilentlyContinue)) {
+        $capShRows = @(if ($rows.ContainsKey('microsoft.desktopvirtualization/hostpools/sessionhosts')) {
+            @($rows['microsoft.desktopvirtualization/hostpools/sessionhosts'] | Where-Object { $null -ne $_ })
+        })
+        $capVmRows = @(if ($rows.ContainsKey('microsoft.compute/virtualmachines')) {
+            @($rows['microsoft.compute/virtualmachines'] | Where-Object { $null -ne $_ })
+        })
+        $vmSizeById = @{}
+        foreach ($vm in $capVmRows) {
+            $vmId = "$(Get-PropValue $vm @('id') '')".Trim().ToLowerInvariant()
+            $vmSize = "$(Get-PropValue $vm @('properties.hardwareProfile.vmSize') '')".Trim()
+            if ($vmId -and $vmSize) { $vmSizeById[$vmId] = $vmSize }
+        }
+        $shSizesByHpId = @{}
+        foreach ($sh in $capShRows) {
+            $shId = "$(Get-PropValue $sh @('id') '')".Trim().ToLowerInvariant()
+            $hpId = $shId -replace '/sessionhosts/[^/]+$', ''
+            $resId = "$(Get-PropValue $sh @('properties.resourceId') '')".Trim().ToLowerInvariant()
+            if ($hpId -and $resId -and $vmSizeById.ContainsKey($resId)) {
+                if (-not $shSizesByHpId.ContainsKey($hpId)) {
+                    $shSizesByHpId[$hpId] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                }
+                [void]$shSizesByHpId[$hpId].Add($vmSizeById[$resId])
+            }
+        }
+        $capCloud = 'commercial'
+        $capCloudVar = Get-Variable -Name Cloud -ErrorAction SilentlyContinue
+        if ($null -ne $capCloudVar -and "$($capCloudVar.Value)" -in @('commercial', 'usgov')) { $capCloud = "$($capCloudVar.Value)" }
+
+        $seenCapKeys = @{}
+        $capRecords = [System.Collections.Generic.List[object]]::new()
+        foreach ($hp in $capHpRows) {
+            $hpId = "$(Get-PropValue $hp @('id') '')".Trim().ToLowerInvariant()
+            $hpRegion = "$(Get-PropValue $hp @('location') '')".Trim().ToLowerInvariant() -replace '\s+', ''
+            if (-not $hpRegion) { continue }
+            $poolSizes = if ($hpId -and $shSizesByHpId.ContainsKey($hpId)) {
+                @($shSizesByHpId[$hpId] | Sort-Object -Unique)
+            } else { @() }
+            $capKey = "$hpRegion|" + ($poolSizes -join ',')
+            if ($seenCapKeys.ContainsKey($capKey)) { continue }
+            $seenCapKeys[$capKey] = $true
+            $capDetail = Get-AvdRegionalCapacityStatus -SubscriptionId $SubscriptionId -Region $hpRegion -VmSizes $poolSizes -Cloud $capCloud -RestInvoker $rest -AsDetail -Log $log
+            if ($null -ne $capDetail) {
+                $capRecords.Add([pscustomobject][ordered]@{
+                    region                 = $capDetail.region
+                    vmSizes                = @($capDetail.vmSizes)
+                    regionalCapacityStatus = $capDetail.regionalCapacityStatus
+                })
+            }
+        }
+        if ($capRecords.Count -gt 0) {
+            $writtenCap = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'compute-capacity.json')) -Data @($capRecords.ToArray()) -Label 'compute-capacity'
+            $script:RebuildRest['compute-capacity'] = if ($null -ne $writtenCap) { @($writtenCap) } else { @() }
+        }
+    }
     return $rows
 }
 

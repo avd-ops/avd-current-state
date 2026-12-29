@@ -1240,3 +1240,142 @@ Describe 'Wave 2 Arc RBAC facts and validator hybrid checks + HTML escaping' {
     $html | Should -Match '&lt;script&gt;alert\(1\)&lt;/script&gt;'
   }
 }
+
+Describe 'ADR 0074 Wave 1 C11 hostPools sizing and regionalCapacityStatus' {
+  BeforeAll {
+    function New-Wave1ExtendedSchema {
+      param([string]$OutPath)
+      $schemaDoc = Get-Content -LiteralPath $script:schema -Raw | ConvertFrom-Json
+      $hpProps = $schemaDoc.properties.subscriptions.items.properties.hostPools.items.properties
+      $sizingProp = [pscustomobject]@{
+        type                 = 'object'
+        additionalProperties = $false
+        properties           = [pscustomobject]@{
+          vmSize                   = [pscustomobject]@{ type = @('string', 'null'); pattern = '^Standard_[A-Za-z0-9_]{1,40}$' }
+          osDiskSku                = [pscustomobject]@{ type = @('string', 'null'); pattern = '^[A-Za-z0-9_]{2,40}$' }
+          osDiskGiB                = [pscustomobject]@{ type = @('integer', 'null'); minimum = 1 }
+          maxSessionLimit          = [pscustomobject]@{ type = @('integer', 'null'); minimum = 0 }
+          currentHostCount         = [pscustomobject]@{ '$ref' = '#/$defs/count' }
+          deallocatedHostCount     = [pscustomobject]@{ '$ref' = '#/$defs/count' }
+          sessionHostConfigEnabled = [pscustomobject]@{ '$ref' = '#/$defs/flag' }
+        }
+      }
+      $capProp = [pscustomobject]@{
+        enum = @('available', 'constrained', 'quota-exceeded', 'unknown')
+      }
+      $hpProps | Add-Member -NotePropertyName 'sizing' -NotePropertyValue $sizingProp -Force
+      $hpProps | Add-Member -NotePropertyName 'regionalCapacityStatus' -NotePropertyValue $capProp -Force
+      $schemaDoc | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutPath -Encoding UTF8
+      return $OutPath
+    }
+    $script:wave1Schema = New-Wave1ExtendedSchema -OutPath (Join-Path $TestDrive 'current-state-facts-wave1.schema.json')
+    $script:w1Key = Join-Path $TestDrive 'w1-vault/facts.key'
+  }
+
+  It 'suppresses hostPools/*/sizing and regionalCapacityStatus against pinned v5.9.0 schema' {
+    $dir = Join-Path $TestDrive 'w1-v590'
+    $pkg = New-TestCollector $dir -Stamp '20261228T090000'
+    $subDir = Join-Path $pkg 'Contoso_Production'
+    Write-TestJson "$subDir/rebuild/rest/compute-capacity.json" @(
+      @{ region = 'eastus2'; vmSizes = @('Standard_D4ads_v5'); regionalCapacityStatus = 'available' }
+    )
+    $r = Invoke-Facts -Packages $dir -Key $script:w1Key -NewKey -Out (Join-Path $TestDrive 'out-w1-v590')
+    $hp = $r.Data.subscriptions[0].hostPools[0]
+    $hp.PSObject.Properties.Name | Should -Not -Contain 'sizing'
+    $hp.PSObject.Properties.Name | Should -Not -Contain 'regionalCapacityStatus'
+    $errs = $null
+    Test-Json -Json $r.Text -SchemaFile $script:schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+  }
+
+  It 'emits schema-valid sizing (including deallocatedHostCount, osDiskSku, osDiskGiB, sessionHostConfigEnabled) and regionalCapacityStatus with -SchemaPath' {
+    $dir = Join-Path $TestDrive 'w1-full'
+    $pkg = New-TestCollector $dir -Stamp '20261228T090100' -Hosts 3
+    $subDir = Join-Path $pkg 'Contoso_Production'
+    $vmIds = 0..2 | ForEach-Object { "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.Compute/virtualMachines/avdhost-$_" }
+    Write-TestJson "$subDir/virtual-machines.json" @(0..2 | ForEach-Object {
+      @{ Name = "avdhost-$_"; ResourceGroupName = 'rg-contoso-avd'; Location = 'eastus2'; VMSize = 'Standard_D8as_v6'; OsType = 'Windows'; OsDiskSize = 128
+        PowerState = $(if ($_ -eq 2) { 'VM deallocated' } else { 'VM running' }); Id = $vmIds[$_] } })
+    Write-TestJson "$subDir/rebuild/resources/microsoft.compute-virtualmachines.json" @(0..2 | ForEach-Object {
+      @{
+        id         = $vmIds[$_]
+        name       = "avdhost-$_"
+        type       = 'microsoft.compute/virtualmachines'
+        properties = @{
+          hardwareProfile = @{ vmSize = 'Standard_D8as_v6' }
+          storageProfile  = @{ osDisk = @{ diskSizeGB = 128; managedDisk = @{ storageAccountType = 'Premium_LRS' } } }
+          extended        = @{ instanceView = @{ powerState = @{ code = $(if ($_ -eq 2) { 'PowerState/deallocated' } else { 'PowerState/running' }) } } }
+        }
+      } })
+    Write-TestJson "$subDir/rebuild/resources/microsoft.desktopvirtualization-hostpools.json" @(
+      @{ id = $script:hpId; name = 'hp-contoso-finance'; location = 'eastus2'; properties = @{ managementType = 'Automated'; maxSessionLimit = 12 } }
+    )
+    Write-TestJson "$subDir/rebuild/rest/compute-capacity.json" @(
+      @{ region = 'eastus2'; vmSizes = @('Standard_D8as_v6'); regionalCapacityStatus = 'constrained' }
+    )
+
+    $out = Join-Path $TestDrive 'out-w1-full'
+    $outFile = & $script:facts -PackagePath $dir -KeyPath $script:w1Key -OutputPath $out -SchemaPath $script:wave1Schema 6>$null
+    $text = Get-Content -LiteralPath $outFile -Raw
+    $errs = $null
+    Test-Json -Json $text -SchemaFile $script:wave1Schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    foreach ($s in $script:secrets) { $text | Should -Not -Match ([regex]::Escape($s)) }
+    $doc = $text | ConvertFrom-Json
+    $hp = $doc.subscriptions[0].hostPools[0]
+    $hp.sizing.vmSize | Should -Be 'Standard_D8as_v6'
+    $hp.sizing.osDiskSku | Should -Be 'Premium_LRS'
+    $hp.sizing.osDiskGiB | Should -Be 128
+    $hp.sizing.maxSessionLimit | Should -Be 12
+    $hp.sizing.currentHostCount | Should -Be 3
+    $hp.sizing.deallocatedHostCount | Should -Be 1
+    $hp.sizing.sessionHostConfigEnabled | Should -BeTrue
+    $hp.regionalCapacityStatus | Should -Be 'constrained'
+  }
+
+  It 'handles Ephemeral OS disk, mixed VM SKUs (null vmSize), empty pool (0 counts), and missing capacity file (unknown)' {
+    $dir = Join-Path $TestDrive 'w1-edge'
+    $pkg = New-TestCollector $dir -Stamp '20261228T090200' -Hosts 2
+    $subDir = Join-Path $pkg 'Contoso_Production'
+    $vmIds = 0..1 | ForEach-Object { "/subscriptions/$($script:subId)/resourceGroups/rg-contoso-avd/providers/Microsoft.Compute/virtualMachines/avdhost-$_" }
+    Write-TestJson "$subDir/virtual-machines.json" @(
+      @{ Name = 'avdhost-0'; Location = 'eastus2'; VMSize = 'Standard_D4ads_v5'; OsType = 'Windows'; PowerState = 'VM running'; Id = $vmIds[0] },
+      @{ Name = 'avdhost-1'; Location = 'eastus2'; VMSize = 'Standard_D8ads_v5'; OsType = 'Windows'; PowerState = 'VM running'; Id = $vmIds[1] }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.compute-virtualmachines.json" @(
+      @{ id = $vmIds[0]; name = 'avdhost-0'; properties = @{ hardwareProfile = @{ vmSize = 'Standard_D4ads_v5' }; storageProfile = @{ osDisk = @{ diskSizeGB = 64; diffDiskSettings = @{ option = 'Local' } } } } },
+      @{ id = $vmIds[1]; name = 'avdhost-1'; properties = @{ hardwareProfile = @{ vmSize = 'Standard_D8ads_v5' }; storageProfile = @{ osDisk = @{ diskSizeGB = 64; diffDiskSettings = @{ option = 'Local' } } } } }
+    )
+    Write-TestJson "$subDir/rebuild/resources/microsoft.desktopvirtualization-hostpools.json" @(
+      @{ id = $script:hpId; name = 'hp-contoso-finance'; location = 'eastus2'; properties = @{ managementType = 'Standard' } }
+    )
+
+    $outMixed = Join-Path $TestDrive 'out-w1-mixed'
+    $outFileMixed = & $script:facts -PackagePath $dir -KeyPath $script:w1Key -OutputPath $outMixed -SchemaPath $script:wave1Schema 6>$null
+    $textMixed = Get-Content -LiteralPath $outFileMixed -Raw
+    $errs = $null
+    Test-Json -Json $textMixed -SchemaFile $script:wave1Schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    $hpMixed = ($textMixed | ConvertFrom-Json).subscriptions[0].hostPools[0]
+    $hpMixed.sizing.vmSize | Should -BeNullOrEmpty
+    $hpMixed.sizing.osDiskSku | Should -Be 'Ephemeral'
+    $hpMixed.sizing.osDiskGiB | Should -Be 64
+    $hpMixed.sizing.currentHostCount | Should -Be 2
+    $hpMixed.sizing.deallocatedHostCount | Should -Be 0
+    $hpMixed.sizing.sessionHostConfigEnabled | Should -BeFalse
+    $hpMixed.regionalCapacityStatus | Should -Be 'unknown'
+
+    # Empty host pool: currentHostCount and deallocatedHostCount MUST be integer 0 (never null)
+    Write-TestJson "$subDir/avd-session-hosts.json" @()
+    $outEmpty = Join-Path $TestDrive 'out-w1-empty'
+    $outFileEmpty = & $script:facts -PackagePath $dir -KeyPath $script:w1Key -OutputPath $outEmpty -SchemaPath $script:wave1Schema 6>$null
+    $textEmpty = Get-Content -LiteralPath $outFileEmpty -Raw
+    Test-Json -Json $textEmpty -SchemaFile $script:wave1Schema -ErrorVariable errs -ErrorAction SilentlyContinue | Should -BeTrue -Because "$errs"
+    $hpEmpty = ($textEmpty | ConvertFrom-Json).subscriptions[0].hostPools[0]
+    $hpEmpty.sizing.vmSize | Should -BeNullOrEmpty
+    $hpEmpty.sizing.osDiskSku | Should -BeNullOrEmpty
+    $hpEmpty.sizing.osDiskGiB | Should -BeNullOrEmpty
+    $hpEmpty.sizing.currentHostCount | Should -Be 0
+    $hpEmpty.sizing.deallocatedHostCount | Should -Be 0
+    ($hpEmpty.sizing.currentHostCount -is [int] -or $hpEmpty.sizing.currentHostCount -is [long]) | Should -BeTrue
+    ($hpEmpty.sizing.deallocatedHostCount -is [int] -or $hpEmpty.sizing.deallocatedHostCount -is [long]) | Should -BeTrue
+    $hpEmpty.regionalCapacityStatus | Should -Be 'unknown'
+  }
+}
