@@ -1,12 +1,13 @@
 {
     "description": "Byte-identical copies of avd-assess's foundation contract files (contracts/README.md there), from release `release`. Each must match the file at commit; `manifest` is the SHA-256 of the release's datapackage.json, vendored at assess/datapackage.json (tests/Facts.Tests.ps1 checks the hashes, tests/Assess.Tests.ps1 runs the verifier). Update the files, commit, release, manifest and the hashes in one PR.",
     "source": "https://github.com/avd-ops/avd-assess",
-    "commit": "ae3b01126ec6adc1861c809522126ed0be3503c7",
-    "release": "v5.9.0",
-    "manifest": "21406ead6f4aaa50e444192017a3d5a531291d5f60e69d1ccf49a04d121c253d",
+    "commit": "56ca0d4a947218eeab4810cdcbcbde55e2d2e821",
+    "release": "v5.10.0",
+    "manifest": "f8ea0337f8a4a19f90f5b882415ca3cf7fe2cec26519f047737008026169b112",
     "files": {
-        "fact-register.json": "9f6f9d44dd09f9233fa67d75aea179746d4653337f481c32347aed689c16989c",
-        "current-state-facts.schema.json": "e2137e22e73c2cc9c2d86a53820320531d2008b90283c10e57be8773a00ef4c7",
+        "fact-register.json": "a43354703e3169a38f34f095a3aa1e005dfa612d85ecdcd22198f6b5f8013668",
+        "current-state-facts.schema.json": "596cca36c0099e3d08785ec3507898b6df5e2c7deb765cc2e2d54232795c3bda",
+        "measured-usage.schema.json": "455a4ec78bde90685a39fed6ce81a3df6408d20df8a3ecb6c1144fffae2f658b",
         "intake.schema.json": "fa602fc39aae9154adc62ae42ae4f56a0019f64cbc7384be557eb27d3e3d84d0",
         "intake-v2.schema.json": "28f07c402d4de2cc865fe480534c333e3fa498e4602c19984a9c58063e5b3f80",
         "interrogation-bundle-v2.schema.json": "0929f9d35686510a066c12cdfe1491bdc8b7adf4fb637d23fc149670d3539caa",
@@ -15,8 +16,10 @@
         "remediation-plan.schema.json": "e6eac145014877abffe652d9373972427d64d24f346b27dd37a711e98fba6ed7",
         "security-posture.schema.json": "fb68224700ea8be651a7f32f54d70acc181c7a53f98b04b38c919bd74973ed24",
         "estate-views.json": "c40b0935089f7ac1018672810d96c282856ed8ca871d6195138de6bda4204284",
-        "interrogation-pack.json": "e1bc2a109ef62d63ff8360322e95039a6df74ae80175fa6505df0cad31af356f",
-        "interrogation-pack.sha256": "18604faeb70795ebe2ab9d24556676fed8872d62466085f384abab22482052f5",
-        "cloud-environments.json": "4d1c7eb82fbe44295da88b2ff0021ce10c0a06cfdd3b10238af77ceab228c34c"
+        "interrogation-pack.json": "5dc919379468b951d1ce6d9a113bd4711baf5298b066451cb9e2a4d4d7d45388",
+        "interrogation-pack.sha256": "dbea3945361313ef4bb828b5064c7ac2fab79d238321f13052ac80b6c8de9278",
+        "cloud-environments.json": "4d1c7eb82fbe44295da88b2ff0021ce10c0a06cfdd3b10238af77ceab228c34c",
+        "workload-plan.schema.json": "b59a82822fd5ed9bb7f71f8e08f633fbf7da82d77db3033959006a10a026fb38",
+        "vm-skus.json": "945959113806d14b81e84de8f03e5313f8e7b77306e6e943af6d7aeeb04a62c2"
     }
 }

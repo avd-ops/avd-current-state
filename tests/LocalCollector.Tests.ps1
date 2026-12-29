@@ -448,11 +448,32 @@ Describe 'Synthetic profile tree, junction/reparse guard and bundle zip generati
     Test-Path -LiteralPath (Join-Path $stageDir 'examples/sample-as-built.html') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'site/assets/avd-ops.css') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'site/assets/disclaimer.json') -PathType Leaf | Should -BeTrue
+    foreach ($igFile in @(
+      'index.html',
+      'interrogate.css',
+      'interrogation-pack.json',
+      'interrogation-pack.sha256',
+      'interrogation-pack-pin.js',
+      'interrogation-pack-data.js',
+      'pricing-catalog.snapshot.json',
+      'pricing-catalog.lock.json',
+      'pricing-catalog-pin.js',
+      'pricing-catalog-data.js',
+      'interrogate-core.js',
+      'workload-plan-core.js',
+      'interrogate-ui.js'
+    )) {
+      Test-Path -LiteralPath (Join-Path $stageDir "site/interrogate/$igFile") -PathType Leaf | Should -BeTrue -Because "site/interrogate/$igFile must be staged"
+    }
     Test-Path -LiteralPath (Join-Path $stageDir 'LICENSE') -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath (Join-Path $stageDir 'tests') | Should -BeFalse
 
     $packed = & $builder -Root $script:root -StageDir $stageDir -ZipPath $zipPath -LocalScriptPath $localScript -PackOnly
     Test-Path -LiteralPath (Join-Path $stageDir 'SHA256SUMS.txt') -PathType Leaf | Should -BeTrue
+    $sumsText = Get-Content -LiteralPath (Join-Path $stageDir 'SHA256SUMS.txt') -Raw
+    $sumsText | Should -Match '(?m)^[0-9a-f]{64}  site/interrogate/index\.html$' -Because 'SHA256SUMS.txt must cover site/interrogate/index.html'
+    $sumsText | Should -Match '(?m)^[0-9a-f]{64}  site/interrogate/workload-plan-core\.js$'
+    $sumsText | Should -Match '(?m)^[0-9a-f]{64}  site/interrogate/interrogation-pack\.sha256$'
     Test-Path -LiteralPath $zipPath -PathType Leaf | Should -BeTrue
     Test-Path -LiteralPath "$zipPath.sha256" -PathType Leaf | Should -BeTrue
     $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()

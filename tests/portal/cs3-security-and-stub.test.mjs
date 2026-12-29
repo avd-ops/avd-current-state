@@ -150,7 +150,7 @@ test('Build-GhPagesStub emits exactly 5 locked redirect stubs preserving query a
       assert.doesNotMatch(html, /\r/, `${stub.relPath}: LF only`);
       assert.match(html, /Read-only community tool\. Use at your own risk\. No warranty\./, stub.relPath);
       assert.doesNotMatch(html, /not for production/i, stub.relPath);
-      assert.doesNotMatch(html, /portal\.js|assess-core\.js|assess-catalog\.js|status\.js|interrogate-ui\.mjs|engine\//i, stub.relPath);
+      assert.doesNotMatch(html, /portal\.js|assess-core\.js|assess-catalog\.js|status\.js|interrogate-ui\.(?:js|mjs)|interrogate-core\.js|workload-plan-core\.js|pricing-catalog-pin\.js|pricing-catalog-data\.js|interrogation-pack-pin\.js|interrogation-pack-data\.js|engine\//i, stub.relPath);
       assert.match(html, new RegExp(`<meta http-equiv="refresh" content="0; url=${stub.target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">`));
       assert.match(html, new RegExp(`<link rel="canonical" href="${stub.target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">`));
       assert.doesNotMatch(html, /innerHTML|outerHTML|document\.write|\beval\s*\(|new Function/);

@@ -251,6 +251,24 @@
                   }
                 },
                 "vmSizes": { "$ref": "#/$defs/countMap" },
+                "sizing": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Non-identifying host pool sizing baseline for brownfield rightsizing (ADR 0074).",
+                  "properties": {
+                    "vmSize": { "type": ["string", "null"], "pattern": "^Standard_[A-Za-z0-9_]{1,40}$" },
+                    "osDiskSku": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_]{2,40}$" },
+                    "osDiskGiB": { "type": ["integer", "null"], "minimum": 1 },
+                    "maxSessionLimit": { "type": ["integer", "null"], "minimum": 0 },
+                    "currentHostCount": { "$ref": "#/$defs/count" },
+                    "deallocatedHostCount": { "$ref": "#/$defs/count" },
+                    "sessionHostConfigEnabled": { "$ref": "#/$defs/flag" }
+                  }
+                },
+                "regionalCapacityStatus": {
+                  "enum": ["available", "constrained", "quota-exceeded", "unknown"],
+                  "description": "Least-privilege regional Compute SKU/quota headroom status (capacity-toolkit pattern); fails closed to unknown on denied or partial reads."
+                },
                 "imageSource": { "enum": ["gallery", "marketplace", "managed", "custom", "unknown"], "description": "Source kind of the session host image" },
                 "imageRegions": { "$ref": "#/$defs/count", "description": "Distinct Azure regions the gallery image version is replicated to" },
                 "images": {

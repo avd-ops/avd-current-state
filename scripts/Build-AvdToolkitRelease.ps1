@@ -8,7 +8,7 @@
     Supports two-phase signed release builds for Azure Artifact Signing:
     1. -StageOnly copies user-facing root PowerShell scripts, the optional standalone local collector,
        supporting directories (lib, assess, checks, contracts, drift, examples, local, rebuild,
-       signatures, site/assets, site/portal), and root docs/manifests into -StageDir.
+       signatures, site/assets, site/interrogate, site/portal), and root docs/manifests into -StageDir.
     2. After signing all .ps1, .psm1, and .psd1 files recursively inside -StageDir, -PackOnly writes
        SHA256SUMS.txt covering the post-signing bytes, compresses -StageDir into -ZipPath, and writes
        <ZipPath>.sha256.
@@ -94,6 +94,7 @@ $supportDirs = @(
     'rebuild',
     'signatures',
     'site/assets',
+    'site/interrogate',
     'site/portal'
 )
 $rootDocs = @(
