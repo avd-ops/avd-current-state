@@ -28048,7 +28048,7 @@
         "pricingBasis": "local-override",
         "dollarsStripped": true
       },
-      "expectedFingerprint": "sha256:f44322b667dbb41656ef6fb8a59f9d120ab7e18abd284a040b8cb711d3fc7b91",
+      "expectedFingerprint": "sha256:6115c04b0dfc3f235702ff73ed9e0274caa60443f9eafe2a2c0a17b5600ec108",
       "expectedWorkloadPlan": {
         "schema": "avd-workload-plan/v1",
         "exportMode": "public-redacted",
@@ -28151,10 +28151,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28185,7 +28183,6 @@
                   "projectedCpuUtilPct": 37.5,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -28243,10 +28240,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28277,7 +28272,6 @@
                   "projectedCpuUtilPct": 37.5,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -28335,10 +28329,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28369,7 +28361,6 @@
                   "projectedCpuUtilPct": 25.0,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -28427,10 +28418,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28461,7 +28450,6 @@
                   "projectedCpuUtilPct": 25.0,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.1689,
                 "isParetoOptimal": false
               },
               {
@@ -28519,10 +28507,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28553,7 +28539,6 @@
                   "projectedCpuUtilPct": 31.25,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -28611,10 +28596,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28645,7 +28628,6 @@
                   "projectedCpuUtilPct": 31.25,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.1543,
                 "isParetoOptimal": true
               },
               {
@@ -28703,10 +28685,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28737,7 +28717,6 @@
                   "projectedCpuUtilPct": 34.38,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -28795,10 +28774,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28829,7 +28806,6 @@
                   "projectedCpuUtilPct": 34.38,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.2175,
                 "isParetoOptimal": false
               },
               {
@@ -28887,10 +28863,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -28921,7 +28895,6 @@
                   "projectedCpuUtilPct": 34.38,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.1883,
                 "isParetoOptimal": false
               },
               {
@@ -28979,10 +28952,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29013,7 +28984,6 @@
                   "projectedCpuUtilPct": 34.38,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.1931,
                 "isParetoOptimal": false
               },
               {
@@ -29071,10 +29041,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29105,7 +29073,6 @@
                   "projectedCpuUtilPct": 34.38,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29163,10 +29130,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29197,7 +29162,6 @@
                   "projectedCpuUtilPct": 75.0,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29255,10 +29219,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29289,7 +29251,6 @@
                   "projectedCpuUtilPct": 15.63,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29347,10 +29308,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29381,7 +29340,6 @@
                   "projectedCpuUtilPct": 79.17,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29439,10 +29397,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29473,7 +29429,6 @@
                   "projectedCpuUtilPct": 79.86,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29531,10 +29486,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29569,7 +29522,6 @@
                   "projectedCpuUtilPct": 12.5,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29627,10 +29579,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29661,7 +29611,6 @@
                   "projectedCpuUtilPct": 1.56,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29719,10 +29668,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29753,7 +29700,6 @@
                   "projectedCpuUtilPct": 1.56,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29811,10 +29757,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29845,7 +29789,6 @@
                   "projectedCpuUtilPct": 12.5,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -29903,10 +29846,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -29937,7 +29878,6 @@
                   "projectedCpuUtilPct": 12.5,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.222,
                 "isParetoOptimal": false
               },
               {
@@ -29995,10 +29935,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30029,7 +29967,6 @@
                   "projectedCpuUtilPct": 6.25,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -30087,10 +30024,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30121,7 +30056,6 @@
                   "projectedCpuUtilPct": 6.25,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.416,
                 "isParetoOptimal": false
               },
               {
@@ -30179,10 +30113,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30213,7 +30145,6 @@
                   "projectedCpuUtilPct": 3.13,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -30271,10 +30202,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30305,7 +30234,6 @@
                   "projectedCpuUtilPct": 3.13,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.911,
                 "isParetoOptimal": false
               },
               {
@@ -30363,10 +30291,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30397,7 +30323,6 @@
                   "projectedCpuUtilPct": 3.13,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.784,
                 "isParetoOptimal": false
               },
               {
@@ -30455,10 +30380,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30489,7 +30412,6 @@
                   "projectedCpuUtilPct": 3.13,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": 0.805,
                 "isParetoOptimal": false
               },
               {
@@ -30547,10 +30469,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30581,7 +30501,6 @@
                   "projectedCpuUtilPct": 3.13,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -30639,10 +30558,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30673,7 +30590,6 @@
                   "projectedCpuUtilPct": 3.13,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -30731,10 +30647,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30765,7 +30679,6 @@
                   "projectedCpuUtilPct": 3.13,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -30823,10 +30736,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30857,7 +30768,6 @@
                   "projectedCpuUtilPct": 2.08,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -30915,10 +30825,8 @@
                     "minGiB": 1024,
                     "learnMinPoolTiB": 1,
                     "federalAvdTemplateFloorTiB": 4,
-                    "floorDeltaUsd": 0.14,
                     "maxIops": null,
-                    "sharesRequired": 1,
-                    "monthlyCostUsd": 0.21
+                    "sharesRequired": 1
                   }
                 },
                 "osDisk": {
@@ -30949,7 +30857,6 @@
                   "projectedCpuUtilPct": 0.69,
                   "stormIopsUtilPct": null
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -30966,7 +30873,6 @@
                   "concurrencyMode": "dedicated-1-to-1",
                   "densityBasis": "prior"
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": true
               },
               {
@@ -30983,7 +30889,6 @@
                   "concurrencyMode": "dedicated-3-to-1",
                   "densityBasis": "prior"
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -31000,7 +30905,6 @@
                   "concurrencyMode": "shared-non-persistent-1-to-1",
                   "densityBasis": "prior"
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -31015,7 +30919,6 @@
                   "sku": "byo-node",
                   "densityBasis": "prior"
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -31030,7 +30933,6 @@
                   "sku": "byo-node",
                   "densityBasis": "prior"
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               },
               {
@@ -31045,7 +30947,6 @@
                   "hosts": 25,
                   "densityBasis": "prior"
                 },
-                "costPerModeledUserHour": null,
                 "isParetoOptimal": false
               }
             ],
@@ -31083,209 +30984,7 @@
                 "avd-hybrid:byo",
                 "retain-physical-pc:local"
               ],
-              "runnerUpSimplicityCallouts": [],
-              "quoteRequiredAlternatives": [
-                {
-                  "candidateId": "avd-pooled:Standard_D16ads_v5",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_D16as_v6",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_D2ads_v5",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_D4ads_v5",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_D8ads_v5",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_D8d_v5",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_E8as_v5",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_F8s_v2",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_NV12ads_A10_v5",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-pooled:Standard_NV36ads_A10_v5",
-                  "target": "avd-pooled",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_B2s",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_D16ads_v5",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_D16as_v6",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_D2ads_v5",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_D4ads_v5",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_D8ads_v5",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_D8d_v5",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_E8as_v5",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_F8s_v2",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_NV12ads_A10_v5",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "avd-personal:Standard_NV36ads_A10_v5",
-                  "target": "avd-personal",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "win365-flex-shared:4vcpu_16gb_128gb",
-                  "target": "win365-flex-shared",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/user/mo",
-                  "breakEvenPerUnitUsd": 26.61,
-                  "guidance": "Wins vs. primary if quoted <= $26.61/user/mo"
-                },
-                {
-                  "candidateId": "azure-local:byo",
-                  "target": "azure-local",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/physical-core/mo + $/active-vCPU/mo",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local quote in $/physical-core/mo + $/active-vCPU/mo (hint: 1 physical cores, 1 active vCPUs)."
-                },
-                {
-                  "candidateId": "avd-hybrid:byo",
-                  "target": "avd-hybrid",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                },
-                {
-                  "candidateId": "retain-physical-pc:local",
-                  "target": "retain-physical-pc",
-                  "status": "partial-quote-required",
-                  "billingUnit": "$/month",
-                  "breakEvenPerUnitUsd": null,
-                  "guidance": "Supply local override quote to evaluate recurring TCO."
-                }
-              ]
+              "runnerUpSimplicityCallouts": []
             },
             "handoff": {
               "type": "deploy-config-seed",
@@ -31302,7 +31001,7 @@
             }
           }
         ],
-        "planFingerprint": "sha256:f44322b667dbb41656ef6fb8a59f9d120ab7e18abd284a040b8cb711d3fc7b91"
+        "planFingerprint": "sha256:6115c04b0dfc3f235702ff73ed9e0274caa60443f9eafe2a2c0a17b5600ec108"
       },
       "overrides": {
         "schema": "avd-pricing-overrides/v1",

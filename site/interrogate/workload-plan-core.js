@@ -182,8 +182,52 @@
     'dualRunPeakMonthUsd',
     'recurringMonthlyTco',
     'monthlyUsd',
-    'annualUsd'
+    'annualUsd',
+    'costPerGoodUserHour',
+    'costPerModeledUserHour',
+    'deltaMonthlyUsd',
+    'breakEvenPerUnitUsd',
+    'monthlyCostUsd',
+    'floorDeltaUsd',
+    'effectiveHourlyUsd',
+    'commitmentHourlyUsd',
+    'partialMinActiveCommitmentMonthlyUsd'
   ]);
+  const OVERRIDE_DOLLAR_PROSE_KEYS = new Set(['callout', 'guidance']);
+  const OVERRIDE_DOLLAR_PROSE_RE = /\$\s*\d/;
+  const OVERRIDE_TOP_LEVEL_KEYS = new Set([
+    '$schema',
+    'schema',
+    'exportable',
+    'effectiveDate',
+    'vmRates',
+    'windows365Monthly',
+    'hybridAndLocal',
+    'licensingDeltaMonthly',
+    'physicalPcBaseline'
+  ]);
+  const OVERRIDE_VM_KEY_RE = /^(commercial|usgov):[A-Za-z0-9]{2,32}:Standard_[A-Za-z0-9_]{2,40}$/;
+  const OVERRIDE_VM_METER_KEYS = new Set([
+    'ahbHourly',
+    'windowsPaygHourly',
+    'sp1yHourly',
+    'sp3yHourly',
+    'ri1yTotal',
+    'ri3yTotal'
+  ]);
+  const OVERRIDE_W365_KEY_RE = /^[a-z0-9-]+:(enterprise|flex-dedicated|flex-shared|reserve):[A-Za-z0-9_]+$/;
+  const OVERRIDE_HYBRID_KEYS = new Set([
+    'azureLocalPhysicalCoreMonthly',
+    'azureLocalActiveVcpuMonthly',
+    'avdHybridUserFeeMonthly',
+    'arcWsPaygHourly',
+    'ws2016EsuMonthly'
+  ]);
+  const OVERRIDE_LIC_KEY_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+  const OVERRIDE_BILLING_UNITS = new Set(['perHour', 'perMonth', 'perTermUpfront']);
+  const OVERRIDE_PRICE_SEMANTICS = new Set(['hourly', 'upfront-total', 'monthly']);
+  const OVERRIDE_DATE_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+  const OVERRIDE_PC_KEYS = new Set(['deviceCostUsd', 'accessoriesUsd', 'refreshMonths', 'supportMonthlyUsd']);
 
   const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const UUID_RE = /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/;
@@ -410,8 +454,8 @@
   }
 
   function applyKAnonymityAndComplementarySuppression(cohorts, k = 10) {
-    if (typeof k === 'boolean' || typeof k !== 'number' || !Number.isInteger(k) || k < 1) {
-      throw new Error('k must be a positive integer');
+    if (typeof k === 'boolean' || typeof k !== 'number' || !Number.isInteger(k) || k < 10) {
+      throw new RangeError('k must be an integer >= 10');
     }
     let visible = [];
     let anySuppressed = false;
@@ -512,6 +556,9 @@
           if (typeof v === 'number') return true;
           if (typeof v === 'object' && containsNumericValue(v)) return true;
         }
+        if (OVERRIDE_DOLLAR_PROSE_KEYS.has(k) && typeof v === 'string' && OVERRIDE_DOLLAR_PROSE_RE.test(v)) {
+          return true;
+        }
         if (hasExactOverrideDollars(v)) return true;
       }
     }
@@ -529,7 +576,11 @@
       if (obj && typeof obj === 'object') {
         const out = {};
         for (const [k, v] of Object.entries(obj)) {
-          if (EXACT_DOLLAR_KEYS.has(k)) continue;
+          if (EXACT_DOLLAR_KEYS.has(k) || k === 'quoteRequiredAlternatives') continue;
+          if (k === 'runnerUpSimplicityCallouts') {
+            out[k] = [];
+            continue;
+          }
           out[k] = strip(v);
         }
         return out;
@@ -601,15 +652,227 @@
     throw new PricingError(`Unsupported reservation termYears: ${String(termYears)}`);
   }
 
-  function parsePricingOverrides(rawBytesOrStr) {
-    const data = ig.parseBoundedJson(rawBytesOrStr, { maxBytes: MAX_JSON_BYTES, maxDepth: MAX_JSON_DEPTH });
+  function normalizeOsFamily(raw) {
+    const norm = String(raw === undefined || raw === null ? 'client' : raw).trim().toLowerCase();
+    if (!norm || norm === 'client' || norm === 'windows-client') return 'client';
+    if (norm === 'server' || norm === 'windows-server') return 'server';
+    return norm;
+  }
+
+  function validateOverrideMeter(meterObj, label) {
+    const [val, status] = resolveMeter(meterObj);
+    if (val !== null) {
+      for (const k of Object.keys(meterObj)) {
+        if (k !== 'value' && k !== 'billingUnit' && k !== 'priceSemantics') {
+          throw new PricingError(`${label}: unexpected property "${k}"`);
+        }
+      }
+      if (!OVERRIDE_BILLING_UNITS.has(meterObj.billingUnit)) {
+        throw new PricingError(`${label}: invalid billingUnit "${String(meterObj.billingUnit)}"`);
+      }
+      if (!OVERRIDE_PRICE_SEMANTICS.has(meterObj.priceSemantics)) {
+        throw new PricingError(`${label}: invalid priceSemantics "${String(meterObj.priceSemantics)}"`);
+      }
+      return { value: val, billingUnit: meterObj.billingUnit, priceSemantics: meterObj.priceSemantics };
+    }
+    for (const k of Object.keys(meterObj)) {
+      if (k !== 'status' && k !== 'reason') {
+        throw new PricingError(`${label}: unexpected property "${k}"`);
+      }
+    }
+    if (meterObj.reason !== undefined && (typeof meterObj.reason !== 'string' || meterObj.reason.length < 1)) {
+      throw new PricingError(`${label}: reason must be a non-empty string`);
+    }
+    return meterObj.reason !== undefined ? { status, reason: meterObj.reason } : { status };
+  }
+
+  function validatePricingOverrides(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data) || data.schema !== 'avd-pricing-overrides/v1') {
       throw new PricingError('Invalid overrides schema (expected avd-pricing-overrides/v1)');
     }
     if (data.exportable !== false) {
       throw new PricingError("avd-pricing-overrides/v1 must declare 'exportable': false");
     }
+    for (const k of Object.keys(data)) {
+      if (!OVERRIDE_TOP_LEVEL_KEYS.has(k)) {
+        throw new PricingError(`avd-pricing-overrides/v1 contains disallowed property "${k}"`);
+      }
+    }
+    if (data.effectiveDate !== undefined && (typeof data.effectiveDate !== 'string' || !OVERRIDE_DATE_RE.test(data.effectiveDate))) {
+      throw new PricingError('avd-pricing-overrides/v1 effectiveDate must be YYYY-MM-DD');
+    }
+    if (data.vmRates !== undefined) {
+      if (!data.vmRates || typeof data.vmRates !== 'object' || Array.isArray(data.vmRates)) {
+        throw new PricingError('avd-pricing-overrides/v1 vmRates must be an object');
+      }
+      for (const [vmKey, meters] of Object.entries(data.vmRates)) {
+        if (!OVERRIDE_VM_KEY_RE.test(vmKey)) {
+          throw new PricingError(`Invalid vmRates key "${vmKey}"`);
+        }
+        if (!meters || typeof meters !== 'object' || Array.isArray(meters) || Object.keys(meters).length < 1) {
+          throw new PricingError(`vmRates["${vmKey}"] must be a non-empty object`);
+        }
+        for (const [mk, mv] of Object.entries(meters)) {
+          if (!OVERRIDE_VM_METER_KEYS.has(mk)) {
+            throw new PricingError(`Invalid vmRates meter "${mk}" under "${vmKey}"`);
+          }
+          validateOverrideMeter(mv, `vmRates["${vmKey}"].${mk}`);
+        }
+      }
+    }
+    if (data.windows365Monthly !== undefined) {
+      if (!data.windows365Monthly || typeof data.windows365Monthly !== 'object' || Array.isArray(data.windows365Monthly)) {
+        throw new PricingError('avd-pricing-overrides/v1 windows365Monthly must be an object');
+      }
+      for (const [wk, wv] of Object.entries(data.windows365Monthly)) {
+        if (!OVERRIDE_W365_KEY_RE.test(wk)) {
+          throw new PricingError(`Invalid windows365Monthly key "${wk}"`);
+        }
+        validateOverrideMeter(wv, `windows365Monthly["${wk}"]`);
+      }
+    }
+    if (data.hybridAndLocal !== undefined) {
+      if (!data.hybridAndLocal || typeof data.hybridAndLocal !== 'object' || Array.isArray(data.hybridAndLocal)) {
+        throw new PricingError('avd-pricing-overrides/v1 hybridAndLocal must be an object');
+      }
+      for (const [hk, hv] of Object.entries(data.hybridAndLocal)) {
+        if (!OVERRIDE_HYBRID_KEYS.has(hk)) {
+          throw new PricingError(`Invalid hybridAndLocal key "${hk}"`);
+        }
+        validateOverrideMeter(hv, `hybridAndLocal.${hk}`);
+      }
+    }
+    if (data.licensingDeltaMonthly !== undefined) {
+      if (!data.licensingDeltaMonthly || typeof data.licensingDeltaMonthly !== 'object' || Array.isArray(data.licensingDeltaMonthly)) {
+        throw new PricingError('avd-pricing-overrides/v1 licensingDeltaMonthly must be an object');
+      }
+      for (const [lk, lv] of Object.entries(data.licensingDeltaMonthly)) {
+        if (!OVERRIDE_LIC_KEY_RE.test(lk)) {
+          throw new PricingError(`Invalid licensingDeltaMonthly key "${lk}"`);
+        }
+        validateOverrideMeter(lv, `licensingDeltaMonthly["${lk}"]`);
+      }
+    }
+    if (data.physicalPcBaseline !== undefined) {
+      const pc = data.physicalPcBaseline;
+      if (!pc || typeof pc !== 'object' || Array.isArray(pc)) {
+        throw new PricingError('avd-pricing-overrides/v1 physicalPcBaseline must be an object');
+      }
+      for (const k of Object.keys(pc)) {
+        if (!OVERRIDE_PC_KEYS.has(k)) {
+          throw new PricingError(`Invalid physicalPcBaseline property "${k}"`);
+        }
+      }
+      if (typeof pc.deviceCostUsd !== 'number' || !Number.isFinite(pc.deviceCostUsd) || pc.deviceCostUsd < 0) {
+        throw new PricingError('physicalPcBaseline.deviceCostUsd must be a number >= 0');
+      }
+      if (typeof pc.refreshMonths !== 'number' || !Number.isInteger(pc.refreshMonths) || pc.refreshMonths < 1) {
+        throw new PricingError('physicalPcBaseline.refreshMonths must be an integer >= 1');
+      }
+      for (const optKey of ['accessoriesUsd', 'supportMonthlyUsd']) {
+        if (pc[optKey] !== undefined && (typeof pc[optKey] !== 'number' || !Number.isFinite(pc[optKey]) || pc[optKey] < 0)) {
+          throw new PricingError(`physicalPcBaseline.${optKey} must be a number >= 0`);
+        }
+      }
+    }
     return data;
+  }
+
+  function scrubStaleRegionData(regionData) {
+    const scrub = (node) => {
+      if (Array.isArray(node)) return node.map(scrub);
+      if (node && typeof node === 'object') {
+        if (
+          Object.prototype.hasOwnProperty.call(node, 'value')
+          && typeof node.value === 'number'
+          && !Object.prototype.hasOwnProperty.call(node, 'status')
+        ) {
+          return { status: 'unknown', reason: 'stale_price_snapshot' };
+        }
+        const out = {};
+        for (const [k, v] of Object.entries(node)) {
+          out[k] = scrub(v);
+        }
+        return out;
+      }
+      return node;
+    };
+    return scrub(regionData);
+  }
+
+  function applyPricingOverridesToRegionData(regionData, overrides, { cloudKey, region, win365CloudTopology }) {
+    const out = deepClonePlain(regionData || {});
+    if (!overrides) return out;
+
+    if (overrides.vmRates && out.vms && typeof out.vms === 'object') {
+      const prefix = `${cloudKey}:${region}:`;
+      for (const [vmKey, meters] of Object.entries(overrides.vmRates)) {
+        if (!vmKey.startsWith(prefix)) continue;
+        const sku = vmKey.slice(prefix.length);
+        if (!out.vms[sku] || typeof out.vms[sku] !== 'object') continue;
+        for (const [mk, mv] of Object.entries(meters)) {
+          out.vms[sku][mk] = deepClonePlain(mv);
+        }
+      }
+    }
+
+    if (overrides.windows365Monthly) {
+      const edMap = {
+        enterprise: 'enterprise',
+        'flex-dedicated': 'flexDedicated',
+        'flex-shared': 'flexShared',
+        reserve: 'reserve'
+      };
+      const regionLower = String(region || '').toLowerCase();
+      const cloudLower = String(cloudKey || '').toLowerCase();
+      const topoLower = String(win365CloudTopology || '').toLowerCase();
+      const priority = (scope) => {
+        if (scope === regionLower) return 3;
+        if (scope === topoLower) return 2;
+        if (scope === cloudLower) return 1;
+        return 0;
+      };
+      const bestByTarget = new Map();
+      for (const [wk, wv] of Object.entries(overrides.windows365Monthly)) {
+        const parts = wk.split(':');
+        const p = priority(parts[0].toLowerCase());
+        if (p === 0) continue;
+        const slotKey = `${parts[1]}:${parts[2]}`;
+        const prev = bestByTarget.get(slotKey);
+        if (!prev || p >= prev.p) {
+          bestByTarget.set(slotKey, { p, edition: parts[1], sku: parts[2], meter: wv });
+        }
+      }
+      if (bestByTarget.size > 0) {
+        if (!out.windows365Monthly || typeof out.windows365Monthly !== 'object' || Object.prototype.hasOwnProperty.call(out.windows365Monthly, 'status')) {
+          out.windows365Monthly = {};
+        }
+        for (const entry of bestByTarget.values()) {
+          const edKey = edMap[entry.edition];
+          if (!edKey) continue;
+          if (!out.windows365Monthly[edKey] || typeof out.windows365Monthly[edKey] !== 'object') {
+            out.windows365Monthly[edKey] = {};
+          }
+          out.windows365Monthly[edKey][entry.sku] = deepClonePlain(entry.meter);
+        }
+      }
+    }
+
+    if (overrides.hybridAndLocal) {
+      if (!out.hybridAndLocal || typeof out.hybridAndLocal !== 'object' || Object.prototype.hasOwnProperty.call(out.hybridAndLocal, 'status')) {
+        out.hybridAndLocal = {};
+      }
+      for (const [hk, hv] of Object.entries(overrides.hybridAndLocal)) {
+        out.hybridAndLocal[hk] = deepClonePlain(hv);
+      }
+    }
+
+    return out;
+  }
+
+  function parsePricingOverrides(rawBytesOrStr) {
+    const data = ig.parseBoundedJson(rawBytesOrStr, { maxBytes: MAX_JSON_BYTES, maxDepth: MAX_JSON_DEPTH });
+    return validatePricingOverrides(data);
   }
 
   function mapCloudEnvironment(cloudEnv, { gccTopology = 'gcc-fedramp' } = {}) {
@@ -2124,7 +2387,7 @@
     const needsLocalAdmin = Boolean(cohort.needsLocalAdmin);
     const strict1to1 = Boolean(cohort.strict1to1Isolation);
     const multiSessionRequired = Boolean(cohort.multiSessionRequired);
-    const osFamily = String(cohort.osFamily || 'client').toLowerCase();
+    const osFamily = normalizeOsFamily(cohort.osFamily);
     const identityLane = String(cohort.identityLane || 'entra-id').toLowerCase();
     const gatewayPlRequired = Boolean(cohort.gatewayPrivateLinkRequired);
     const gpuRequired = Boolean(cohort.gpuRequired);
@@ -2484,7 +2747,7 @@
         licensingDeltaPerUserMonthly: Number(cohort.licensingDeltaPerUserMonthly || 0.0),
         externalUserAccessTier: cohort.externalUserAccessTier || null,
         cloudEnv,
-        isClientOs: String(cohort.osFamily || 'client').toLowerCase() === 'client',
+        isClientOs: normalizeOsFamily(cohort.osFamily) === 'client',
         regionExternalRates: regionData.externalUserAccessMonthly || null,
         dualRunOneTimeUsd: Number(cohort.dualRunOneTimeUsd || 0.0)
       });
@@ -2623,7 +2886,7 @@
     };
   }
 
-  function buildHybridOrLocalCandidate(target, cohort) {
+  function buildHybridOrLocalCandidate(target, cohort, regionData = {}) {
     if (target === 'retain-physical-pc') {
       const pcCfg = cohort.physicalPcBaseline;
       const userCount = Math.trunc(Number(cohort.userCount));
@@ -2659,21 +2922,56 @@
       };
     }
 
+    const userCount = Math.trunc(Number(cohort.userCount || 0));
+    const hl = (regionData && typeof regionData === 'object' && regionData.hybridAndLocal && typeof regionData.hybridAndLocal === 'object')
+      ? regionData.hybridAndLocal
+      : {};
+    let monthly = null;
+    let status = 'partial-quote-required';
+    let statusReason = 'quote-required';
+
+    if (target === 'avd-hybrid' && Object.prototype.hasOwnProperty.call(hl, 'avdHybridUserFeeMonthly')) {
+      const [userFee, st] = resolveMeter(hl.avdHybridUserFeeMonthly);
+      if (userFee !== null) {
+        monthly = roundUsd(decMul(userFee, userCount));
+        status = 'priced';
+        statusReason = null;
+      } else if (st) {
+        statusReason = st;
+      }
+    } else if (target === 'azure-local' && Object.prototype.hasOwnProperty.call(hl, 'azureLocalPhysicalCoreMonthly')) {
+      const [coreRate, st] = resolveMeter(hl.azureLocalPhysicalCoreMonthly);
+      const [vcpuRate] = Object.prototype.hasOwnProperty.call(hl, 'azureLocalActiveVcpuMonthly')
+        ? resolveMeter(hl.azureLocalActiveVcpuMonthly)
+        : [0.0, null];
+      if (coreRate !== null) {
+        const physicalCores = Math.max(1, Math.trunc(Number(cohort.physicalCores || Math.ceil(Math.max(1, userCount) / 4))));
+        const activeVcpus = Math.max(0, Math.trunc(Number(cohort.activeVcpus !== undefined ? cohort.activeVcpus : userCount)));
+        const coreCost = decMul(coreRate, physicalCores);
+        const vcpuCost = vcpuRate !== null ? decMul(vcpuRate, activeVcpus) : parseDecimal(0);
+        monthly = roundUsd(decAdd(coreCost, vcpuCost));
+        status = 'priced';
+        statusReason = null;
+      } else if (st) {
+        statusReason = st;
+      }
+    }
+
     return {
       candidateId: `${target}:byo`,
       target,
-      status: 'partial-quote-required',
-      statusReason: 'quote-required',
+      status,
+      statusReason,
       opsOverheadTier: OPS_OVERHEAD_TIER[target],
       uxIsolationFitRank: 1,
       sovereignFitRank: 2,
       sizing: { sku: 'byo-node', densityBasis: 'prior' },
-      recurringMonthlyTco: null,
+      recurringMonthlyTco: monthly,
       costBreakdown: {
-        compute: null,
+        compute: monthly,
         computeMeterName: `hybrid.${target}`,
-        osDisk: null,
-        profileStorage: null,
+        osDisk: status === 'priced' ? 0.0 : null,
+        profileStorage: status === 'priced' ? 0.0 : null,
         profileStorageFloor: 0.0,
         backup: 0.0,
         licensingDelta: 0.0,
@@ -2697,6 +2995,9 @@
       kAnonymity = 10
     } = {}
   ) {
+    if (typeof kAnonymity === 'boolean' || typeof kAnonymity !== 'number' || !Number.isInteger(kAnonymity) || kAnonymity < 10) {
+      throw new RangeError('kAnonymity must be an integer >= 10');
+    }
     const cloudEnv = String((intake && intake.cloudEnvironment) || 'commercial').toLowerCase();
     const region = String((intake && intake.region) || 'eastus2');
     const gccTopology = String((intake && intake.gccTopology) || 'gcc-fedramp');
@@ -2708,8 +3009,21 @@
     const inputConfidence = String((intake && intake.inputConfidence) || 'prior');
 
     const mapping = mapCloudEnvironment(cloudEnv, { gccTopology });
-    const regionData = getRegionData(catalog, cloudEnv, region, { gccTopology }) || {};
+    const isStaleCatalog = Boolean(catalog && (catalog._stalePriceSnapshot === true || catalog._pricingStatus === 'unknown'));
     const customOverridesApplied = overrides !== null && overrides !== undefined;
+    const validatedOverrides = customOverridesApplied ? validatePricingOverrides(deepClonePlain(overrides)) : null;
+
+    let regionData = deepClonePlain(getRegionData(catalog, cloudEnv, region, { gccTopology }) || {});
+    if (isStaleCatalog) {
+      regionData = scrubStaleRegionData(regionData);
+    }
+    if (validatedOverrides) {
+      regionData = applyPricingOverridesToRegionData(regionData, validatedOverrides, {
+        cloudKey: mapping.pricingCloudKey,
+        region,
+        win365CloudTopology: mapping.win365CloudTopology
+      });
+    }
 
     const rawCohorts = Array.isArray(intake && intake.cohorts) ? [...intake.cohorts] : [];
     const { visible: visibleInputs, hasSuppressedSmallCohorts: hasSuppressed } =
@@ -2722,14 +3036,29 @@
     const dualRunParts = [];
     let unpricedCount = 0;
     let hasQuoteRequired = false;
-    let hasUnknownMeters = false;
+    let hasUnknownMeters = isStaleCatalog;
     let totalEstateHosts = 0;
 
-    visibleInputs.forEach((cohort, idx) => {
+    visibleInputs.forEach((rawCohort, idx) => {
+      const cohort = deepClonePlain(rawCohort);
       const rawId = String(cohort.rawId !== undefined ? cohort.rawId : (cohort.cohortId !== undefined ? cohort.cohortId : `cohort-${idx}`));
       const cohortId = generateSaltedCohortId(rawId, saltBytes);
       const personaId = String(cohort.personaId || 'knowledge-worker');
       const cConf = String(cohort.inputConfidence || inputConfidence);
+
+      if (validatedOverrides) {
+        if (validatedOverrides.physicalPcBaseline && !cohort.physicalPcBaseline) {
+          cohort.physicalPcBaseline = deepClonePlain(validatedOverrides.physicalPcBaseline);
+        }
+        if (validatedOverrides.licensingDeltaMonthly) {
+          const ldMap = validatedOverrides.licensingDeltaMonthly;
+          const ldEntry = ldMap[rawId] || ldMap[personaId] || ldMap.default;
+          if (ldEntry) {
+            const [ldVal] = resolveMeter(ldEntry);
+            if (ldVal !== null) cohort.licensingDeltaPerUserMonthly = ldVal;
+          }
+        }
+      }
 
       const { feasible: feasibleTargets, eliminated } = stage1EliminateTargets(cohort, { cloudEnv, gccTopology });
       const candidates = [];
@@ -2745,7 +3074,7 @@
         } else if (WIN365_TARGETS.has(target)) {
           candidates.push(buildWin365Candidate(target, cohort, regionData, { cloudEnv, gccTopology }));
         } else {
-          candidates.push(buildHybridOrLocalCandidate(target, cohort));
+          candidates.push(buildHybridOrLocalCandidate(target, cohort, regionData));
         }
       }
 
@@ -2841,12 +3170,27 @@
       cohortEntry.regionalCapacityStatus = quotaAgg.regionalCapacityStatus;
     }
 
-    const forResult = computeForStandingLandingZone(forPreset, regionData, {
-      totalEstateHosts,
-      isReusedWorkspace: isReusedWs,
-      defaultRouting
-    });
+    const forResult = (isStaleCatalog && forPreset !== 'none')
+      ? {
+          preset: forPreset,
+          scope: 'landing-zone-estate',
+          isReusedWorkspace: isReusedWs,
+          nonApplesToApplesVsW365: false,
+          status: 'unknown',
+          monthlyUsd: null,
+          components: {},
+          missingMeters: ['stale_price_snapshot']
+        }
+      : computeForStandingLandingZone(forPreset, regionData, {
+          totalEstateHosts,
+          isReusedWorkspace: isReusedWs,
+          defaultRouting
+        });
     if (forResult.status !== 'priced') hasUnknownMeters = true;
+    const unknownMeters = [...(forResult.missingMeters || [])];
+    if (isStaleCatalog && !unknownMeters.includes('stale_price_snapshot')) {
+      unknownMeters.push('stale_price_snapshot');
+    }
 
     const pricedTotal = (unpricedCount > 0 || hasUnknownMeters) ? null : addUsd(...pricedCompleteParts);
     const partialSubtotal = pricedCompleteParts.length > 0
@@ -2859,7 +3203,7 @@
       exportable: !customOverridesApplied,
       pricingCatalogSha256: (catalog && catalog._catalogSha256) || `sha256:${'0'.repeat(64)}`,
       pricedAtUtc: (catalog && catalog.pricedAtUtc) || '',
-      stalePriceSnapshot: Boolean(catalog && catalog._stalePriceSnapshot),
+      stalePriceSnapshot: isStaleCatalog,
       pricingBasis: customOverridesApplied
         ? 'local-override'
         : (hasQuoteRequired ? 'mixed-with-quote-required' : 'retail-list'),
@@ -2874,7 +3218,7 @@
         includedDualRunLayer: visibleInputs.some((c) => Number(c.dualRunOneTimeUsd || 0) > 0),
         includedPhysicalPcBaseline: visibleInputs.some((c) => c.physicalPcBaseline !== null && c.physicalPcBaseline !== undefined),
         excludedMeters: [],
-        unknownMeters: [...(forResult.missingMeters || [])],
+        unknownMeters,
         ceilingGateSeparate: true,
         survivingCohortsOnly: true,
         forStandingScope: 'landing-zone-estate'
@@ -3050,10 +3394,12 @@
     computePlanFingerprint,
     applyKAnonymityAndComplementarySuppression,
     generateSaltedCohortId,
+    hasExactOverrideDollars,
     stripOverrideDollars,
     enforceExportPolicy,
     resolveMeter,
     riHourlyFromTotal,
+    normalizeOsFamily,
     parsePricingOverrides,
     mapCloudEnvironment,
     getRegionData,

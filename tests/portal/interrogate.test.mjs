@@ -162,6 +162,16 @@ test('Gate 1: vendored pack & catalog match external SHA-256, lock/pin parity, L
     saltBytes: wpFixtures.cases[0].saltHex
   });
   assert.equal(stalePlan.stalePriceSnapshot, true);
+  assert.equal(stalePlan.estateSummary.pricedCompleteTotalUsd, null);
+  assert.equal(stalePlan.estateSummary.hasUnknownMeters, true);
+  assert.ok(stalePlan.tcoDisclosure.unknownMeters.includes('stale_price_snapshot'));
+  for (const cohort of stalePlan.cohorts) {
+    assert.equal(cohort.recommendation.primaryCandidateId, null);
+    for (const cand of cohort.candidates) {
+      assert.equal(cand.status, 'partial-quote-required');
+      assert.equal(cand.recurringMonthlyTco, null);
+    }
+  }
   assert.match(wp.renderWorkloadPlanMarkdown(stalePlan), /stale_price_snapshot/);
 
   await assert.rejects(() => ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
@@ -1222,4 +1232,242 @@ test('Wave 2: interrogate-ui.js enforces textContent-only DOM updates and pagehi
   listeners.pageshow[0]({ persisted: true });
   assert.equal(nodes.get('overrides-file').value, '');
   assert.equal(nodes.get('workload-plan-preview').textContent, '');
+});
+
+test('PR #230 review regressions: full override redaction, k >= 10 floor, override pricing, stale fail-closed, osFamily, and UI invalidation', async () => {
+  const catBytes = readBytes('site/interrogate/pricing-catalog.snapshot.json');
+  const wpFixtures = JSON.parse(read('tests/portal/fixtures/workload-conformance-transcripts.json'));
+  const catalog = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: SNAPSHOT_WARN_DAYS,
+    nowUtc: CATALOG_PRICED_AT_UTC,
+    strictLf: true
+  });
+
+  // 1. Full override dollar redaction: w4a has zero leaked dollar keys or prose amounts.
+  const w4a = wpFixtures.cases.find((c) => c.id === 'w4a-custom-overrides-public-redacted');
+  const w4aPlan = wp.buildWorkloadPlan(w4a.intake, catalog, {
+    overrides: w4a.overrides,
+    exportMode: 'public-redacted',
+    saltBytes: w4a.saltHex
+  });
+  assert.equal(wp.hasExactOverrideDollars(w4aPlan), false);
+  const forbiddenOverrideKeys = new Set([
+    'costPerGoodUserHour',
+    'costPerModeledUserHour',
+    'deltaMonthlyUsd',
+    'breakEvenPerUnitUsd',
+    'monthlyCostUsd',
+    'floorDeltaUsd',
+    'effectiveHourlyUsd',
+    'commitmentHourlyUsd',
+    'partialMinActiveCommitmentMonthlyUsd',
+    'quoteRequiredAlternatives'
+  ]);
+  const walkKeys = (node) => {
+    if (Array.isArray(node)) { node.forEach(walkKeys); return; }
+    if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) {
+        assert.equal(forbiddenOverrideKeys.has(k), false, `w4a leaked dollar key "${k}"`);
+        if (k === 'runnerUpSimplicityCallouts') assert.deepEqual(v, []);
+        walkKeys(v);
+      }
+    }
+  };
+  walkKeys(w4aPlan);
+  for (const probe of [
+    { costPerGoodUserHour: 0.03 },
+    { costPerModeledUserHour: 0.04 },
+    { deltaMonthlyUsd: 12.0 },
+    { breakEvenPerUnitUsd: 33.0 },
+    { monthlyCostUsd: 18.1 },
+    { floorDeltaUsd: 4.5 },
+    { effectiveHourlyUsd: 0.25 },
+    { commitmentHourlyUsd: 0.18 },
+    { partialMinActiveCommitmentMonthlyUsd: 90.0 },
+    { callout: 'Costs +$12.00/mo more' },
+    { guidance: 'Wins if <= $33.00/user/mo' }
+  ]) {
+    assert.equal(wp.hasExactOverrideDollars(probe), true, `expected detection for ${JSON.stringify(probe)}`);
+  }
+
+  // 2. k >= 10 privacy floor strictly enforced.
+  assert.throws(() => wp.applyKAnonymityAndComplementarySuppression([{ userCount: 5 }], 9), RangeError);
+  assert.throws(() => wp.applyKAnonymityAndComplementarySuppression([{ userCount: 5 }], 1), RangeError);
+  assert.throws(() => wp.buildWorkloadPlan(wpFixtures.cases[0].intake, catalog, { kAnonymity: 1 }), RangeError);
+  assert.throws(() => wp.buildWorkloadPlan(wpFixtures.cases[0].intake, catalog, { kAnonymity: 9 }), RangeError);
+
+  // 3. Valid overrides actually change computed TCOs; invalid overrides rejected.
+  const baseIntake = wpFixtures.cases[0].intake;
+  const baseline = wp.buildWorkloadPlan(baseIntake, catalog, {
+    exportMode: 'local-attach',
+    saltBytes: wpFixtures.cases[0].saltHex
+  });
+  const customOverrides = {
+    schema: 'avd-pricing-overrides/v1',
+    exportable: false,
+    vmRates: {
+      'commercial:centralus:Standard_D4as_v6': {
+        ahbHourly: { value: 0.05, billingUnit: 'perHour', priceSemantics: 'hourly' }
+      }
+    },
+    windows365Monthly: {
+      'commercial:enterprise:4vcpu_16gb_128gb': { value: 25, billingUnit: 'perMonth', priceSemantics: 'monthly' }
+    },
+    hybridAndLocal: {
+      avdHybridUserFeeMonthly: { value: 8, billingUnit: 'perMonth', priceSemantics: 'monthly' }
+    },
+    physicalPcBaseline: {
+      deviceCostUsd: 1200,
+      refreshMonths: 36,
+      supportMonthlyUsd: 15
+    }
+  };
+  const parsedOv = wp.parsePricingOverrides(JSON.stringify(customOverrides));
+  const overridden = wp.buildWorkloadPlan(baseIntake, catalog, {
+    overrides: parsedOv,
+    exportMode: 'local-attach',
+    saltBytes: wpFixtures.cases[0].saltHex
+  });
+  const baseD4 = baseline.cohorts[0].candidates.find((c) => c.candidateId === 'avd-pooled:Standard_D4as_v6');
+  const ovD4 = overridden.cohorts[0].candidates.find((c) => c.candidateId === 'avd-pooled:Standard_D4as_v6');
+  assert.ok(baseD4 && ovD4 && ovD4.recurringMonthlyTco < baseD4.recurringMonthlyTco, 'vmRates override must lower D4as_v6 TCO');
+  const ovW365 = overridden.cohorts[0].candidates.find((c) => c.target === 'win365-enterprise');
+  assert.equal(ovW365.recurringMonthlyTco, 25 * 40);
+  const ovHybrid = overridden.cohorts[0].candidates.find((c) => c.target === 'avd-hybrid');
+  assert.equal(ovHybrid.status, 'priced');
+  assert.equal(ovHybrid.recurringMonthlyTco, 8 * 40);
+  const ovPc = overridden.cohorts[0].candidates.find((c) => c.target === 'retain-physical-pc');
+  assert.equal(ovPc.status, 'priced');
+  assert.ok(ovPc.recurringMonthlyTco > 0);
+  assert.throws(() => wp.parsePricingOverrides(JSON.stringify({ schema: 'avd-pricing-overrides/v1', exportable: true })), wp.PricingError);
+  assert.throws(() => wp.parsePricingOverrides(JSON.stringify({ schema: 'avd-pricing-overrides/v1', exportable: false, badKey: 1 })), wp.PricingError);
+  assert.throws(() => wp.parsePricingOverrides(JSON.stringify({
+    schema: 'avd-pricing-overrides/v1',
+    exportable: false,
+    vmRates: { 'commercial:centralus:Standard_D4as_v6': { ahbHourly: { value: -1, billingUnit: 'perHour', priceSemantics: 'hourly' } } }
+  })), wp.PricingError);
+
+  // Validate overridden local-attach plan and stale plan against Draft202012Validator.
+  const day31 = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: 30,
+    nowUtc: '2027-01-28T00:00:01Z',
+    strictStale: false
+  });
+  const stalePlan = wp.buildWorkloadPlan(baseIntake, day31, {
+    exportMode: 'public-redacted',
+    saltBytes: wpFixtures.cases[0].saltHex
+  });
+  const pyExe = process.platform === 'win32' ? 'py' : 'python3';
+  const pyArgs = process.platform === 'win32' ? ['-3', '-c'] : ['-c'];
+  const valProc = spawnSync(
+    pyExe,
+    [
+      ...pyArgs,
+      'import json, sys, jsonschema; s=json.load(open(sys.argv[1], encoding="utf-8")); v=jsonschema.Draft202012Validator(s); [v.validate(p) for p in json.loads(sys.stdin.read())]; print("OK")',
+      join(root, 'contracts/workload-plan.schema.json')
+    ],
+    { input: JSON.stringify([w4aPlan, overridden, stalePlan]), encoding: 'utf8' }
+  );
+  assert.equal(valProc.status, 0, `Draft202012Validator failed: ${valProc.stderr || valProc.stdout}`);
+
+  // 4. Canonical osFamily normalization ('windows-server' / 'windows-client').
+  assert.equal(wp.normalizeOsFamily('windows-server'), 'server');
+  assert.equal(wp.normalizeOsFamily('windows-client'), 'client');
+  const srvRes = wp.stage1EliminateTargets({ osFamily: 'windows-server', identityLane: 'entra-id' }, { cloudEnv: 'commercial' });
+  assert.equal(srvRes.feasible.some((t) => wp.WIN365_TARGETS.has(t)), false);
+  assert.equal(srvRes.feasible.includes('avd-hybrid'), false);
+  assert.ok(srvRes.eliminated.some((e) => e.ruleId === 'win365-single-session-only'));
+  assert.ok(srvRes.eliminated.some((e) => e.ruleId === 'avd-hybrid-no-entra-only-server'));
+  const cliMultiRes = wp.stage1EliminateTargets({ osFamily: 'windows-client', multiSessionRequired: true }, { cloudEnv: 'commercial' });
+  assert.equal(cliMultiRes.feasible.includes('avd-hybrid'), false);
+  assert.ok(cliMultiRes.eliminated.some((e) => e.ruleId === 'avd-hybrid-no-client-multisession'));
+
+  // 5. UI invalidates stale workload plan & downloads when overrides are replaced or cleared.
+  const uiSrc = read('site/interrogate/interrogate-ui.js');
+  const eventMap = new Map();
+  const makeUiNode = (id) => ({
+    id,
+    value: '',
+    textContent: '',
+    disabled: false,
+    checked: false,
+    className: '',
+    firstChild: null,
+    children: [],
+    classList: {
+      hidden: false,
+      add(cls) { if (cls === 'hidden') this.hidden = true; },
+      remove(cls) { if (cls === 'hidden') this.hidden = false; }
+    },
+    appendChild(child) { this.children.push(child); this.firstChild = this.children[0] || null; },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      this.firstChild = this.children[0] || null;
+    },
+    addEventListener(type, fn) {
+      const key = `${id}:${type}`;
+      eventMap.set(key, fn);
+    },
+    querySelectorAll() { return []; }
+  });
+  const uiNodes = new Map();
+  for (const id of [
+    'c11-file', 'overrides-file', 'clear-overrides', 'build-bundle', 'preload-summary',
+    'conflict-host', 'question-host', 'summary-host', 'workload-plan-preview',
+    'c11-error', 'overrides-status', 'export-status', 'preflight-status',
+    'workspace', 'download-bundle', 'download-intake', 'download-md',
+    'download-workload-plan', 'download-workload-md', 'download-workload-csv', 'pack-status'
+  ]) {
+    uiNodes.set(id, makeUiNode(id));
+  }
+  const uiCtx = vm.createContext({
+    TextEncoder, TextDecoder, Uint8Array, Set, Map, Date, Math, JSON, Object, Array, Number, String, Boolean, Error,
+    setTimeout,
+    URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
+    InterrogationPackPin: require('../../site/interrogate/interrogation-pack-pin.js'),
+    InterrogationPackData: require('../../site/interrogate/interrogation-pack-data.js'),
+    PricingCatalogPin: require('../../site/interrogate/pricing-catalog-pin.js'),
+    PricingCatalogData: require('../../site/interrogate/pricing-catalog-data.js'),
+    InterrogateCore: ig,
+    WorkloadPlanCore: wp,
+    document: {
+      getElementById: (id) => uiNodes.get(id) || null,
+      createElement: (tag) => makeUiNode(tag),
+      body: makeUiNode('body')
+    },
+    window: { addEventListener() {} }
+  });
+  uiCtx.globalThis = uiCtx;
+  vm.runInContext(uiSrc, uiCtx);
+  await new Promise((r) => setTimeout(r, 25));
+
+  // Build initial plan
+  await eventMap.get('build-bundle:click')();
+  assert.ok(uiNodes.get('workload-plan-preview').textContent.length > 0);
+  assert.equal(uiNodes.get('download-workload-plan').disabled, false);
+
+  // Loading replacement overrides invalidates previous workload plan and disables workload downloads.
+  const ovBytes = new TextEncoder().encode(JSON.stringify(customOverrides));
+  await eventMap.get('overrides-file:change')({
+    target: { files: [{ arrayBuffer: async () => ovBytes.buffer.slice(ovBytes.byteOffset, ovBytes.byteOffset + ovBytes.byteLength) }] }
+  });
+  assert.equal(uiNodes.get('workload-plan-preview').textContent, '');
+  assert.equal(uiNodes.get('download-workload-plan').disabled, true);
+  assert.equal(uiNodes.get('download-workload-md').disabled, true);
+  assert.equal(uiNodes.get('download-workload-csv').disabled, true);
+  assert.match(uiNodes.get('overrides-status').textContent, /Previous workload plan invalidated/);
+
+  // Rebuild, then clear overrides -> invalidates again.
+  await eventMap.get('build-bundle:click')();
+  assert.equal(uiNodes.get('download-workload-plan').disabled, false);
+  eventMap.get('clear-overrides:click')();
+  assert.equal(uiNodes.get('workload-plan-preview').textContent, '');
+  assert.equal(uiNodes.get('download-workload-plan').disabled, true);
+  assert.equal(uiNodes.get('download-workload-md').disabled, true);
+  assert.equal(uiNodes.get('download-workload-csv').disabled, true);
 });

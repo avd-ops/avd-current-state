@@ -678,6 +678,7 @@
       const gpuVal = ig.resolveSlot(ch.assignments, 'gpuVendor').value;
       const idLane = ig.resolveSlot(ch.assignments, 'identityLane').value;
       const conn = ig.resolveSlot(ch.assignments, 'connectivity').value;
+      const osFam = ig.resolveSlot(ch.assignments, 'osFamily').value;
       const users = Math.max(1, Math.trunc(Number(ch.exactUserCount || 50)));
       return {
         rawId: String(ch.cohortId || `cohort-${idx}`),
@@ -687,7 +688,8 @@
         strict1to1Isolation: poolVal === 'personal' || appCompat === 'incompatible',
         gpuRequired: gpuVal === 'nvidia',
         identityLane: idLane || 'entra-id',
-        connectivity: conn || 'connected'
+        connectivity: conn || 'connected',
+        ...(osFam ? { osFamily: osFam } : {})
       };
     });
     return {
@@ -845,16 +847,29 @@
       });
     }
 
+    const invalidateWorkloadPlanExport = () => {
+      state.workloadPlan = null;
+      renderWorkloadPlanPreview(null);
+      setDownloadButtonsEnabled(Boolean(state.bundle), false);
+    };
+
     if ($('overrides-file')) {
       $('overrides-file').addEventListener('change', async (ev) => {
         const file = ev.target.files && ev.target.files[0];
         if (!file) return;
+        const hadPlan = Boolean(state.workloadPlan);
         try {
           const buf = await file.arrayBuffer();
           state.overrides = wp.parsePricingOverrides(new Uint8Array(buf));
-          setStatus('overrides-status', 'Local avd-pricing-overrides/v1 loaded in volatile memory only (exportable: false, customOverridesApplied: true).', 'good');
+          invalidateWorkloadPlanExport();
+          setStatus(
+            'overrides-status',
+            `Local avd-pricing-overrides/v1 loaded in volatile memory only (exportable: false, customOverridesApplied: true).${hadPlan ? ' Previous workload plan invalidated; rebuild to apply.' : ''}`,
+            'good'
+          );
         } catch (err) {
           state.overrides = null;
+          invalidateWorkloadPlanExport();
           setStatus('overrides-status', `Overrides rejected: ${err.message}`, 'poor');
         }
       });
@@ -864,7 +879,8 @@
       $('clear-overrides').addEventListener('click', () => {
         state.overrides = null;
         if ($('overrides-file')) $('overrides-file').value = '';
-        setStatus('overrides-status', 'Local pricing overrides cleared from memory.', 'muted');
+        invalidateWorkloadPlanExport();
+        setStatus('overrides-status', 'Local pricing overrides cleared from memory. Rebuild to regenerate workload plan.', 'muted');
       });
     }
 
