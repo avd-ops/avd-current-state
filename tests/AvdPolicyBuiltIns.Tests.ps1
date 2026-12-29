@@ -198,8 +198,8 @@ Describe 'Collector BuiltInDefinitionName resolution and fakes' {
 function Get-AzResourceGroup { param($Name, $ErrorAction) }
 function Get-AzRoleAssignment { param($Scope, $ErrorAction) }
 function Get-AzPolicyAssignment {
-  param($Scope, $ErrorAction)
-  @(
+  param($Scope, [switch]$IncludeDescendent, $ErrorAction)
+  $assignments = @(
     [pscustomobject]@{
       Name               = 'assign-contoso-avd-pe'
       DisplayName        = 'Contoso AVD Private Link Assignment'
@@ -217,6 +217,17 @@ function Get-AzPolicyAssignment {
       Id                 = '/subscriptions/sub-fake-1/providers/Microsoft.Authorization/policyAssignments/assign-contoso-custom'
     }
   )
+  if ($IncludeDescendent) {
+    $assignments += [pscustomobject]@{
+      Name               = 'assign-contoso-rg-audit'
+      DisplayName        = 'Contoso RG AVD Audit Policy'
+      PolicyDefinitionId = '/providers/Microsoft.Authorization/policyDefinitions/avd-public-access-audit'
+      Scope              = '/subscriptions/sub-fake-1/resourceGroups/rg-avd-personal'
+      EnforcementMode    = 'Default'
+      Id                 = '/subscriptions/sub-fake-1/resourceGroups/rg-avd-personal/providers/Microsoft.Authorization/policyAssignments/assign-contoso-rg-audit'
+    }
+  }
+  return $assignments
 }
 function Get-AzPolicyDefinition {
   param($Id, $Name, $BuiltIn, $ErrorAction)
@@ -224,6 +235,12 @@ function Get-AzPolicyDefinition {
     return [pscustomobject]@{
       PolicyType  = 'BuiltIn'
       DisplayName = 'Configure Azure Virtual Desktop hostpools with private endpoints'
+    }
+  }
+  if ($Id -eq '/providers/Microsoft.Authorization/policyDefinitions/avd-public-access-audit') {
+    return [pscustomobject]@{
+      PolicyType  = 'BuiltIn'
+      DisplayName = 'Azure Virtual Desktop hostpools should disable public network access'
     }
   }
   return $null
@@ -248,9 +265,11 @@ Export-ModuleMember -Function *
     $paFile = Get-ChildItem -Path $out -Recurse -Filter 'policy-assignments.json' | Select-Object -First 1
     $paFile | Should -Not -BeNullOrEmpty
     $rows = @(Get-Content -LiteralPath $paFile.FullName -Raw | ConvertFrom-Json)
-    $rows.Count | Should -Be 2
+    $rows.Count | Should -Be 3
     ($rows | Where-Object AssignmentName -eq 'assign-contoso-avd-pe').BuiltInDefinitionName |
       Should -Be 'Configure Azure Virtual Desktop hostpools with private endpoints'
+    ($rows | Where-Object AssignmentName -eq 'assign-contoso-rg-audit').BuiltInDefinitionName |
+      Should -Be 'Azure Virtual Desktop hostpools should disable public network access'
     ($rows | Where-Object AssignmentName -eq 'assign-contoso-custom').BuiltInDefinitionName |
       Should -Be ''
   }
@@ -521,8 +540,10 @@ Describe 'Validator Get-AvdBuiltInPolicyCategory and AVD built-in policy coverag
       }
       throw 'NotFound'
     }
+    $script:validatorSawIncludeDescendent = $false
     function Get-AzPolicyAssignment {
-      param($ErrorAction)
+      param([switch]$IncludeDescendent, $ErrorAction)
+      $script:validatorSawIncludeDescendent = [bool]$IncludeDescendent
       @(
         [pscustomobject]@{ DisplayName = 'Contoso PE'; PolicyDefinitionId = '/providers/Microsoft.Authorization/policyDefinitions/dv-1'; EnforcementMode = 'Default' },
         [pscustomobject]@{ DisplayName = 'Contoso EH'; PolicyDefinitionId = '/providers/Microsoft.Authorization/policyDefinitions/mon-comm-1'; EnforcementMode = 'DoNotEnforce' },
@@ -538,6 +559,7 @@ Describe 'Validator Get-AvdBuiltInPolicyCategory and AVD built-in policy coverag
     $Cloud = 'commercial'
     $script:Results.Clear()
     & $script:coverageBody
+    $script:validatorSawIncludeDescendent | Should -BeTrue -Because 'AVD built-in policy coverage must include RG-scoped assignments'
     $commCheck = @($script:Results | Where-Object Check -eq 'AVD built-in policy coverage')[0]
     $commCheck.Status | Should -Be 'PASS'
     $commCheck.Detail | Should -Match 'Matched 6 of 33'
@@ -558,7 +580,7 @@ Describe 'Validator Get-AvdBuiltInPolicyCategory and AVD built-in policy coverag
     $govCheck.Detail | Should -Match 'Initiative=1'
 
     # Empty assignments -> INFO (never fails)
-    function Get-AzPolicyAssignment { param($ErrorAction) @() }
+    function Get-AzPolicyAssignment { param([switch]$IncludeDescendent, $ErrorAction) @() }
     $script:Results.Clear()
     & $script:coverageBody
     $emptyCheck = @($script:Results | Where-Object Check -eq 'AVD built-in policy coverage')[0]

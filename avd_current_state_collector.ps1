@@ -1853,8 +1853,9 @@ foreach ($sub in $targetSubs) {
     $privateEndpoints = Invoke-AvdSafeCollect 'PrivateEndpoints' { Get-RebuildDataset -Name 'private-endpoints' -Rows $rows }
     $subCounts['PrivateEndpoints'] = (Export-Dataset -SubDir $subDir -Name 'private-endpoints' -Data $privateEndpoints)
 
-    # Policy and role assignments stay on cmdlets: Get-AzPolicyAssignment includes assignments
-    # inherited from management groups, and Get-AzRoleAssignment adds display names from Graph.
+    # Policy and role assignments stay on cmdlets: Get-AzPolicyAssignment -IncludeDescendent
+    # includes assignments inherited from management groups and scoped to descendent resource
+    # groups/resources, and Get-AzRoleAssignment adds display names from Graph.
     # Their full Resource Graph rows are saved under rebuild/ as well.
 
     # -- Policy Assignments --
@@ -1862,7 +1863,7 @@ foreach ($sub in $targetSubs) {
         $policyDefCache = @{}
         $policyLookupState = @{ Count = 0 }
         $policyAllowlist = Get-AvdBuiltInPolicyAllowlist
-        Get-AzPolicyAssignment -ErrorAction SilentlyContinue |
+        Get-AzPolicyAssignment -IncludeDescendent -ErrorAction SilentlyContinue |
             Select-Object @{N='DisplayName';E={ Get-PropValue $_ @('DisplayName','Properties.DisplayName') '' }},
                 @{N='PolicyDefinitionId';E={ Get-PropValue $_ @('PolicyDefinitionId','Properties.PolicyDefinitionId') '' }},
                 @{N='BuiltInDefinitionName';E={ Resolve-AvdBuiltInPolicyDefinitionName -Assignment $_ -DefinitionCache $policyDefCache -LookupState $policyLookupState -Allowlist $policyAllowlist }},
@@ -2078,7 +2079,7 @@ function Add-Line { param([string]$L='') $summaryLines.Add($L) }
 
 Add-Line "# AVD Current State -- Collection Summary"
 Add-Line ""
-Add-Line "**Generated:** $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') UTC"
+Add-Line "**Generated:** $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC"
 Add-Line "**Identity:** $($context.Account.Id)"
 Add-Line "**Tenant:** $($context.Tenant.Id)"
 Add-Line "**Subscriptions collected:** $($collectedSubs.Count) of $($targetSubs.Count) targeted"
