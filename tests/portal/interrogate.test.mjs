@@ -1471,3 +1471,176 @@ test('PR #230 review regressions: full override redaction, k >= 10 floor, overri
   assert.equal(uiNodes.get('download-workload-md').disabled, true);
   assert.equal(uiNodes.get('download-workload-csv').disabled, true);
 });
+
+test('PR #230 follow-up regressions: meter-key unit/semantics, Stage 3 UX-gate exclusion, post-override tcoDisclosure, recursive dollar scrub, and preflight region guard', async () => {
+  // 1. Key-specific billingUnit/priceSemantics enforcement on avd-pricing-overrides/v1
+  const badOverrides = [
+    {
+      schema: 'avd-pricing-overrides/v1',
+      exportable: false,
+      vmRates: { 'commercial:centralus:Standard_D4as_v6': { ahbHourly: { value: 1, billingUnit: 'perMonth', priceSemantics: 'monthly' } } }
+    },
+    {
+      schema: 'avd-pricing-overrides/v1',
+      exportable: false,
+      vmRates: { 'commercial:centralus:Standard_D4as_v6': { ri1yTotal: { value: 500, billingUnit: 'perHour', priceSemantics: 'hourly' } } }
+    },
+    {
+      schema: 'avd-pricing-overrides/v1',
+      exportable: false,
+      windows365Monthly: { 'commercial:enterprise:4vcpu_16gb_128gb': { value: 30, billingUnit: 'perHour', priceSemantics: 'hourly' } }
+    },
+    {
+      schema: 'avd-pricing-overrides/v1',
+      exportable: false,
+      hybridAndLocal: { arcWsPaygHourly: { value: 1, billingUnit: 'perMonth', priceSemantics: 'monthly' } }
+    },
+    {
+      schema: 'avd-pricing-overrides/v1',
+      exportable: false,
+      licensingDeltaMonthly: { 'knowledge-worker': { value: 12, billingUnit: 'perHour', priceSemantics: 'hourly' } }
+    }
+  ];
+  for (const ov of badOverrides) {
+    assert.throws(() => wp.parsePricingOverrides(JSON.stringify(ov)), wp.PricingError);
+  }
+  const goodOv = wp.parsePricingOverrides(JSON.stringify({
+    schema: 'avd-pricing-overrides/v1',
+    exportable: false,
+    vmRates: {
+      'commercial:centralus:Standard_D4as_v6': {
+        ahbHourly: { value: 0.05, billingUnit: 'perHour', priceSemantics: 'hourly' },
+        ri1yTotal: { value: 400, billingUnit: 'perTermUpfront', priceSemantics: 'upfront-total' }
+      }
+    },
+    windows365Monthly: { 'commercial:enterprise:4vcpu_16gb_128gb': { value: 25, billingUnit: 'perMonth', priceSemantics: 'monthly' } },
+    hybridAndLocal: {
+      arcWsPaygHourly: { value: 0.1, billingUnit: 'perHour', priceSemantics: 'hourly' },
+      avdHybridUserFeeMonthly: { value: 8, billingUnit: 'perMonth', priceSemantics: 'monthly' }
+    },
+    licensingDeltaMonthly: { default: { value: 6, billingUnit: 'perMonth', priceSemantics: 'monthly' } },
+    physicalPcBaseline: { deviceCostUsd: 1200, refreshMonths: 36, supportMonthlyUsd: 15 }
+  }));
+  assert.equal(goodOv.schema, 'avd-pricing-overrides/v1');
+
+  // 2. Stage 3 excludes UX-blocked candidates from Pareto frontier & primary selection
+  const blockedCand = {
+    candidateId: 'avd-pooled:Standard_D4as_v5',
+    target: 'avd-pooled',
+    status: 'priced',
+    opsOverheadTier: 'azure-iaas-managed',
+    uxIsolationFitRank: 1,
+    sovereignFitRank: 1,
+    sizing: { sku: 'Standard_D4as_v5', densityBasis: 'prior' },
+    recurringMonthlyTco: 100,
+    uxGate: {
+      uxGateBlocked: true,
+      uxBlockReasons: ['memory-tight'],
+      remediationActions: ['Increase RAM headroom'],
+      downsizeStatus: 'deferred-pending-ux-fix'
+    }
+  };
+  const unblockedCand = {
+    candidateId: 'avd-pooled:Standard_D8as_v5',
+    target: 'avd-pooled',
+    status: 'priced',
+    opsOverheadTier: 'azure-iaas-managed',
+    uxIsolationFitRank: 1,
+    sovereignFitRank: 1,
+    sizing: { sku: 'Standard_D8as_v5', densityBasis: 'prior' },
+    recurringMonthlyTco: 180,
+    uxGate: {
+      uxGateBlocked: false,
+      uxBlockReasons: [],
+      remediationActions: [],
+      downsizeStatus: 'allowed'
+    }
+  };
+  const rec = wp.selectStage3ParetoAndRecommendation([blockedCand, unblockedCand], { userCount: 20 });
+  assert.equal(rec.primaryCandidateId, 'avd-pooled:Standard_D8as_v5');
+  assert.equal(rec.primaryStatus, 'priced');
+  assert.equal(blockedCand.isParetoOptimal, false);
+  assert.equal(unblockedCand.isParetoOptimal, true);
+  assert.ok(rec.runnerUpCandidateIds.includes('avd-pooled:Standard_D4as_v5'));
+
+  const recAllBlocked = wp.selectStage3ParetoAndRecommendation([JSON.parse(JSON.stringify(blockedCand))], { userCount: 20 });
+  assert.equal(recAllBlocked.primaryCandidateId, null);
+  assert.equal(recAllBlocked.primaryStatus, 'quote-required-only');
+  assert.equal(recAllBlocked.rationale, 'deferred-pending-ux-fix');
+  assert.deepEqual(recAllBlocked.runnerUpCandidateIds, ['avd-pooled:Standard_D4as_v5']);
+  assert.deepEqual(recAllBlocked.quoteRequiredAlternatives, []);
+
+  // 3. tcoDisclosure flags derive from post-override cohorts (not pre-override visibleInputs)
+  const catBytes = readBytes('site/interrogate/pricing-catalog.snapshot.json');
+  const catalog = await ig.verifyAndParseCatalog(new Uint8Array(catBytes), CATALOG_SHA256, {
+    expectedBytes: CATALOG_BYTES,
+    expectedPricedAtUtc: CATALOG_PRICED_AT_UTC,
+    snapshotWarnDays: SNAPSHOT_WARN_DAYS,
+    nowUtc: CATALOG_PRICED_AT_UTC,
+    strictLf: true
+  });
+  const wpFixtures = JSON.parse(read('tests/portal/fixtures/workload-conformance-transcripts.json'));
+  const baseIntake = JSON.parse(JSON.stringify(wpFixtures.cases[0].intake));
+  baseIntake.cohorts[0].physicalPcBaseline = null;
+  baseIntake.cohorts[0].licensingDeltaPerUserMonthly = 0;
+  const ovPlan = wp.buildWorkloadPlan(baseIntake, catalog, {
+    overrides: goodOv,
+    exportMode: 'public-redacted',
+    saltBytes: wpFixtures.cases[0].saltHex
+  });
+  assert.equal(ovPlan.tcoDisclosure.includedPhysicalPcBaseline, true);
+  assert.equal(ovPlan.tcoDisclosure.includedLicensingLayer, true);
+
+  // 4. Recursive $-prose scrubbing across arbitrary string fields
+  const leaky = {
+    schema: 'avd-workload-plan/v1',
+    exportMode: 'local-attach',
+    exportable: false,
+    customOverridesApplied: true,
+    pricingBasis: 'local-override',
+    pricingCatalogSha256: `sha256:${CATALOG_SHA256}`,
+    pricedAtUtc: CATALOG_PRICED_AT_UTC,
+    stalePriceSnapshot: false,
+    hasSuppressedSmallCohorts: false,
+    cloudEnvironment: 'commercial',
+    region: 'centralus',
+    inputConfidence: 'observed',
+    tcoDisclosure: ovPlan.tcoDisclosure,
+    cohorts: [{
+      cohortId: 'ab12cd34',
+      personaId: 'knowledge-worker',
+      inputConfidence: 'observed',
+      regionalCapacityStatus: 'available',
+      eliminatedTargets: [{ target: 'win365-enterprise', stage: 'entitlement', ruleId: 'r1', citationId: 'c1', reason: 'Quoted $42.50/user/mo exceeds target' }],
+      candidates: [],
+      recommendation: { primaryCandidateId: null, primaryStatus: 'quote-required-only', rationale: 'Custom quote $9,999.00/mo withheld', runnerUpCandidateIds: [], runnerUpSimplicityCallouts: [] },
+      handoff: { type: 'retain-local', recordRef: 'retain/ab12cd34.json', reason: 'quote-required-only' }
+    }]
+  };
+  assert.equal(wp.hasExactOverrideDollars(leaky), true);
+  const scrubbed = wp.stripOverrideDollars(leaky);
+  assert.equal(wp.hasExactOverrideDollars(scrubbed), false);
+  assert.ok(!scrubbed.cohorts[0].eliminatedTargets[0].reason.includes('$42.50'));
+  assert.ok(scrubbed.cohorts[0].eliminatedTargets[0].reason.includes('[omitted-override-amount]'));
+  assert.ok(!scrubbed.cohorts[0].recommendation.rationale.includes('$9,999.00'));
+
+  // 5. getTargetRegionSpec rejects cloud prefix disagreeing with Step 0 preflight
+  assert.deepEqual(ui.getTargetRegionSpec('commercial:eastus2', { cloud: 'commercial' }), {
+    cloudKey: 'commercial',
+    region: 'eastus2',
+    cloudEnvironment: 'commercial'
+  });
+  assert.deepEqual(ui.getTargetRegionSpec('usgov:usgovvirginia', { cloud: 'usgov' }), {
+    cloudKey: 'usgov',
+    region: 'usgovvirginia',
+    cloudEnvironment: 'gcch'
+  });
+  assert.throws(
+    () => ui.getTargetRegionSpec('usgov:usgovvirginia', { cloud: 'commercial' }),
+    /does not match Step 0 preflight cloud/
+  );
+  assert.throws(
+    () => ui.getTargetRegionSpec('commercial:eastus2', { cloud: 'usgov' }),
+    /does not match Step 0 preflight cloud/
+  );
+});
