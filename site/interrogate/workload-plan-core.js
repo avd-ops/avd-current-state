@@ -193,8 +193,8 @@
     'commitmentHourlyUsd',
     'partialMinActiveCommitmentMonthlyUsd'
   ]);
-  const OVERRIDE_DOLLAR_PROSE_KEYS = new Set(['callout', 'guidance']);
   const OVERRIDE_DOLLAR_PROSE_RE = /\$\s*\d/;
+  const OVERRIDE_DOLLAR_AMOUNT_RE = /\$\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[A-Za-z]+)*/g;
   const OVERRIDE_TOP_LEVEL_KEYS = new Set([
     '$schema',
     'schema',
@@ -226,6 +226,22 @@
   const OVERRIDE_LIC_KEY_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
   const OVERRIDE_BILLING_UNITS = new Set(['perHour', 'perMonth', 'perTermUpfront']);
   const OVERRIDE_PRICE_SEMANTICS = new Set(['hourly', 'upfront-total', 'monthly']);
+  const OVERRIDE_VM_METER_EXPECTATIONS = {
+    ahbHourly: { billingUnit: 'perHour', priceSemantics: 'hourly' },
+    windowsPaygHourly: { billingUnit: 'perHour', priceSemantics: 'hourly' },
+    sp1yHourly: { billingUnit: 'perHour', priceSemantics: 'hourly' },
+    sp3yHourly: { billingUnit: 'perHour', priceSemantics: 'hourly' },
+    ri1yTotal: { billingUnit: 'perTermUpfront', priceSemantics: 'upfront-total' },
+    ri3yTotal: { billingUnit: 'perTermUpfront', priceSemantics: 'upfront-total' }
+  };
+  const OVERRIDE_MONTHLY_EXPECTATION = { billingUnit: 'perMonth', priceSemantics: 'monthly' };
+  const OVERRIDE_HYBRID_EXPECTATIONS = {
+    azureLocalPhysicalCoreMonthly: OVERRIDE_MONTHLY_EXPECTATION,
+    azureLocalActiveVcpuMonthly: OVERRIDE_MONTHLY_EXPECTATION,
+    avdHybridUserFeeMonthly: OVERRIDE_MONTHLY_EXPECTATION,
+    arcWsPaygHourly: { billingUnit: 'perHour', priceSemantics: 'hourly' },
+    ws2016EsuMonthly: OVERRIDE_MONTHLY_EXPECTATION
+  };
   const OVERRIDE_DATE_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
   const OVERRIDE_PC_KEYS = new Set(['deviceCostUsd', 'accessoriesUsd', 'refreshMonths', 'supportMonthlyUsd']);
 
@@ -549,15 +565,13 @@
   }
 
   function hasExactOverrideDollars(obj) {
+    if (typeof obj === 'string') return OVERRIDE_DOLLAR_PROSE_RE.test(obj);
     if (Array.isArray(obj)) return obj.some(hasExactOverrideDollars);
     if (obj && typeof obj === 'object') {
       for (const [k, v] of Object.entries(obj)) {
         if (EXACT_DOLLAR_KEYS.has(k) && v !== null && v !== undefined) {
           if (typeof v === 'number') return true;
           if (typeof v === 'object' && containsNumericValue(v)) return true;
-        }
-        if (OVERRIDE_DOLLAR_PROSE_KEYS.has(k) && typeof v === 'string' && OVERRIDE_DOLLAR_PROSE_RE.test(v)) {
-          return true;
         }
         if (hasExactOverrideDollars(v)) return true;
       }
@@ -572,6 +586,14 @@
     cleaned.pricingBasis = 'local-override';
 
     const strip = (obj) => {
+      if (typeof obj === 'string') {
+        if (OVERRIDE_DOLLAR_PROSE_RE.test(obj)) {
+          return obj
+            .replace(OVERRIDE_DOLLAR_AMOUNT_RE, '[omitted-override-amount]')
+            .replace(/\$\s*\d+/g, '[omitted-override-amount]');
+        }
+        return obj;
+      }
       if (Array.isArray(obj)) return obj.map(strip);
       if (obj && typeof obj === 'object') {
         const out = {};
@@ -659,7 +681,7 @@
     return norm;
   }
 
-  function validateOverrideMeter(meterObj, label) {
+  function validateOverrideMeter(meterObj, label, expected = null) {
     const [val, status] = resolveMeter(meterObj);
     if (val !== null) {
       for (const k of Object.keys(meterObj)) {
@@ -672,6 +694,13 @@
       }
       if (!OVERRIDE_PRICE_SEMANTICS.has(meterObj.priceSemantics)) {
         throw new PricingError(`${label}: invalid priceSemantics "${String(meterObj.priceSemantics)}"`);
+      }
+      if (expected) {
+        if (meterObj.billingUnit !== expected.billingUnit || meterObj.priceSemantics !== expected.priceSemantics) {
+          throw new PricingError(
+            `${label}: expected billingUnit "${expected.billingUnit}" and priceSemantics "${expected.priceSemantics}", got "${meterObj.billingUnit}" / "${meterObj.priceSemantics}"`
+          );
+        }
       }
       return { value: val, billingUnit: meterObj.billingUnit, priceSemantics: meterObj.priceSemantics };
     }
@@ -716,7 +745,7 @@
           if (!OVERRIDE_VM_METER_KEYS.has(mk)) {
             throw new PricingError(`Invalid vmRates meter "${mk}" under "${vmKey}"`);
           }
-          validateOverrideMeter(mv, `vmRates["${vmKey}"].${mk}`);
+          validateOverrideMeter(mv, `vmRates["${vmKey}"].${mk}`, OVERRIDE_VM_METER_EXPECTATIONS[mk]);
         }
       }
     }
@@ -728,7 +757,7 @@
         if (!OVERRIDE_W365_KEY_RE.test(wk)) {
           throw new PricingError(`Invalid windows365Monthly key "${wk}"`);
         }
-        validateOverrideMeter(wv, `windows365Monthly["${wk}"]`);
+        validateOverrideMeter(wv, `windows365Monthly["${wk}"]`, OVERRIDE_MONTHLY_EXPECTATION);
       }
     }
     if (data.hybridAndLocal !== undefined) {
@@ -739,7 +768,7 @@
         if (!OVERRIDE_HYBRID_KEYS.has(hk)) {
           throw new PricingError(`Invalid hybridAndLocal key "${hk}"`);
         }
-        validateOverrideMeter(hv, `hybridAndLocal.${hk}`);
+        validateOverrideMeter(hv, `hybridAndLocal.${hk}`, OVERRIDE_HYBRID_EXPECTATIONS[hk]);
       }
     }
     if (data.licensingDeltaMonthly !== undefined) {
@@ -750,7 +779,7 @@
         if (!OVERRIDE_LIC_KEY_RE.test(lk)) {
           throw new PricingError(`Invalid licensingDeltaMonthly key "${lk}"`);
         }
-        validateOverrideMeter(lv, `licensingDeltaMonthly["${lk}"]`);
+        validateOverrideMeter(lv, `licensingDeltaMonthly["${lk}"]`, OVERRIDE_MONTHLY_EXPECTATION);
       }
     }
     if (data.physicalPcBaseline !== undefined) {
@@ -2540,6 +2569,12 @@
     };
   }
 
+  function isUxGateBlocked(cand) {
+    const ux = cand && cand.uxGate;
+    if (!ux || typeof ux !== 'object') return false;
+    return ux.uxGateBlocked === true || ux.downsizeStatus === 'deferred-pending-ux-fix';
+  }
+
   function selectStage3ParetoAndRecommendation(
     candidates,
     {
@@ -2550,16 +2585,17 @@
     } = {}
   ) {
     for (const cand of candidates) {
-      if (cand.recurringMonthlyTco === null || cand.recurringMonthlyTco === undefined) {
+      if (cand.recurringMonthlyTco === null || cand.recurringMonthlyTco === undefined || isUxGateBlocked(cand)) {
         cand.isParetoOptimal = false;
         continue;
       }
-      const dominated = candidates.some((other) => other !== cand && paretoDominates(other, cand));
+      const dominated = candidates.some((other) => other !== cand && !isUxGateBlocked(other) && paretoDominates(other, cand));
       cand.isParetoOptimal = !dominated;
     }
 
-    const priced = candidates.filter((c) => c.status === 'priced' && c.recurringMonthlyTco !== null && c.recurringMonthlyTco !== undefined);
-    const unpriced = candidates.filter((c) => !priced.includes(c));
+    const priced = candidates.filter((c) => c.status === 'priced' && c.recurringMonthlyTco !== null && c.recurringMonthlyTco !== undefined && !isUxGateBlocked(c));
+    const uxBlocked = candidates.filter((c) => c.status === 'priced' && c.recurringMonthlyTco !== null && c.recurringMonthlyTco !== undefined && isUxGateBlocked(c));
+    const unpriced = candidates.filter((c) => c.status !== 'priced' || c.recurringMonthlyTco === null || c.recurringMonthlyTco === undefined);
 
     priced.sort((a, b) => {
       if (a.recurringMonthlyTco !== b.recurringMonthlyTco) return a.recurringMonthlyTco - b.recurringMonthlyTco;
@@ -2578,8 +2614,8 @@
       return {
         primaryCandidateId: null,
         primaryStatus: 'quote-required-only',
-        rationale: 'no-fully-priced-feasible-candidates',
-        runnerUpCandidateIds: unpriced.map((c) => c.candidateId),
+        rationale: uxBlocked.length > 0 ? 'deferred-pending-ux-fix' : 'no-fully-priced-feasible-candidates',
+        runnerUpCandidateIds: uxBlocked.map((c) => c.candidateId).concat(unpriced.map((c) => c.candidateId)),
         runnerUpSimplicityCallouts: [],
         quoteRequiredAlternatives: unpriced.map((c) => formatQuoteAlternative(c, { primaryTco: null, userCount, physicalCoresHint, activeVcpuHint }))
       };
@@ -2622,7 +2658,11 @@
       }
     }
 
-    const runnerUpIds = priced.slice(1, 4).map((c) => c.candidateId).concat(unpriced.map((c) => c.candidateId));
+    const runnerUpIds = priced
+      .slice(1, 4)
+      .map((c) => c.candidateId)
+      .concat(uxBlocked.map((c) => c.candidateId))
+      .concat(unpriced.map((c) => c.candidateId));
     const quoteAlts = unpriced.map((c) => formatQuoteAlternative(c, { primaryTco, userCount, physicalCoresHint, activeVcpuHint }));
 
     return {
@@ -3030,6 +3070,7 @@
       applyKAnonymityAndComplementarySuppression(rawCohorts, kAnonymity);
 
     const planCohorts = [];
+    const effectiveCohorts = [];
     const quotaDemands = [];
     const pricedCompleteParts = [];
     const partialSubtotalParts = [];
@@ -3059,6 +3100,7 @@
           }
         }
       }
+      effectiveCohorts.push(cohort);
 
       const { feasible: feasibleTargets, eliminated } = stage1EliminateTargets(cohort, { cloudEnv, gccTopology });
       const candidates = [];
@@ -3122,7 +3164,10 @@
       } else {
         unpricedCount += 1;
         hasQuoteRequired = true;
-        handoff = buildRetainLocalHandoff(cohortId, 'quote-required-only');
+        const handoffReason = recommendation.rationale === 'deferred-pending-ux-fix'
+          ? 'deferred-pending-ux-fix'
+          : 'quote-required-only';
+        handoff = buildRetainLocalHandoff(cohortId, handoffReason);
       }
 
       if (candidates.some((c) => c.status !== 'priced')) {
@@ -3214,9 +3259,9 @@
       inputConfidence,
       tcoDisclosure: {
         includedForPreset: forPreset,
-        includedLicensingLayer: visibleInputs.some((c) => Number(c.licensingDeltaPerUserMonthly || 0) > 0),
-        includedDualRunLayer: visibleInputs.some((c) => Number(c.dualRunOneTimeUsd || 0) > 0),
-        includedPhysicalPcBaseline: visibleInputs.some((c) => c.physicalPcBaseline !== null && c.physicalPcBaseline !== undefined),
+        includedLicensingLayer: effectiveCohorts.some((c) => Number(c.licensingDeltaPerUserMonthly || 0) > 0),
+        includedDualRunLayer: effectiveCohorts.some((c) => Number(c.dualRunOneTimeUsd || 0) > 0),
+        includedPhysicalPcBaseline: effectiveCohorts.some((c) => c.physicalPcBaseline !== null && c.physicalPcBaseline !== undefined),
         excludedMeters: [],
         unknownMeters,
         ceilingGateSeparate: true,

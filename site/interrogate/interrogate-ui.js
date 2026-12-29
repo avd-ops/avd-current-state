@@ -183,15 +183,44 @@
     return sel && sel.value ? sel.value : 'v1-premium';
   }
 
-  function getTargetRegionSpec() {
-    const sel = $('target-region');
-    const raw = sel && sel.value ? sel.value : 'commercial:eastus2';
+  function syncTargetRegionOptionsForPreflight(cloud) {
+    const regSel = $('target-region');
+    if (!regSel) return;
+    const opts = regSel.options || (typeof regSel.querySelectorAll === 'function' ? regSel.querySelectorAll('option') : []);
+    for (const opt of opts) {
+      if (!opt) continue;
+      if (!cloud) {
+        opt.disabled = false;
+      } else {
+        opt.disabled = !String(opt.value || '').startsWith(`${cloud}:`);
+      }
+    }
+    if (cloud === 'usgov' && !String(regSel.value || '').startsWith('usgov:')) {
+      regSel.value = 'usgov:usgovvirginia';
+    } else if (cloud === 'commercial' && !String(regSel.value || '').startsWith('commercial:')) {
+      regSel.value = 'commercial:eastus2';
+    }
+  }
+
+  function getTargetRegionSpec(rawOverride, preflightOverride) {
+    let raw;
+    if (rawOverride !== undefined) {
+      raw = String(rawOverride);
+    } else {
+      const sel = typeof document !== 'undefined' ? $('target-region') : null;
+      raw = sel && sel.value ? sel.value : 'commercial:eastus2';
+    }
     const parts = raw.split(':');
     const cloudKey = parts.length > 1 ? parts[0] : 'commercial';
     const region = parts.length > 1 ? parts[1] : raw;
-    let cloudEnvironment = 'commercial';
-    if (cloudKey === 'usgov') cloudEnvironment = 'gcch';
-    else if (state.preflight && state.preflight.cloud === 'usgov') cloudEnvironment = 'gcch';
+    const pf = preflightOverride !== undefined ? preflightOverride : state.preflight;
+    let cloudEnvironment = cloudKey === 'usgov' ? 'gcch' : 'commercial';
+    if (pf && (pf.cloud === 'commercial' || pf.cloud === 'usgov')) {
+      if (cloudKey !== pf.cloud) {
+        throw new Error(`Target region "${raw}" (${cloudKey}) does not match Step 0 preflight cloud "${pf.cloud}".`);
+      }
+      cloudEnvironment = pf.cloud === 'usgov' ? 'gcch' : 'commercial';
+    }
     return { cloudKey, region, cloudEnvironment };
   }
 
@@ -783,6 +812,7 @@
       const node = $(id);
       if (node) node.textContent = '';
     }
+    syncTargetRegionOptionsForPreflight(null);
     const ws = $('workspace');
     if (ws) ws.classList.add('hidden');
     setDownloadButtonsEnabled(false, false);
@@ -811,11 +841,7 @@
           $('workspace').classList.add('hidden');
           return;
         }
-        const regSel = $('target-region');
-        if (regSel) {
-          if (res.cloud === 'usgov' && !regSel.value.startsWith('usgov:')) regSel.value = 'usgov:usgovvirginia';
-          else if (res.cloud === 'commercial' && !regSel.value.startsWith('commercial:')) regSel.value = 'commercial:eastus2';
-        }
+        syncTargetRegionOptionsForPreflight(res.cloud);
         setStatus('preflight-status', `Ready (${res.cloud} / ${res.isolationClass}). Browser LLM is always disabled.`, 'good');
         $('workspace').classList.remove('hidden');
         applyPreloadAndPriors();
@@ -1013,6 +1039,7 @@
     normalizeOptionDisables,
     collectCohortOutputs,
     buildWorkloadPlanIntakeFromSession,
+    getTargetRegionSpec,
     wipeVolatileState
   };
 });
