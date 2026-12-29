@@ -1722,11 +1722,15 @@ test('PR #547 engine parity regressions: EXACT_DOLLAR_KEYS, case-folded ps*, ANF
   assert.equal(inverted.models.sp1y.status, 'unavailable');
   assert.equal(inverted.models.sp1y.reason, 'rate-inversion');
 
-  // 6. extractInterrogationRateSnapshot fail-closed default vs explicit ahubEligibleAttested: true
+  // 6. extractInterrogationRateSnapshot centralus windowsPaygHourly + eastus fail-closed vs explicit ahubEligibleAttested: true
   const defaultSnap = wp.extractInterrogationRateSnapshot(catalog);
   assert.equal(defaultSnap.vmRateMeterName, 'windowsPaygHourly');
-  assert.equal(defaultSnap.d8adsV5HourlyUsd, null);
-  assert.equal(defaultSnap.d4adsV5ProxyHourlyUsd, null);
+  assert.equal(defaultSnap.d8adsV5HourlyUsd, 0.834);
+  assert.equal(defaultSnap.d4adsV5ProxyHourlyUsd, 0.417);
+  const eastusSnap = wp.extractInterrogationRateSnapshot(catalog, 'commercial:eastus');
+  assert.equal(eastusSnap.vmRateMeterName, 'windowsPaygHourly');
+  assert.equal(eastusSnap.d8adsV5HourlyUsd, null);
+  assert.equal(eastusSnap.d4adsV5ProxyHourlyUsd, null);
   const ahubSnap = wp.extractInterrogationRateSnapshot(catalog, null, { ahubEligibleAttested: true });
   assert.equal(ahubSnap.vmRateMeterName, 'ahbHourly');
   assert.equal(ahubSnap.d8adsV5HourlyUsd, 0.466);
@@ -1758,9 +1762,43 @@ test('PR #547 engine parity regressions: EXACT_DOLLAR_KEYS, case-folded ps*, ANF
   const ssdCached = v2Cached.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Ssd');
   assert.equal(ssdCached.feasible, true);
   assert.equal(ssdCached.maxIops, 35000);
-  // Peak IOPS billing (20000 - 3000 = 17000 billable IOPS, NOT monthlyAvgIops 500):
-  // cap: 100*0.0001*730=7.30; iops: 17000*0.00001*730=124.10; tp prior=max(60, 20000*16/1024)=312.5 -> billable 212.5*0.0001*730=15.5125 -> total 146.91
-  assert.equal(ssdCached.monthlyCostUsd, 146.91);
+  // 5x guardrail elevates billableGiB from 100 -> 1000 (floorGiB=900, floorDelta=65.70) and bills peak IOPS (20000 - 3000 = 17000):
+  // cap: 1000*0.0001*730=73.00; iops: 17000*0.00001*730=124.10; tp prior=max(60, 20000*16/1024)=312.5 -> billable 212.5*0.0001*730=15.5125 -> total 212.61
+  assert.equal(ssdCached.billableGiB, 1000);
+  assert.equal(ssdCached.floorDeltaUsd, 65.7);
+  assert.equal(ssdCached.monthlyCostUsd, 212.61);
+
+  // 7b. Provisioned v2 5x guardrail boundaries, SSD throughput ceiling, and HDD/SSD minimum provisionable floors
+  assert.equal(wp.filesV2GuardrailMinGib('ssd', 15160, 100), 32);
+  assert.equal(wp.filesV2GuardrailMinGib('ssd', 15161, 100), 33);
+  assert.equal(wp.filesV2GuardrailMinGib('ssd', 3000, 520), 32);
+  assert.equal(wp.filesV2GuardrailMinGib('ssd', 3000, 521), 41);
+  assert.equal(wp.filesV2GuardrailMinGib('hdd', 5035, 60), 32);
+  assert.equal(wp.filesV2GuardrailMinGib('hdd', 5036, 60), 36);
+  assert.equal(wp.filesV2GuardrailMinGib('hdd', 500, 305), 32);
+  assert.equal(wp.filesV2GuardrailMinGib('hdd', 500, 306), 51);
+  assert.equal(wp.filesV2GuardrailMinGib('hdd', 12288, 60), 7286);
+
+  const ssdEdgeCached = wp.selectStorageTier(32, 15161, 100, central.profileStorage, { smbMetadataCaching: true });
+  const ssdEdgeCachedTier = ssdEdgeCached.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Ssd');
+  assert.equal(ssdEdgeCachedTier.sharesRequired, 1);
+  assert.equal(ssdEdgeCachedTier.billableGiB, 33);
+  const ssdEdgeUncached = wp.selectStorageTier(32, 15161, 100, central.profileStorage, { smbMetadataCaching: false });
+  const ssdEdgeUncachedTier = ssdEdgeUncached.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Ssd');
+  assert.equal(ssdEdgeUncachedTier.sharesRequired, 2);
+  assert.equal(ssdEdgeUncachedTier.billableGiB, 64);
+
+  const ssdTpCeil = wp.selectStorageTier(100, 5000, 100, central.profileStorage, { throughputMibps: 10341, allowSharding: false });
+  assert.equal(ssdTpCeil.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Ssd').status, 'throughput-ceiling-exceeded');
+
+  // Verify HDD zero free baseline + 500 IOPS / 60 MiB/s floor vs SSD flat 3000 / 100 floor on real centralus catalog
+  const floorCheck = wp.selectStorageTier(32, 100, 50, central.profileStorage, { throughputMibps: 10 });
+  const ssdFloor = floorCheck.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Ssd');
+  const hddFloor = floorCheck.evaluatedTiers.find((t) => t.tier === 'filesProvisionedV2Hdd');
+  assert.equal(ssdFloor.billableGiB, 32);
+  assert.equal(hddFloor.billableGiB, 32);
+  assert.equal(ssdFloor.monthlyCostUsd, 3.95);
+  assert.equal(hddFloor.monthlyCostUsd, 29.52);
 
   // 8. sessionHostConfigEnabled multi-session AVD candidates emit partial-quote-required + dynamic excluded/unknown meters
   const wpFixtures = JSON.parse(read('tests/portal/fixtures/workload-conformance-transcripts.json'));

@@ -38,10 +38,41 @@
   const FILES_V1_PACK_IOPS = 80000;
 
   const FILES_V2_MIN_GIB = 32;
+  const FILES_V2_MAX_SHARE_GIB = 262144;
+  const FILES_V2_GUARDRAIL_MULTIPLIER = 5;
+  const FILES_V2_SSD_MIN_IOPS = 3000;
+  const FILES_V2_SSD_MIN_THROUGHPUT_MIBPS = 100;
+  const FILES_V2_SSD_MAX_THROUGHPUT_MIBPS = 10340;
   const FILES_V2_SSD_UNCACHED_META_IOPS = 12000;
   const FILES_V2_SSD_MAX_IOPS = 35000;
+  const FILES_V2_HDD_MIN_IOPS = 500;
+  const FILES_V2_HDD_MIN_THROUGHPUT_MIBPS = 60;
   const FILES_V2_HDD_MAX_IOPS = 50000;
   const FILES_V2_HDD_MAX_THROUGHPUT_MIBPS = 5120;
+
+  function filesV2GuardrailMinGib(tierKind, iopsPerShare, throughputPerShareMibps, { minGiB = FILES_V2_MIN_GIB } = {}) {
+    const kind = String(tierKind || '').toLowerCase();
+    if (kind !== 'ssd' && kind !== 'hdd') {
+      throw new RangeError(`Unsupported Provisioned v2 tierKind: ${String(tierKind)}`);
+    }
+    const iopsInt = Math.max(0, Math.trunc(Number(iopsPerShare)));
+    const tpInt = Math.max(0, Math.ceil(Number(throughputPerShareMibps)));
+    const needRecIops = iopsInt > 0 ? Math.floor((iopsInt + FILES_V2_GUARDRAIL_MULTIPLIER - 1) / FILES_V2_GUARDRAIL_MULTIPLIER) : 0;
+    const needRecTp = tpInt > 0 ? Math.floor((tpInt + FILES_V2_GUARDRAIL_MULTIPLIER - 1) / FILES_V2_GUARDRAIL_MULTIPLIER) : 0;
+    let gIops;
+    let gTp;
+    if (kind === 'ssd') {
+      gIops = Math.max(0, needRecIops - 3000);
+      const kTp = Math.max(0, needRecTp - 100);
+      gTp = kTp >= 1 ? (kTp - 1) * 10 + 1 : 0;
+    } else {
+      const kIops = Math.max(0, needRecIops - 1000);
+      gIops = kIops >= 1 ? (kIops - 1) * 5 + 1 : 0;
+      const kTp = Math.max(0, needRecTp - 60);
+      gTp = kTp >= 1 ? (kTp - 1) * 50 + 1 : 0;
+    }
+    return Math.max(minGiB, gIops, gTp);
+  }
 
   const ANF_LEARN_MIN_POOL_TIB = 1;
   const ANF_FEDERAL_AVD_TEMPLATE_FLOOR_TIB = 4;
@@ -1309,7 +1340,10 @@
       return { tier: tierName, feasible: false, status: e1 || e2 || e3 || 'unavailable', monthlyCostUsd: null };
     }
     const minGiB = Math.trunc(Number(tierData.minGiB !== undefined ? tierData.minGiB : FILES_V2_MIN_GIB));
-    const maxPoolGiB = Math.trunc(Number(tierData.maxPoolGiB !== undefined ? tierData.maxPoolGiB : FILES_V1_MAX_POOL_GIB));
+    const maxPoolGiB = Math.trunc(Number(tierData.maxPoolGiB !== undefined ? tierData.maxPoolGiB : FILES_V2_MAX_SHARE_GIB));
+    const tierKind = String(tierName).toLowerCase().includes('hdd') ? 'hdd' : 'ssd';
+    const minIops = tierKind === 'hdd' ? FILES_V2_HDD_MIN_IOPS : FILES_V2_SSD_MIN_IOPS;
+    const minTp = tierKind === 'hdd' ? FILES_V2_HDD_MIN_THROUGHPUT_MIBPS : FILES_V2_SSD_MIN_THROUGHPUT_MIBPS;
     const throughputPriorApplied = throughputMibps === null || throughputMibps === undefined;
     const reqTp = throughputPriorApplied
       ? roundUsd(Math.max(60.0, (peakStormIops * 16.0) / 1024.0))
@@ -1345,15 +1379,21 @@
       sharesRequired = Math.max(1, sharesByCap, sharesByIops, sharesByTp);
     }
 
-    const billableGiB = Math.max(requiredGiB, sharesRequired * minGiB);
+    const iopsPerShare = Math.max(minIops, Math.ceil(peakStormIops / sharesRequired));
+    const tpPerShare = Math.max(minTp, Math.ceil(reqTp / sharesRequired));
+    const guardrailGiBPerShare = filesV2GuardrailMinGib(tierKind, iopsPerShare, tpPerShare, { minGiB });
+    const billableGiB = Math.max(requiredGiB, sharesRequired * guardrailGiBPerShare);
     const floorGiB = Math.max(0, billableGiB - requiredGiB);
     const hrs = parseDecimal(hoursPerMonth);
 
+    const provisionedIops = Math.max(sharesRequired * minIops, Number(peakStormIops));
+    const provisionedTp = Math.max(sharesRequired * minTp, reqTp);
+
     const freeIops = sharesRequired * Number(tierData.freeIopsBase || 0) + Number(tierData.freeIopsPerGiB || 0) * billableGiB;
-    const billableIops = Math.max(0.0, Number(peakStormIops) - freeIops);
+    const billableIops = Math.max(0.0, provisionedIops - freeIops);
 
     const freeTp = sharesRequired * Number(tierData.freeThroughputBaseMibps || 0) + Number(tierData.freeThroughputPerGiBMibps || 0) * billableGiB;
-    const billableTp = Math.max(0.0, reqTp - freeTp);
+    const billableTp = Math.max(0.0, provisionedTp - freeTp);
 
     const capUsd = decMul(decMul(billableGiB, gibHr), hrs);
     const iopsUsd = decMul(decMul(billableIops, iopsHr), hrs);
@@ -1444,7 +1484,7 @@
         ps[`filesProvisionedV2Ssd${suffix}`],
         {
           maxShareIops: ssdIopsCeiling,
-          maxThroughputMibps: null,
+          maxThroughputMibps: FILES_V2_SSD_MAX_THROUGHPUT_MIBPS,
           throughputMibps,
           hoursPerMonth,
           allowSharding,
@@ -3616,6 +3656,11 @@
     sizeVmSku,
     sizeProfileStorage,
     selectStorageTier,
+    filesV2GuardrailMinGib,
+    FILES_V2_SSD_MIN_IOPS,
+    FILES_V2_SSD_MIN_THROUGHPUT_MIBPS,
+    FILES_V2_HDD_MIN_IOPS,
+    FILES_V2_HDD_MIN_THROUGHPUT_MIBPS,
     selectOsDisk,
     aggregateRegionalQuota,
     evaluateUxGate,
