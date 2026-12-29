@@ -385,6 +385,11 @@ Describe 'Fake-backed Preflight and Report/Provenance/-Log contracts' {
     $raw | Should -Match 'Start-ValidatorTranscript'
     $raw | Should -Match 'Stop-ValidatorTranscript'
     $raw | Should -Match 'finally\s*\{\s*Stop-ValidatorTranscript'
+    $stopBeforeZipIdx = $raw.IndexOf("Stop-ValidatorTranscript`n")
+    if ($stopBeforeZipIdx -lt 0) { $stopBeforeZipIdx = $raw.IndexOf("Stop-ValidatorTranscript`r`n") }
+    $compressIdx = $raw.IndexOf('Compress-Archive -Path $safeRoot')
+    $stopBeforeZipIdx | Should -BeGreaterThan 0 -Because 'Stop-ValidatorTranscript must close/sanitize log before Compress-Archive'
+    $stopBeforeZipIdx | Should -BeLessThan $compressIdx -Because 'Stop-ValidatorTranscript must run before Compress-Archive'
   }
 }
 

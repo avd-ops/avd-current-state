@@ -1062,7 +1062,7 @@ function Read-SubRestDataset {
         return @{ Rows = @(); State = 'Skipped'; Source = "rebuild/rest/$RestName.json"; Raw = $raw }
     }
     $items = Get-AvdAsBuiltProp $raw 'items' $null
-    $arr = if ($null -ne $items) { @(ConvertTo-AsBuiltArray -Value $items) } else { @(ConvertTo-AsBuiltArray -Value $raw) }
+    $arr = @(if ($null -ne $items) { ConvertTo-AsBuiltArray -Value $items } else { ConvertTo-AsBuiltArray -Value $raw })
     $state = if ($arr.Count -gt 0) { 'Collected' } else { 'CollectedEmpty' }
     return @{ Rows = $arr; State = $state; Source = "rebuild/rest/$RestName.json"; Raw = $raw }
 }

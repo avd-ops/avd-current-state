@@ -148,7 +148,7 @@ $script:ScriptRoot = $PSScriptRoot
 Import-Module (Join-Path $script:ScriptRoot 'lib/AvdReport.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $script:ScriptRoot 'lib/AvdAsBuilt.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $script:ScriptRoot 'lib/AvdDocx.psm1') -Force -ErrorAction Stop
-Import-Module (Join-Path $script:ScriptRoot 'lib/AvdDiagram.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $script:ScriptRoot 'lib/AvdDiagram.psm1') -Force -DisableNameChecking -ErrorAction Stop
 
 $resolvedPkg = (Resolve-Path -LiteralPath $PackagePath -ErrorAction Stop).ProviderPath
 $isZip = (Test-Path -LiteralPath $resolvedPkg -PathType Leaf) -and $resolvedPkg.EndsWith('.zip', [System.StringComparison]::OrdinalIgnoreCase)
@@ -429,8 +429,8 @@ try {
     }
 
     # Same-volume recoverable best-effort publication (all staged artifacts passed pre-publication gate)
-    $publishDirNames = if ($null -ne $diagramBundle) { @('diagrams') } else { @() }
-    $diagramRelFiles = if ($null -ne $diagramBundle) { @($diagramBundle.Files | ForEach-Object { "diagrams/$_" }) } else { @() }
+    $publishDirNames = @(if ($null -ne $diagramBundle) { 'diagrams' } else { @() })
+    $diagramRelFiles = @(if ($null -ne $diagramBundle) { $diagramBundle.Files | ForEach-Object { "diagrams/$_" } } else { @() })
     Publish-AvdAsBuiltStagedFiles -StagingDir $stagingDir -DestinationDir $resolvedOut -FileNames $stagedFiles.ToArray() -DirectoryNames $publishDirNames
 
     Write-Output ([pscustomobject]@{

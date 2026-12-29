@@ -75,6 +75,35 @@ Describe 'collector: a full offline run' {
     (Test-Path -LiteralPath (Join-Path $script:root 'collection-transcript.log')) | Should -BeFalse
   }
 
+  It 'runs -AsBuilt -Log cleanly in a fresh pwsh process without LASTEXITCODE StrictMode error, ZIP lock, or NoTypeInformation warning' {
+    $out = Join-Path $TestDrive 'run-asbuilt-log'
+    New-Item -ItemType Directory -Path $out | Out-Null
+    $saved = @{ PSModulePath = $env:PSModulePath; FAKEAZ_SUBSCRIPTIONS = $env:FAKEAZ_SUBSCRIPTIONS }
+    try {
+      $fakes = Join-Path $script:root 'tests/fakes'
+      $env:PSModulePath = $fakes
+      $env:FAKEAZ_SUBSCRIPTIONS = '1'
+      $collector = Join-Path $script:root 'avd_current_state_collector.ps1'
+      $command = "`$env:PSModulePath = '$fakes'; Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue; & '$collector' -OutputPath '$out' -Planes @('azure') -AsBuilt -Log; `$ec = Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue; if (`$null -eq `$ec) { exit 0 } else { exit `$ec }"
+      $log = & $script:pwsh -NoProfile -NonInteractive -Command $command 2>&1
+      $code = $LASTEXITCODE
+    } finally {
+      $env:PSModulePath = $saved.PSModulePath
+      $env:FAKEAZ_SUBSCRIPTIONS = $saved.FAKEAZ_SUBSCRIPTIONS
+    }
+    $text = ($log | Out-String)
+    $code | Should -Be 0 -Because $text
+    $text | Should -Not -Match 'ZIP creation failed'
+    $text | Should -Not -Match 'NoTypeInformation.*obsolete'
+    @(Get-ChildItem -Path $out -Filter '*.zip').Count | Should -Be 1
+    @(Get-ChildItem -Path $out -Recurse -Filter 'collection-transcript.log').Count | Should -Be 1
+    $abDir = @(Get-ChildItem -Path $out -Directory -Filter '*-as-built')
+    $abDir.Count | Should -Be 1
+    foreach ($fn in @('as-built.html', 'as-built.md', 'as-built.docx')) {
+      (Test-Path -LiteralPath (Join-Path $abDir[0].FullName $fn)) | Should -BeTrue -Because "expected $fn"
+    }
+  }
+
   It 'routes non-Azure Graph plane reads through Invoke-MgGraphRequest when MgContext is active and reports done' {
     $out = Join-Path $TestDrive 'run-mggraph-planes'
     $fakeRoot = Join-Path $TestDrive 'fakes-with-mggraph'

@@ -166,7 +166,9 @@ function Export-AvdCsvSafe {
             Write-AvdLog "No data for $DatasetName -- skipping CSV export." -Level INFO
             return 0
         }
-        $Data | Export-Csv -Path $Path -NoTypeInformation -Encoding UTF8 -Force
+        $csvParams = @{ Path = $Path; Encoding = 'UTF8'; Force = $true }
+        if ($PSVersionTable.PSVersion.Major -lt 6) { $csvParams.NoTypeInformation = $true }
+        $Data | Export-Csv @csvParams
         return $Data.Count
     } catch {
         Write-AvdLog "CSV export failed for ${DatasetName}: $($_.Exception.Message)" -Level WARN
@@ -1243,11 +1245,11 @@ function Get-AvdArcHostPoolRbacSummary {
     $evidence = Get-RebuildEvidence -Scope $script:RebuildScope -SubscriptionId $SubscriptionId -GraphInvoker $graph -RestInvoker $rest -Log $log
     foreach ($t in @($script:RebuildScope.resourceGraph)) {
         $written = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'resources' (Get-RebuildFileName -Type $t.type))) -Data @($evidence.Rows[$t.type]) -Label $t.type
-        $rows[$t.type] = if ($null -ne $written) { @($written) } else { @() }
+        $rows[$t.type] = @(if ($null -ne $written) { $written } else { @() })
     }
     foreach ($name in @($evidence.Rest.Keys)) {
         $written = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' "$name.json")) -Data @($evidence.Rest[$name]) -Label $name
-        $script:RebuildRest[$name] = if ($null -ne $written) { @($written) } else { @() }
+        $script:RebuildRest[$name] = @(if ($null -ne $written) { $written } else { @() })
     }
     foreach ($r in $evidence.Reads) {
         $script:RebuildReads.Add([pscustomobject]@{ Subscription = $SubscriptionId; Read = $r.Read; Source = $r.Source; Items = $r.Items; Status = $r.Status; Error = $r.Error })
@@ -1310,7 +1312,7 @@ function Get-AvdArcHostPoolRbacSummary {
         $siemRuntime = Get-AvdSiemRuntimeTelemetry -SubscriptionId $SubscriptionId -WorkspaceRows $wsRows -RestEvidence $evidence.Rest `
             -Solutions $solRows -Cloud $siemCloud -KqlInvoker $kqlInvoker -RestInvoker $rest -BillingPostInvoker $billingPost -Log $log
         $writtenSiem = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'siem-runtime.json')) -Data $siemRuntime -Label 'siem-runtime'
-        $script:RebuildRest['siem-runtime'] = if ($null -ne $writtenSiem) { @($writtenSiem) } else { @() }
+        $script:RebuildRest['siem-runtime'] = @(if ($null -ne $writtenSiem) { $writtenSiem } else { @() })
     }
 
     # -- DART 4582026: Tenant-root (/) role assignments (read-only GET; degrades cleanly on 401/403) --
@@ -1353,7 +1355,7 @@ function Get-AvdArcHostPoolRbacSummary {
     }
     if (@($arcRbacSummary.Records).Count -gt 0) {
         $writtenArcRbac = Write-RebuildFile -Path (Join-Path $rebuildDir (Join-Path 'rest' 'arc-rbac.json')) -Data @($arcRbacSummary.Records) -Label 'arc-rbac'
-        $script:RebuildRest['arc-rbac'] = if ($null -ne $writtenArcRbac) { @($writtenArcRbac) } else { @() }
+        $script:RebuildRest['arc-rbac'] = @(if ($null -ne $writtenArcRbac) { $writtenArcRbac } else { @() })
     }
 
     $capHpRows = @(if ($rows.ContainsKey('microsoft.desktopvirtualization/hostpools')) {
@@ -2356,6 +2358,10 @@ Write-AvdLog "Manifest written."
 
 $zipPath = Join-Path $OutputPath "$script:PackageName.zip"
 Write-AvdLog "Creating ZIP archive: $zipPath"
+if ($script:TranscriptStarted) {
+    try { Stop-Transcript | Out-Null } catch { Write-Verbose "Stop-Transcript before ZIP skipped: $($_.Exception.Message)" }
+    $script:TranscriptStarted = $false
+}
 try {
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     if ($PSVersionTable.PSEdition -eq 'Desktop') {
@@ -2410,9 +2416,11 @@ if ($AsBuilt -and -not $script:IsSummaryMode) {
     }
     Write-AvdLog "Generating As-Built documentation: $asBuiltOutDir"
     try {
+        $global:LASTEXITCODE = 0
         & $asBuiltScript -PackagePath $script:RootDir -OutputPath $asBuiltOutDir | Out-Null
-        if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-            throw "Export-AvdAsBuiltReport.ps1 exited with code $LASTEXITCODE."
+        $asBuiltExit = Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -ne $asBuiltExit -and $asBuiltExit -ne 0) {
+            throw "Export-AvdAsBuiltReport.ps1 exited with code $asBuiltExit."
         }
         Write-AvdLog "As-Built documentation written to $asBuiltOutDir."
     } catch {

@@ -5131,7 +5131,11 @@ try {
     $csvPath  = Join-Path $script:RootDir 'validation-results.csv'
     $jsonPath = Join-Path $script:RootDir 'validation-results.json'
     try {
-        if ($results.Count -gt 0) { $results | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8 -Force }
+        if ($results.Count -gt 0) {
+            $csvParams = @{ Path = $csvPath; Encoding = 'UTF8'; Force = $true }
+            if ($PSVersionTable.PSVersion.Major -lt 6) { $csvParams.NoTypeInformation = $true }
+            $results | Export-Csv @csvParams
+        }
     } catch {
         Write-Log "CSV export failed: $($_.Exception.Message)" -Level WARN
     }
@@ -5147,7 +5151,9 @@ try {
     try {
         $moduleVersions = @(Get-AzModuleVersion)
         if ($moduleVersions.Count -gt 0) {
-            $moduleVersions | Export-Csv -Path (Join-Path $script:RootDir 'az-module-versions.csv') -NoTypeInformation -Encoding UTF8 -Force
+            $modCsvParams = @{ Path = (Join-Path $script:RootDir 'az-module-versions.csv'); Encoding = 'UTF8'; Force = $true }
+            if ($PSVersionTable.PSVersion.Major -lt 6) { $modCsvParams.NoTypeInformation = $true }
+            $moduleVersions | Export-Csv @modCsvParams
         }
     } catch {
         Write-Log "Module version export failed: $($_.Exception.Message)" -Level WARN
@@ -5333,6 +5339,9 @@ try {
     } catch {
         Write-Log "Manifest export failed: $($_.Exception.Message)" -Level WARN
     }
+
+    # Close and sanitize transcript before zipping so Compress-Archive never hits a file lock on Windows
+    Stop-ValidatorTranscript
 
     # ZIP (validated against OutputPath boundary via ConvertTo-SafeLongPath)
     $zipPath = ''

@@ -612,4 +612,21 @@ Describe 'Phase 2 auto-diagram and DrawingML integration' {
     $mdRes = & $script:entry -PackagePath $pkg -OutputPath (Join-Path $TestDrive 'p2-hr-md') -Format Markdown -Sections @('avd', 'topology') -MaxRows 2000 -DiagramSvgPath $bigSvg
     $mdRes.Files | Should -Contain 'as-built.md'
   }
+
+  It 'handles single-element rebuild/rest/*.json datasets cleanly under StrictMode' {
+    $pkg = Join-Path $TestDrive 'p2-single-rest'
+    $res = Join-Path $pkg 'sub-one/rebuild/resources'
+    $rest = Join-Path $pkg 'sub-one/rebuild/rest'
+    [void][System.IO.Directory]::CreateDirectory($res)
+    [void][System.IO.Directory]::CreateDirectory($rest)
+    Write-JsonUtf8 -Path (Join-Path $res 'microsoft.desktopvirtualization-hostpools.json') -Data @(
+      @{ id = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-1/providers/Microsoft.DesktopVirtualization/hostPools/hp-1'; name = 'hp-1'; location = 'centralus'; properties = @{ hostPoolType = 'Pooled'; loadBalancerType = 'BreadthFirst'; maxSessionLimit = 4 } }
+    )
+    Write-JsonUtf8 -Path (Join-Path $rest 'file-shares.json') -Data @(
+      @{ parentId = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-1/providers/Microsoft.Storage/storageAccounts/st1'; status = 'ok'; items = @(@{ name = 'profiles'; properties = @{ shareQuota = 100; accessTier = 'Premium' } }) }
+    )
+    $out = Join-Path $TestDrive 'p2-single-rest-out'
+    $r = & $script:entry -PackagePath $pkg -OutputPath $out -Format Markdown -Sections @('storage') -NoDiagram
+    $r.Files | Should -Contain 'as-built.md'
+  }
 }

@@ -3805,7 +3805,16 @@ function Test-AvdDiagramRedaction {
             $t = $sn.Trim()
             if ($t.Length -lt 4) { continue }
             if ($script:PublicAzureAllowlist.Contains($t)) { continue }
+            $isAllowlistSubstring = $false
             if ($t.Length -ge 6) {
+                foreach ($aw in $script:PublicAzureAllowlist) {
+                    if ($aw.IndexOf($t, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                        $isAllowlistSubstring = $true
+                        break
+                    }
+                }
+            }
+            if ($t.Length -ge 6 -and -not $isAllowlistSubstring) {
                 $subNames.Add([regex]::Escape($t))
             } else {
                 $wordNames.Add([regex]::Escape($t))
@@ -3815,7 +3824,7 @@ function Test-AvdDiagramRedaction {
             New-Object System.Text.RegularExpressions.Regex ("(?i)(?:" + (($subNames | Sort-Object -Unique) -join '|') + ")"), ([System.Text.RegularExpressions.RegexOptions]::Compiled), $timeout
         } else { $null }
         $rxWordNames = if ($wordNames.Count -gt 0) {
-            New-Object System.Text.RegularExpressions.Regex ("(?i)\b(?:" + (($wordNames | Sort-Object -Unique) -join '|') + ")\b"), ([System.Text.RegularExpressions.RegexOptions]::Compiled), $timeout
+            New-Object System.Text.RegularExpressions.Regex ("(?i)(?<![A-Za-z0-9])(?:" + (($wordNames | Sort-Object -Unique) -join '|') + ")(?![A-Za-z0-9])"), ([System.Text.RegularExpressions.RegexOptions]::Compiled), $timeout
         } else { $null }
 
         foreach ($sf in $surfaces) {
@@ -3835,8 +3844,8 @@ function Test-AvdDiagramRedaction {
                 $fqdnWork = [regex]::Replace($fqdnWork, 'img/lib/azure2/[A-Za-z0-9_/-]+\.svg', '')
             }
             if ($Format -eq 'Json') {
-                foreach ($dsDef in $script:TopologyDatasets) {
-                    $fqdnWork = $fqdnWork.Replace($dsDef.Type, '')
+                foreach ($dsType in @($script:TopologyDatasets | ForEach-Object { $_.Type } | Sort-Object -Property Length -Descending)) {
+                    $fqdnWork = $fqdnWork.Replace($dsType, '')
                 }
                 $fqdnWork = $fqdnWork.Replace('avd-session-hosts', '').Replace('private-dns-zone-groups', '')
             }
@@ -3860,15 +3869,22 @@ function Test-AvdDiagramRedaction {
             if ($checkSourceNameHere) {
                 $snTxt = $txt
                 if ($Format -eq 'Drawio') {
+                    if ($sf.Label -eq 'xml-attrs') {
+                        foreach ($stVal in $script:DrawioStyles.Values) {
+                            $snTxt = $snTxt.Replace($stVal, ' ')
+                        }
+                    }
                     $snTxt = [regex]::Replace($snTxt, 'img/lib/azure2/[A-Za-z0-9_/-]+\.svg', '')
                 } elseif ($Format -eq 'Json') {
-                    foreach ($dsDef in $script:TopologyDatasets) {
-                        $snTxt = $snTxt.Replace($dsDef.Type, '')
+                    foreach ($dsType in @($script:TopologyDatasets | ForEach-Object { $_.Type } | Sort-Object -Property Length -Descending)) {
+                        $snTxt = $snTxt.Replace($dsType, '')
                     }
                     $snTxt = $snTxt.Replace('avd-session-hosts', '').Replace('private-dns-zone-groups', '')
                     foreach ($fn in $script:ManagedDiagramFiles) {
                         $snTxt = $snTxt.Replace($fn, '')
                     }
+                } elseif ($Format -eq 'Mermaid') {
+                    $snTxt = [regex]::Replace($snTxt, '\b(?:empty_avd|empty_net|empty_est)\b', '')
                 }
                 if ($null -ne $rxSubNames -and $rxSubNames.IsMatch($snTxt)) {
                     $findings.Add([pscustomobject]@{ Rule = 'source-name'; Surface = $sf.Label; Location = $Format })
