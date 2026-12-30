@@ -7,7 +7,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const PACK_ASSESS_COMMIT = 'fd2a266df37dff13db95caac294884654d59ddee';
+  const PACK_ASSESS_COMMIT = '8d7ff694aa35e78b3f877d75eb81787ad004546e';
   const PACK_SHA256 = '5dc919379468b951d1ce6d9a113bd4711baf5298b066451cb9e2a4d4d7d45388';
   const PACK_BYTES = 66236;
 
