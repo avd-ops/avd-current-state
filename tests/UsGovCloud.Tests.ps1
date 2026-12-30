@@ -40,11 +40,15 @@ Describe 'C26 Cloud Environment Contract and Scope URI Resolution' {
 
     $comm.azure.environmentName | Should -Be 'AzureCloud'
     $comm.entra.graphEndpoint | Should -Be 'https://graph.microsoft.com'
+    $comm.capabilities.win365FrontlineShared | Should -BeTrue
     $usgov.azure.environmentName | Should -Be 'AzureUSGovernment'
     $usgov.azure.armEndpoint | Should -Be 'https://management.usgovcloudapi.net'
     $usgov.azure.storageEndpointSuffix | Should -Be 'core.usgovcloudapi.net'
     $usgov.entra.graphEndpoint | Should -Be 'https://graph.microsoft.us'
     $usgov.powerPlatform.bapEndpoint | Should -Be 'https://high.api.bap.microsoft.us'
+    $usgov.powerPlatform.powerPlatformSuffix | Should -Be 'high.powerplatform.microsoft.us'
+    $usgov.capabilities.win365Frontline | Should -BeTrue
+    $usgov.capabilities.win365FrontlineShared | Should -BeFalse
   }
 
   It 'substitutes host tokens in rebuild/scope.json for commercial and usgov' {

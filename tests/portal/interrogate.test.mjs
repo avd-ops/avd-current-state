@@ -70,8 +70,8 @@ test('Gate 1: vendored pack & catalog match external SHA-256, lock/pin parity, L
   const contractsPins = JSON.parse(read('contracts/PINS.json'));
   assert.equal(PACK_SHA256, contractsPins.files['interrogation-pack.json'], 'PACK_SHA256 must match contracts/PINS.json');
   assert.equal(PACK_ASSESS_COMMIT, contractsPins.commit, 'PACK_ASSESS_COMMIT must match contracts/PINS.json commit');
-  assert.equal(contractsPins.release, 'v5.11.0');
-  assert.equal(PACK_ASSESS_COMMIT, 'fd2a266df37dff13db95caac294884654d59ddee');
+  assert.equal(contractsPins.release, 'v5.12.0');
+  assert.equal(PACK_ASSESS_COMMIT, '8d7ff694aa35e78b3f877d75eb81787ad004546e');
   assert.equal(PACK_SHA256, '5dc919379468b951d1ce6d9a113bd4711baf5298b066451cb9e2a4d4d7d45388');
 
   // Gate 1 pricing catalog byte-identical parity across snapshot, lock, pin, and data payload.

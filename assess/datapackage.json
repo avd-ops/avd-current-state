@@ -2,8 +2,8 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "avd-assess",
   "title": "avd-assess: the AVD assessment map",
-  "version": "5.11.0",
-  "created": "2026-12-29T13:32:10-06:00",
+  "version": "5.12.0",
+  "created": "2026-12-29T19:51:30-06:00",
   "homepage": "https://github.com/avd-ops/avd-assess",
   "description": "Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.",
   "licenses": [
@@ -19,8 +19,8 @@
     }
   ],
   "avdAssess": {
-    "commit": "fd2a266df37dff13db95caac294884654d59ddee",
-    "tag": "v5.11.0",
+    "commit": "8d7ff694aa35e78b3f877d75eb81787ad004546e",
+    "tag": "v5.12.0",
     "profile": "avd-assess-bundle/v1"
   },
   "resources": [
@@ -45,16 +45,16 @@
       "path": "README.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 16544,
-      "hash": "sha256:b2f3ee52581652d7677dc42ac6a3b546ef1c698de9392c2857e64a20ea5e31ee"
+      "bytes": 16903,
+      "hash": "sha256:43356fcff05820b785c517747076d3c0e3847759ef0a43fa1b76d1fd91e1b81a"
     },
     {
       "name": "benchmark-corpus",
       "path": "benchmarks/corpus.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 54214,
-      "hash": "sha256:366fbd8e843a6a38064a620c4e4d6356b7308328a17b4e9fae5625de63e701c2",
+      "bytes": 54670,
+      "hash": "sha256:6b8fb1cc87f1f6e20a05e2e80479b6faf78267398f48d8348d2710f3c1374f29",
       "schemaString": "avd-benchmark-corpus/v1",
       "idPaths": [
         "/profiles/*/id",
@@ -67,8 +67,8 @@
       "path": "benchmarks/deployment-landscape.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 39747,
-      "hash": "sha256:b9f455c26f67071628fd9679391de0e0c8e37d4b19274d254d1f666121669f88",
+      "bytes": 39930,
+      "hash": "sha256:0c259182bf7494f5e9b0f5a438cc6d70a55090c7ee644cc5a800fd0bd4de454a",
       "schemaString": "avd-deployment-landscape/v1",
       "jsonSchema": "contracts/schemas/deployment-landscape.schema.json",
       "idPaths": [
@@ -80,8 +80,8 @@
       "path": "benchmarks/deployment-landscape.md",
       "format": "md",
       "mediatype": "text/markdown",
-      "bytes": 20562,
-      "hash": "sha256:f4ee5b0dc73febcc3e80f03ce7b78e2e8e6865007d8e7cbfdf77934a003e4460"
+      "bytes": 20750,
+      "hash": "sha256:cb50f80630cf3ab7d6206593557c7c7ded7c51521f4f77dc302fd13eada92ad2"
     },
     {
       "name": "contracts-readme-md",
@@ -96,8 +96,8 @@
       "path": "contracts/c26-bindings.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 3052,
-      "hash": "sha256:aa935085aefcc6485b19ccd2bc477cde92fad7439c8d1f62480b38fbb954953b",
+      "bytes": 3331,
+      "hash": "sha256:108bbd4aa7b3c29d6db1950d179b234b0d8f29bbec8bd5eef4c1ba029a2c3081",
       "schemaString": "avd-c26-bindings/v1",
       "jsonSchema": "contracts/schemas/c26-bindings.schema.json",
       "idPaths": []
@@ -107,8 +107,8 @@
       "path": "contracts/cloud-environments.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 22178,
-      "hash": "sha256:4d1c7eb82fbe44295da88b2ff0021ce10c0a06cfdd3b10238af77ceab228c34c",
+      "bytes": 22356,
+      "hash": "sha256:49cef352b93a46266087aaaf83bff7b97597ef2c387d4c8a364f4b7a87fd804b",
       "schemaString": "avd-cloud-environments/v1",
       "jsonSchema": "contracts/schemas/cloud-environments.schema.json",
       "idPaths": [
@@ -727,8 +727,8 @@
       "path": "contracts/schemas/cloud-environments.schema.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 11977,
-      "hash": "sha256:7a3eb5ca42956b4fc7f59f3ca2678cf1a394627b5dd6c51b071ba85b24d57227"
+      "bytes": 12897,
+      "hash": "sha256:255467b46b3139af5202cb545defbd69381ecb98382f2450aea38012df70f4c4"
     },
     {
       "name": "schema-current-state-facts",
@@ -1718,8 +1718,8 @@
       "path": "index.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 600953,
-      "hash": "sha256:fc04cdd77177ef4c3eda1a65557862957b4c7c58eae4d2055bc108308573a5d5",
+      "bytes": 602599,
+      "hash": "sha256:ff2cd2b5e0ee388d59f2e7d3d3d0e0c0babfad3882c35f41a551aab87a217736",
       "schemaString": "avd-assess-index/v1",
       "jsonSchema": "contracts/schemas/assess-index.schema.json",
       "idPaths": [
@@ -2167,8 +2167,8 @@
       "path": "tools/verify_math.py",
       "format": "py",
       "mediatype": "text/x-python",
-      "bytes": 38344,
-      "hash": "sha256:33ca3f74d566b0b354c342de37b1d48334c03728fcbcf138f0277b5f5fb6178a"
+      "bytes": 41037,
+      "hash": "sha256:5f45ad358f2da3f59a96c9156b100788beba7ea4b1ebf10edd61de9b924b1709"
     },
     {
       "name": "tool-verify-sot-claims-py",
