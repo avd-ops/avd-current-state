@@ -1,7 +1,0 @@
-{
-  "": "Pinned copy of avd-ops/disclaimer.json. Update alongside reusable-hygiene.yml SHA bumps.",
-  "source": "avd-ops/avd-ops",
-  "path": "disclaimer.json",
-  "commit": "f5a86e32278f6e38b1d09476716082a0dc08ecbc",
-  "sha256": "8548e8c2de27949de504a26fe4bff335820a3f602ac03bb3fd5ad083b7bae9c4"
-}
